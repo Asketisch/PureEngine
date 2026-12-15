@@ -540,7 +540,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
 **已知差距（诚实标注）**
 
 - 截图像素断言已补：2D 中心窗均值、3D 蓝色立方体像素簇均有断言（见下「本轮补强」）；未做逐像素金图比对，容差按实测光照/覆盖标定。
-- `pure types` 的 `.d.ts` 已覆盖全部注册组件（186 个具名 `Components` 成员，经 `registry.components`+`registry.describe` 同源生成，`tsc` 正反例 18 例含非 featured 组件字段校验见 `crates/pureengine_cli/tests/fixtures/`，生成产物与 fixture 逐字节一致）；脚本组件走索引签名回退，深度嵌套第 3 层字段回退 `unknown`（全文 117 处）。
+- `pure types` 的 `.d.ts` 已覆盖全部注册组件（186 个具名 `Components` 成员，经 `registry.components`+`registry.describe` 同源生成，`tsc` 正反例 18 例含非 featured 组件字段校验见 `crates/pureengine_cli/tests/fixtures/`，生成产物与 fixture 逐字节一致）；脚本组件走索引签名回退，深度嵌套第 3 层字段回退 `unknown`（全文 111 处）。
 - CI 三平台矩阵已配置（`.github/workflows/ci.yml`，ubuntu/macos/windows × fmt/clippy/check/test/示例冒烟）。Windows 腿证据：workspace（lib+tests+CLI）已对本机 `x86_64-pc-windows-gnu` 目标完成交叉编译与 clippy `-D warnings`（2026-12-15 实测），运行时行为由该腿自身步骤在每次 push 验证。GPU 截图测试仍需本地 `--ignored` 运行（无 GPU 的托管 runner）。
 - D-01/D-04/D-05/D-06/D-08/D-09/D-10 已全部关闭（2026-12-15，含行为回归测试；见 `docs/technical/implementation-plan.md` §4）。
 

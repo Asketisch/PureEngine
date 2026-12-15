@@ -368,19 +368,19 @@ interface BorderColor {
   left?: string | [number, number, number] | [number, number, number, number];
 }
 type BorderGradient = ({ "Linear": unknown } | { "Radial": unknown } | { "Conic": unknown })[];
-type BoxShadow = ({ color?: string | [number, number, number] | [number, number, number, number]; x_offset?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y_offset?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; spread_radius?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; blur_radius?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" })[];
+type BoxShadow = ({ color?: string | [number, number, number] | [number, number, number, number]; x_offset?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y_offset?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; spread_radius?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; blur_radius?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } })[];
 type BoxShadowSamples = number;
 type CalculatedClip = { "Rects": unknown } | "FullyClipped";
 interface Camera {
-  viewport?: { physical_position?: unknown; physical_size?: unknown; depth?: unknown } | null;
+  viewport?: { physical_position?: [number, number] | { x?: number; y?: number }; physical_size?: [number, number] | { x?: number; y?: number }; depth?: unknown } | null;
   order?: number;
   is_active?: boolean;
-  computed?: { clip_from_view?: { x_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number }; y_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number }; z_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number }; w_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number } }; target_info?: unknown | null; old_viewport_size?: unknown | null; old_sub_camera_view?: unknown | null };
+  computed?: { clip_from_view?: { x_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number }; y_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number }; z_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number }; w_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number } }; target_info?: { physical_size?: [number, number] | { x?: number; y?: number }; scale_factor?: number } | null; old_viewport_size?: [number, number] | { x?: number; y?: number } | null; old_sub_camera_view?: { full_size?: [number, number] | { x?: number; y?: number }; offset?: [number, number] | { x?: number; y?: number }; size?: [number, number] | { x?: number; y?: number } } | null };
   output_mode?: { "Write": { blend_state?: unknown | null; clear_color?: "Default" | { "Custom": string | [number, number, number] | [number, number, number, number] } | "None" } } | "Skip";
   msaa_writeback?: "Off" | "Auto" | "Always";
   clear_color?: "Default" | { "Custom": string | [number, number, number] | [number, number, number, number] } | "None";
   invert_culling?: boolean;
-  sub_camera_view?: { full_size?: unknown; offset?: [number, number] | { x?: number; y?: number }; size?: unknown } | null;
+  sub_camera_view?: { full_size?: [number, number] | { x?: number; y?: number }; offset?: [number, number] | { x?: number; y?: number }; size?: [number, number] | { x?: number; y?: number } } | null;
 }
 interface Camera3d {
   depth_load_op?: { "Clear": number } | "Load";
@@ -404,7 +404,7 @@ interface ChromaticAberration {
   intensity?: number;
   max_samples?: number;
 }
-type ClusterConfig = "None" | "Single" | { "XYZ": { dimensions?: unknown; z_config?: unknown; dynamic_resizing?: boolean } } | { "FixedZ": { total?: number; z_slices?: number; z_config?: unknown; dynamic_resizing?: boolean } };
+type ClusterConfig = "None" | "Single" | { "XYZ": { dimensions?: [number, number, number] | { x?: number; y?: number; z?: number }; z_config?: unknown; dynamic_resizing?: boolean } } | { "FixedZ": { total?: number; z_slices?: number; z_config?: unknown; dynamic_resizing?: boolean } };
 interface ClusteredDecal {
   base_color_texture?: unknown | null;
   normal_map_texture?: unknown | null;
@@ -443,7 +443,7 @@ interface ComputedTextBlock {
 }
 interface ComputedUiRenderTargetInfo {
   scale_factor?: number;
-  physical_size?: { x?: number; y?: number };
+  physical_size?: [number, number] | { x?: number; y?: number };
 }
 interface ComputedUiTargetCamera {
   camera?: string | number | null;
@@ -587,7 +587,7 @@ interface ImageNode {
   visual_box?: "ContentBox" | "PaddingBox" | "BorderBox";
 }
 interface ImageNodeSize {
-  size?: { x?: number; y?: number };
+  size?: [number, number] | { x?: number; y?: number };
 }
 type ImageNodeTextureAtlasLayout = string;
 interface InlineImage {
@@ -617,7 +617,7 @@ interface Lightmap {
 }
 type LineHeight = { "Px": number } | { "RelativeToFont": number };
 type MainEntity = string | number;
-type MainPassResolutionOverride = { x?: number; y?: number };
+type MainPassResolutionOverride = [number, number] | { x?: number; y?: number };
 type ManualTextureViewHandle = number;
 type MenuFocusState = { "Opening": "Next" | "Previous" | "First" | "Last" } | "Open" | "Closed";
 interface MenuPopup {
@@ -639,10 +639,10 @@ interface Monitor {
   name?: string | null;
   physical_height?: number;
   physical_width?: number;
-  physical_position?: { x?: number; y?: number };
+  physical_position?: [number, number] | { x?: number; y?: number };
   refresh_rate_millihertz?: number | null;
   scale_factor?: number;
-  video_modes?: { physical_size?: unknown; bit_depth?: number; refresh_rate_millihertz?: number }[];
+  video_modes?: ({ physical_size?: [number, number] | { x?: number; y?: number }; bit_depth?: number; refresh_rate_millihertz?: number })[];
 }
 interface MorphWeights {
   weights?: number[];
@@ -682,7 +682,7 @@ interface Node {
   margin?: { left?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; right?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; top?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; bottom?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } };
   padding?: { left?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; right?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; top?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; bottom?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } };
   border?: { left?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; right?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; top?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; bottom?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } };
-  border_radius?: { top_left?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; top_right?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; bottom_right?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; bottom_left?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" } };
+  border_radius?: { top_left?: { x?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } }; top_right?: { x?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } }; bottom_right?: { x?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } }; bottom_left?: { x?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } } };
   flex_direction?: "Row" | "Column" | "RowReverse" | "ColumnReverse";
   flex_wrap?: "NoWrap" | "Wrap" | "WrapReverse";
   flex_grow?: number;
@@ -691,10 +691,10 @@ interface Node {
   row_gap?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
   column_gap?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
   grid_auto_flow?: "Row" | "Column" | "RowDense" | "ColumnDense";
-  grid_template_rows?: ({ repetition?: "Count" | "AutoFill" | "AutoFit"; tracks?: unknown })[];
-  grid_template_columns?: ({ repetition?: "Count" | "AutoFill" | "AutoFit"; tracks?: unknown })[];
-  grid_auto_rows?: ({ min_sizing_function?: "Px" | "Percent" | "Em" | "Rem" | "MinContent" | "MaxContent" | "Auto" | "VMin" | "VMax" | "Vh" | "Vw"; max_sizing_function?: "Px" | "Percent" | "Em" | "Rem" | "MinContent" | "MaxContent" | "FitContentPx" | "FitContentPercent" | "Auto" | "Fraction" | "VMin" | "VMax" | "Vh" | "Vw" })[];
-  grid_auto_columns?: ({ min_sizing_function?: "Px" | "Percent" | "Em" | "Rem" | "MinContent" | "MaxContent" | "Auto" | "VMin" | "VMax" | "Vh" | "Vw"; max_sizing_function?: "Px" | "Percent" | "Em" | "Rem" | "MinContent" | "MaxContent" | "FitContentPx" | "FitContentPercent" | "Auto" | "Fraction" | "VMin" | "VMax" | "Vh" | "Vw" })[];
+  grid_template_rows?: ({ repetition?: { "Count": number } | "AutoFill" | "AutoFit"; tracks?: unknown })[];
+  grid_template_columns?: ({ repetition?: { "Count": number } | "AutoFill" | "AutoFit"; tracks?: unknown })[];
+  grid_auto_rows?: ({ min_sizing_function?: { "Px": number } | { "Percent": number } | { "Em": number } | { "Rem": number } | "MinContent" | "MaxContent" | "Auto" | { "VMin": number } | { "VMax": number } | { "Vh": number } | { "Vw": number }; max_sizing_function?: { "Px": number } | { "Percent": number } | { "Em": number } | { "Rem": number } | "MinContent" | "MaxContent" | { "FitContentPx": number } | { "FitContentPercent": number } | "Auto" | { "Fraction": number } | { "VMin": number } | { "VMax": number } | { "Vh": number } | { "Vw": number } })[];
+  grid_auto_columns?: ({ min_sizing_function?: { "Px": number } | { "Percent": number } | { "Em": number } | { "Rem": number } | "MinContent" | "MaxContent" | "Auto" | { "VMin": number } | { "VMax": number } | { "Vh": number } | { "Vw": number }; max_sizing_function?: { "Px": number } | { "Percent": number } | { "Em": number } | { "Rem": number } | "MinContent" | "MaxContent" | { "FitContentPx": number } | { "FitContentPercent": number } | "Auto" | { "Fraction": number } | { "VMin": number } | { "VMax": number } | { "Vh": number } | { "Vw": number } })[];
   grid_row?: { start?: unknown | null; span?: unknown | null; end?: unknown | null };
   grid_column?: { start?: unknown | null; span?: unknown | null; end?: unknown | null };
 }
@@ -763,7 +763,7 @@ interface RelativeCursorPosition {
   cursor_over?: boolean;
   normalized?: [number, number] | { x?: number; y?: number } | null;
 }
-type RenderTarget = { "Window": "Primary" | "Entity" } | { "Image": unknown } | { "TextureView": unknown } | { "None": { size?: { x?: number; y?: number } } };
+type RenderTarget = { "Window": "Primary" | "Entity" } | { "Image": unknown } | { "TextureView": unknown } | { "None": { size?: [number, number] | { x?: number; y?: number } } };
 interface SceneComponentInfo {
   spawned_from_scene?: boolean;
   component_name?: unknown;
@@ -798,7 +798,7 @@ interface ScrollbarDragState {
   drag_origin?: number;
 }
 interface ScrollbarThumb {
-  border_radius?: { top_left?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; top_right?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; bottom_right?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; bottom_left?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" } };
+  border_radius?: { top_left?: { x?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } }; top_right?: { x?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } }; bottom_right?: { x?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } }; bottom_left?: { x?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } } };
   border?: { left?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; right?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; top?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; bottom?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } };
 }
 type SelectedTab = string | number | null;
@@ -904,7 +904,7 @@ interface TextBounds {
 }
 type TextColor = string | [number, number, number] | [number, number, number, number];
 interface TextFont {
-  font?: { "Handle": string } | { "Family": unknown } | { "Families": unknown } | { "List": unknown[] } | { "Generic": "Serif" | "SansSerif" | "Cursive" | "Fantasy" | "Monospace" | "SystemUi" | "UiSerif" | "UiSansSerif" | "UiMonospace" | "UiRounded" | "Emoji" | "Math" | "FangSong" };
+  font?: { "Handle": string } | { "Family": unknown } | { "Families": unknown } | { "List": ({ "Handle": string } | { "Family": unknown } | { "Families": unknown } | { "List": unknown[] } | { "Generic": "Serif" | "SansSerif" | "Cursive" | "Fantasy" | "Monospace" | "SystemUi" | "UiSerif" | "UiSansSerif" | "UiMonospace" | "UiRounded" | "Emoji" | "Math" | "FangSong" })[] } | { "Generic": "Serif" | "SansSerif" | "Cursive" | "Fantasy" | "Monospace" | "SystemUi" | "UiSerif" | "UiSansSerif" | "UiMonospace" | "UiRounded" | "Emoji" | "Math" | "FangSong" };
   font_size?: { "Px": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Rem": number };
   weight?: unknown;
   width?: unknown;
@@ -919,8 +919,8 @@ interface TextLayout {
 }
 interface TextLayoutInfo {
   scale_factor?: number;
-  glyphs?: ({ position?: [number, number] | { x?: number; y?: number }; atlas_info?: unknown; section_index?: number; line_index?: number })[];
-  run_geometry?: { section_index?: number; bounds?: unknown; strikethrough_y?: number; strikethrough_thickness?: number; underline_y?: number; underline_thickness?: number }[];
+  glyphs?: ({ position?: [number, number] | { x?: number; y?: number }; atlas_info?: { texture?: "Index" | "Uuid"; rect?: { min?: [number, number] | { x?: number; y?: number }; max?: [number, number] | { x?: number; y?: number } }; offset?: [number, number] | { x?: number; y?: number }; is_alpha_mask?: boolean }; section_index?: number; line_index?: number })[];
+  run_geometry?: ({ section_index?: number; bounds?: { min?: [number, number] | { x?: number; y?: number }; max?: [number, number] | { x?: number; y?: number } }; strikethrough_y?: number; strikethrough_thickness?: number; underline_y?: number; underline_thickness?: number })[];
   size?: [number, number] | { x?: number; y?: number };
   cursor?: unknown | null;
   selection_rects?: ({ min?: [number, number] | { x?: number; y?: number }; max?: [number, number] | { x?: number; y?: number } })[];
@@ -933,8 +933,8 @@ interface TextShadow {
 }
 type TextSpan = string;
 interface TilemapChunk {
-  chunk_size?: { x?: number; y?: number };
-  tile_display_size?: { x?: number; y?: number };
+  chunk_size?: [number, number] | { x?: number; y?: number };
+  tile_display_size?: [number, number] | { x?: number; y?: number };
   tileset?: string;
   alpha_mode?: "Opaque" | { "Mask": number } | "Blend";
 }
@@ -992,7 +992,7 @@ interface VolumetricFog {
 interface Window {
   present_mode?: "AutoVsync" | "AutoNoVsync" | "Fifo" | "FifoRelaxed" | "Immediate" | "Mailbox";
   mode?: "Windowed" | { "BorderlessFullscreen": "Current" | "Primary" | "Index" | "Entity" } | { "Fullscreen": ["Current" | "Primary" | "Index" | "Entity", "Current" | "Specific"] };
-  position?: "Automatic" | { "Centered": "Current" | "Primary" | "Index" | "Entity" } | { "At": { x?: number; y?: number } };
+  position?: "Automatic" | { "Centered": "Current" | "Primary" | "Index" | "Entity" } | { "At": [number, number] | { x?: number; y?: number } };
   resolution?: { physical_width?: number; physical_height?: number; scale_factor_override?: number | null; scale_factor?: number };
   title?: string;
   name?: string | null;
@@ -1007,7 +1007,7 @@ interface Window {
   canvas?: string | null;
   fit_canvas_to_parent?: boolean;
   prevent_default_event_handling?: boolean;
-  internal?: { minimize_request?: boolean | null; maximize_request?: boolean | null; drag_move_request?: boolean; drag_resize_request?: unknown | null; physical_cursor_position?: unknown | null };
+  internal?: { minimize_request?: boolean | null; maximize_request?: boolean | null; drag_move_request?: boolean; drag_resize_request?: "North" | "NorthEast" | "East" | "SouthEast" | "South" | "SouthWest" | "West" | "NorthWest" | null; physical_cursor_position?: [number, number] | { x?: number; y?: number } | null };
   ime_enabled?: boolean;
   ime_position?: [number, number] | { x?: number; y?: number };
   window_theme?: "Light" | "Dark" | null;

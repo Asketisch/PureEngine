@@ -710,9 +710,10 @@ fn field_type(
         "f32" | "f64" | "usize" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64"
         | "isize" => return "number".into(),
         "String" | "str" | "HashedStr" => return "string".into(),
-        "Vec2" | "Vec3" | "Vec4" => {
-            let labels = match t { "Vec2" => "{ x?: number; y?: number }", "Vec3" => "{ x?: number; y?: number; z?: number }", _ => "{ x?: number; y?: number; z?: number; w?: number }" };
-            let n = match t { "Vec2" => 2, "Vec3" => 3, _ => 4 };
+        "Vec2" | "Vec3" | "Vec4" | "DVec2" | "DVec3" | "DVec4" | "IVec2" | "IVec3" | "IVec4"
+        | "UVec2" | "UVec3" | "UVec4" => {
+            let n = if t.ends_with('2') { 2 } else if t.ends_with('3') { 3 } else { 4 };
+            let labels = match n { 2 => "{ x?: number; y?: number }", 3 => "{ x?: number; y?: number; z?: number }", _ => "{ x?: number; y?: number; z?: number; w?: number }" };
             return format!("[number, number{}] | {labels}", ", number".repeat(n - 2));
         }
         "Quat" => return "{ x?: number; y?: number; z?: number; w?: number } | [number, number, number, number] | { euler_deg: [number, number, number] } | { axis_angle: [number, number, number, number] }".into(),
@@ -720,7 +721,7 @@ fn field_type(
         "Entity" => return "string | number".into(),
         _ => {}
     }
-    if depth < 2
+    if depth < 4
         && let Some(doc) = nested.get(t)
     {
         if doc.get("variants").is_some()
