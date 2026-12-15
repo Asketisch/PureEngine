@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "agents-map": {
+      "commit": "5f6e07566a129c423c557df770012acc8f9a0d96",
+      "computedHash": "6671710c8d26db912f8c58e12ea4ea985db2e104d972c9f4510ca080e7119e68",
+      "skillPath": "SKILL.md",
+      "source": "Asketisch/agents-map-skill",
+      "sourceType": "github"
+    },
+    "find-skills": {
+      "commit": "589a5553fa12fdb489a2b551c3a289f4db7ad4c4",
+      "computedHash": "eef1286b68248a1e06278bc21833a44f61d0bc9bea17a3191cc2a254b15313c7",
+      "skillPath": "skills/find-skills/SKILL.md",
+      "source": "vercel-labs/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

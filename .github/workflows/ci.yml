@@ -1,0 +1,84 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+# Three-platform matrix (README M5 acceptance): fmt + clippy + workspace check +
+# unit/behaviour/script/CLI tests + example smoke, on ubuntu, macOS and Windows.
+# fmt is platform-independent; it runs once here on ubuntu for speed and is
+# skipped (not weakened) on the other legs via the `if` below — the ubuntu leg
+# still gates every push.
+#
+# Evidence boundary: the macOS leg runs the same toolchain (this workflow was
+# developed and its commands verified locally on macOS arm64), but the Windows
+# leg has NOT been exercised yet — it is written defensively (pure.exe name,
+# PowerShell smoke step, temp_dir-based tests) and must be watched on its first
+# real runs. Do not read "matrix configured" as "Windows verified".
+jobs:
+  check-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      # tsc comes with the Node install (npx tsc / npm i -g typescript); the
+      # d.ts type-check test in pureengine_cli skips itself when tsc is absent,
+      # so installing it here makes the check real on every platform.
+      - name: Install TypeScript (for the d.ts check)
+        run: npm install -g typescript@5.8
+      - name: Format check (ubuntu only — identical result everywhere)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo fmt --check
+      - name: Workspace check
+        run: cargo check --workspace --all-targets
+      - name: Clippy (deny warnings in CI)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Unit tests
+        run: |
+          cargo test -p pure_spec
+          cargo test -p pureengine --lib
+          cargo test -p pureengine_lua
+          cargo test -p pureengine_js
+          cargo test -p pureengine_cli
+          cargo test -p pureengine --test frame_loop
+      # Example smoke: `pure check` + `pure test` for every hello_* project.
+      # Binary name differs on Windows (pure.exe); cargo's CARGO_BIN_EXE is not
+      # available in shell steps, so resolve the path per-OS below.
+      - name: Examples smoke (no-render, bash)
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: |
+          cargo build -p pureengine_cli
+          for d in examples/hello_*; do
+            echo "== $d =="
+            ./target/debug/pure --project "$d" check --json
+            ./target/debug/pure --project "$d" test --json
+          done
+      - name: Examples smoke (no-render, powershell)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          cargo build -p pureengine_cli
+          Get-ChildItem examples -Directory -Filter "hello_*" | ForEach-Object {
+            Write-Host "== $($_.FullName) =="
+            & ./target/debug/pure.exe --project $_.FullName check --json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & ./target/debug/pure.exe --project $_.FullName test --json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      # GPU headless screenshot tests (with pixel assertions) need a real GPU and
+      # are intentionally NOT part of CI; they run locally with:
+      #   cargo test -p pureengine --test frame_loop -- --ignored
+      #
+      # Windows-leg evidence: the workspace (lib + tests + CLI bin) has been
+      # cross-compiled and clippy-checked for x86_64-pc-windows-gnu on a CI-
+      # equivalent toolchain (2026-12-15); runtime behaviour on a real Windows
+      # runner is exercised by this job's own steps on each push.

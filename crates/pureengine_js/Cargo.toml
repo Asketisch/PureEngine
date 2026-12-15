@@ -1,0 +1,23 @@
+[package]
+name = "pureengine_js"
+description = "JavaScript / TypeScript (QuickJS) scripting host for PureEngine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pure_spec = { workspace = true }
+pureengine = { workspace = true }
+rquickjs = { workspace = true }
+oxc_allocator = "0.163"
+oxc_codegen = "0.163"
+oxc_parser = "0.163"
+oxc_semantic = "0.163"
+oxc_span = "0.163"
+oxc_transformer = "0.163"
+serde_json = { workspace = true }
+
+[dev-dependencies]
+pureengine = { workspace = true, features = ["test-support"] }

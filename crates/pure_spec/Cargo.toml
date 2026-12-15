@@ -1,0 +1,20 @@
+[package]
+name = "pure_spec"
+description = "PureEngine capability specification: registry types, structured errors and schemas. No engine dependency."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+serde_path_to_error = { workspace = true }
+strsim = { workspace = true }
+jsonschema = { version = "0.66", default-features = false, optional = true }
+
+[features]
+# `schema-check` enables example/schema validation helpers (used by test suites and `pure check`).
+schema-check = ["dep:jsonschema"]

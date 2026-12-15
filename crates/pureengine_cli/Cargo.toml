@@ -1,0 +1,21 @@
+[package]
+name = "pureengine_cli"
+description = "`pure` — the command-line front end of PureEngine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "pure"
+path = "src/main.rs"
+
+[dependencies]
+pure_spec = { workspace = true }
+pureengine = { workspace = true, features = ["test-support"] }
+pureengine_lua = { workspace = true }
+pureengine_js = { workspace = true }
+clap = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }

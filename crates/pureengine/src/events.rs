@@ -1,0 +1,200 @@
+//! Message taps: Bevy input and asset messages, delivered to script handlers.
+//!
+//! A *tap* is a tiny system per message type that copies each message into an
+//! [`EventQueue`] as JSON. Once per frame the queue is dispatched to every script that
+//! subscribed with `engine.on("<MessageName>", handler)`. A few convenience events are
+//! derived on top (`key_down`, `key_up`, `mouse_move`, `mouse_down`, `mouse_up`, `wheel`)
+//! so scripts do not have to decode Bevy's input structs.
+
+use bevy::{
+    ecs::{
+        message::{Message, MessageReader},
+        reflect::AppTypeRegistry,
+        resource::Resource,
+        schedule::SystemSet,
+        system::Local,
+    },
+    prelude::*,
+    reflect::Reflect,
+};
+use serde_json::{Value, json};
+
+use crate::{ctx::EngineCtx, reflect_json::Codec, type_index::short_name};
+
+/// Runs early in `First`, before `engine_stage`.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EventTaps;
+
+/// Messages captured this frame, drained by `engine_stage`.
+#[derive(Resource, Default)]
+pub struct EventQueue(pub Vec<(String, Value)>);
+
+/// The message types that can be subscribed to, with their event names.
+macro_rules! tapped {
+    ($m:ident) => {
+        $m!(
+            (bevy::input::keyboard::KeyboardInput, "KeyboardInput"),
+            (
+                bevy::input::keyboard::KeyboardFocusLost,
+                "KeyboardFocusLost"
+            ),
+            (bevy::input::mouse::MouseButtonInput, "MouseButtonInput"),
+            (bevy::input::mouse::MouseWheel, "MouseWheel"),
+            (bevy::input::mouse::MouseMotion, "MouseMotion"),
+            (bevy::input::touch::TouchInput, "TouchInput"),
+            (bevy::window::CursorMoved, "CursorMoved"),
+            (bevy::window::WindowEvent, "WindowEvent"),
+            (bevy::input::gamepad::GamepadEvent, "GamepadEvent"),
+        );
+    };
+}
+
+/// Convenience events derived from the raw messages: `(event, example payload)`.
+pub const SUGAR_EVENTS: &[(&str, &str)] = &[
+    (
+        "key_down",
+        "{\"key\": \"KeyW\", \"logical\": \"w\", \"text\": \"w\", \"repeat\": false}",
+    ),
+    ("key_up", "{\"key\": \"KeyW\"}"),
+    (
+        "mouse_move",
+        "{\"x\": 120.0, \"y\": 80.0, \"dx\": 1.5, \"dy\": -0.5}",
+    ),
+    ("mouse_down", "{\"button\": \"Left\"}"),
+    ("mouse_up", "{\"button\": \"Left\"}"),
+    ("wheel", "{\"x\": 0.0, \"y\": 0.5, \"unit\": \"Pixel\"}"),
+];
+
+/// Events the engine itself posts: `(event, example payload)`.
+pub const FRAME_EVENTS: &[(&str, &str)] = &[
+    ("init", "{\"late\": false}"),
+    (
+        "update",
+        "{\"dt\": 0.0166, \"elapsed\": 1.2, \"frame\": 72}",
+    ),
+    (
+        "screenshot",
+        "{\"path\": \"shot.png\", \"width\": 1280, \"height\": 720, \"ascii\": \"...\", \"colors\": []}",
+    ),
+];
+
+pub fn register(app: &mut App) {
+    macro_rules! add {
+        ($(($ty:ty, $name:literal)),* $(,)?) => {
+            $(app.add_systems(First, tap::<$ty>.in_set(EventTaps));)*
+        };
+    }
+    tapped!(add);
+}
+
+fn tap<E: Message + Reflect + bevy::reflect::TypePath>(
+    mut reader: MessageReader<E>,
+    registry: Res<AppTypeRegistry>,
+    mut queue: ResMut<EventQueue>,
+    scratch: Local<World>,
+) {
+    let name = short_name(<E as bevy::reflect::TypePath>::type_path());
+    let mut converted = Vec::new();
+    {
+        let registry = registry.read();
+        let codec = Codec::new(&registry);
+        // Messages never carry asset handles; the scratch world satisfies the codec's lookups.
+        for event in reader.read() {
+            match codec.to_json(&scratch, event, &name) {
+                Ok(value) => converted.push((name.clone(), value)),
+                Err(err) => bevy::log::warn!("event `{name}` could not be converted: {err}"),
+            }
+        }
+    }
+    queue.0.append(&mut converted);
+}
+
+/// Deliver everything captured since the last frame to the scripts.
+pub fn dispatch(ctx: &mut EngineCtx) {
+    let events = match ctx.world().get_resource_mut::<EventQueue>() {
+        Some(mut queue) => std::mem::take(&mut queue.0),
+        None => return,
+    };
+    for (kind, payload) in events {
+        let derived = derive(&kind, &payload);
+        let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, &kind, payload.clone()));
+        for (name, data) in derived {
+            let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, name, data));
+        }
+    }
+}
+
+/// The convenience events implied by one raw message.
+fn derive(kind: &str, payload: &Value) -> Vec<(&'static str, Value)> {
+    let get = |key: &str| payload.get(key).cloned().unwrap_or(Value::Null);
+    match kind {
+        "KeyboardInput" => {
+            let pressed = get("state") == json!("Pressed");
+            let mut data = json!({ "key": get("key_code"), "logical": logical_of(&get("logical_key")), "repeat": get("repeat") });
+            if let Some(text) = payload.get("text").filter(|t| !t.is_null()) {
+                data["text"] = text.clone();
+            }
+            vec![(if pressed { "key_down" } else { "key_up" }, data)]
+        }
+        "MouseButtonInput" => vec![(
+            if get("state") == json!("Pressed") {
+                "mouse_down"
+            } else {
+                "mouse_up"
+            },
+            json!({ "button": get("button") }),
+        )],
+        "CursorMoved" => {
+            let position = get("position");
+            let delta = get("delta");
+            vec![(
+                "mouse_move",
+                json!({
+                    "x": position.get("x").cloned().unwrap_or(json!(0.0)),
+                    "y": position.get("y").cloned().unwrap_or(json!(0.0)),
+                    "dx": delta.get("x").cloned().unwrap_or(json!(0.0)),
+                    "dy": delta.get("y").cloned().unwrap_or(json!(0.0)),
+                }),
+            )]
+        }
+        "MouseWheel" => vec![(
+            "wheel",
+            json!({ "x": get("x"), "y": get("y"), "unit": get("unit") }),
+        )],
+        _ => Vec::new(),
+    }
+}
+
+/// `Key::Character("w")` serialises as `{"Character": "w"}`; scripts want the string.
+fn logical_of(key: &Value) -> Value {
+    match key.get("Character") {
+        Some(text) => text.clone(),
+        None => key.clone(),
+    }
+}
+
+/// Everything a script can subscribe to: `(event, example payload, description)`.
+pub fn catalog(registry: &bevy::reflect::TypeRegistry) -> Vec<Value> {
+    let codec = Codec::new(registry);
+    let mut out: Vec<Value> = FRAME_EVENTS
+        .iter()
+        .map(|(name, example)| json!({ "event": name, "example": serde_json::from_str::<Value>(example).ok() }))
+        .collect();
+    out.extend(SUGAR_EVENTS.iter().map(|(name, example)| {
+        json!({ "event": name, "derived": true, "example": serde_json::from_str::<Value>(example).ok() })
+    }));
+    let mut messages = Vec::new();
+    macro_rules! describe {
+        ($(($ty:ty, $name:literal)),* $(,)?) => {
+            $(if let Some(info) = registry.get_type_info(std::any::TypeId::of::<$ty>()) {
+                let mut doc = codec.describe(info).unwrap_or(Value::Null);
+                doc["event"] = json!($name);
+                doc["message"] = json!(true);
+                messages.push(doc);
+            })*
+        };
+    }
+    tapped!(describe);
+    out.extend(messages);
+    out
+}

@@ -1,0 +1,160 @@
+# 测试策略与验收标准
+
+## 1. 原则
+
+PureEngine 的测试必须覆盖三件经常被混淆的事：
+
+1. **契约正确**：Schema、示例和错误形态稳定；
+2. **行为正确**：世界、时间、资产和脚本在真实帧循环中工作；
+3. **边界安全**：越界路径、过期实体、权限不足与脚本异常不能把错误伪装成成功。
+
+因此，编译通过不等于里程碑完成；单元测试通过也不等于对 Agent 可用。
+
+## 2. 测试分层
+
+| 层 | 覆盖内容 | 是否需要 GPU | 是否需要窗口 |
+|---|---|---:|---:|
+| `pure_spec` 单元测试 | 注册表、错误、建议、panic 捕获、Schema 文档、RPC 行协议 | 否 | 否 |
+| 引擎基础单测 | 实体 ID、反射 JSON、类型索引、日志环、清单解析、脚本组件 | 否 | 否 |
+| Capability 契约测试 | 所有示例通过参数 Schema；能力名唯一；Schema 可编译 | 否 | 否 |
+| Capability 行为测试 | `world/time/log/render/asset/scene/input/script` 在测试上下文中的调用 | 否或视能力 | 否 |
+| `no_render` 集成测试 | 帧循环、脚本事件接口、RPC Pump、确定性单步、错误形态 | 否 | 否 |
+| `headless` 集成测试 | 2D/3D 渲染、截图尺寸/主色、资产加载、暂停/单步 | 是 | 否 |
+| 脚本集成测试 | Lua/JS/TS 各自加载、`init/update`、错误隔离、超时、权限、热重载 | 视情况 | 否（headless/no_render） |
+| CLI 端到端 | `init → check → run/call/eval`、退出码、stdout 协议纯净性 | 视命令 | 否 |
+| windowed 冒烟测试 | 窗口创建、输入事件、退出 | 是 | 是 |
+
+## 3. 当前证据（2026-12-15 工作区）
+
+> 本节记录盘点时的真实状态。恢复开发后应重新运行并更新日期与命令输出，不得沿用旧结果冒充当前通过。
+
+| 检查对象 | 结果 | 证据/备注 |
+|---|---|---|
+| `cargo test -p pure_spec --lib` | 通过，11 个测试 | 注册表、错误和 RPC 消息测试通过 |
+| `cargo check --workspace --all-targets` | 失败 | `pureengine` 尚未编译完成；缺失 `audio`、`script` 模块，且存在多类 Bevy 0.20 API 不匹配 |
+| `pureengine` 单元测试 | 未运行到 | 依赖库编译失败，无法执行 |
+| Capability 行为测试 | 尚未形成有效覆盖 | `TestCtx` 已写出草稿，但未被任何测试实际使用验证 |
+| Lua/JS 宿主 | 未实现 | 两个 crate 仍为 `placeholder()` |
+| CLI | 未实现 | `main` 仅输出 bootstrap 文本 |
+| 无头 2D/3D 集成 | 未验证 | 尚无可运行的 headless 测试路径 |
+| 截图真实渲染 | 未验证 | 只有内存图像的 ASCII/主色单测草稿，未证明 GPU 截图链路 |
+
+源码中共有约 50 处 `#[test]` 标记；其中 `pure_spec` 的 11 个已在本次盘点运行通过，其余主要位于尚未编译通过的引擎模块中，不能计为当前通过。
+
+## 4. 里程碑验收门槛
+
+### M0：基座
+
+- [x] `pure_spec` 注册表、错误和 RPC 类型可构建；
+- [x] `cargo test -p pure_spec --lib` 通过（本次盘点为 11 个测试）；
+- [ ] `cargo test -p pureengine --lib` 的基础层测试恢复通过（草稿接入后曾回归，见 status.md）。
+
+### M1：可运行内核
+
+完成标准：
+
+- [ ] `cargo check --workspace --all-targets` 通过；
+- [ ] `cargo test`（工作区）通过；
+- [ ] `system.capabilities` 能列出全部已注册能力；
+- [ ] 所有能力示例通过参数 Schema；
+- [ ] headless 测试能渲染 2D 与 3D 场景，并验证截图尺寸与主色；
+- [ ] 确定性测试：暂停后 `app.step` 推进的帧数、`update` 次数和 delta 符合预期；
+- [ ] `no_render` 测试能完成 spawn/query/set/remove 和错误路径；
+- [ ] RPC 测试能完成“暂停 → 单步 → 截图”并保持顺序。
+
+### M2：脚本运行时
+
+- [ ] 同一最小游戏在 Lua、JS、TS 三种语言下无头运行通过；
+- [ ] 每个脚本独立 VM 隔离得到验证；
+- [ ] 超时、内存上限、权限拒绝、脚本错误折叠和热重载各有测试；
+- [ ] 脚本不能访问项目外文件；
+- [ ] 脚本输出不污染 RPC stdout。
+
+### M3：CLI 与协议
+
+- [ ] `init/check/run/test/caps/describe/schema/call/eval/mcp` 按设计实现；
+- [ ] 端到端完成 `init → check → run`；
+- [ ] CLI JSON 输出和退出码可被脚本稳定消费；
+- [ ] stdio RPC 会话的 EOF、错误行和 Pending 顺序有测试。
+
+### M4：MCP 与代码生成
+
+- [ ] MCP 元工具可列出、描述和调用任意已注册能力；
+- [ ] 生成的 `.d.ts` 能让模板 TS 通过类型检查；
+- [ ] `api.json` 与 `system.schema` 内容一致；
+- [ ] 生成过程幂等且不依赖手工维护的第二份字段表。
+
+### M5：示例、文档与 CI
+
+- [ ] 2D/3D × Lua/JS/TS 示例可运行；
+- [ ] macOS/Linux/Windows CI 执行 fmt、clippy、test；
+- [ ] 文档中的已验证示例与仓库示例一致；
+- [ ] `AGENTS.md` 与 `system.guide` 不互相矛盾。
+
+## 5. 测试命名与组织建议
+
+- 单元测试放在所属模块的 `mod tests`；
+- 跨模块行为测试放入 `crates/pureengine/tests/` 或工作区 `tests/`，不要只依赖私有 `TestCtx`；
+- 集成测试使用显式模式标记：`no_render`、`headless`、`windowed`；
+- 需要 GPU 的测试在 CI 中单独分组，并允许无 GPU 环境跳过，但本地验收不得以跳过冒充通过；
+- 截图测试不做像素级全图比较，优先检查尺寸、非空、主色与 ASCII 预览，容忍抗锯齿和驱动差异；
+- 确定性测试应固定 `fixed_dt`，避免真实墙钟时间影响结果。
+
+## 6. 回归清单
+
+每次涉及以下区域时，必须运行对应回归：
+
+| 改动区域 | 必跑测试 |
+|---|---|
+| `pure_spec` 注册表/错误 | `cargo test -p pure_spec` + 全仓 Schema 示例检查 |
+| `reflect_json` | 组件编解码表驱动测试 + `world` Capability 测试 |
+| `entity_id` / `TypeIndex` | 过期实体、歧义名称、资源分类测试 |
+| `engine_stage`/时间 | 暂停、单步、固定 delta、退出截图集成测试 |
+| `rpc` Pending | 顺序、超时、通知、错误响应测试 |
+| `screenshot` | 无窗口截图、主色、尺寸、文件写入测试 |
+| `script` | 隔离、超时、权限、热重载、错误折叠测试 |
+| `project` | 未知字段、路径逃逸、模板往返测试 |
+| CLI/MCP | 命令输出、退出码、stdio 纯净性端到端测试 |
+
+## 7. 完成定义（Definition of Done）
+
+一个 Capability 或模块只有同时满足以下条件才算完成：
+
+1. 设计文档已登记契约与边界；
+2. 代码可编译且无新增高优先级 clippy 警告；
+3. 至少有正常路径、失败路径测试；
+4. 示例通过 Schema（如有示例）；
+5. 三种适用模式的行为已明确；
+6. 权限与危险等级已标记；
+7. 文档状态从“仅设计/未验证”更新为“已验证”，并附测试命令证据。
+## 8. 逐模块测试矩阵（实现期必备）
+
+| 模块 | 必备测试（正常 + 失败各至少一例） |
+|---|---|
+| `entity_id` | 编码往返、裸索引、精确代数过期、索引越界、负数/格式错误 |
+| `type_index` | 短名 vs 全路径 vs 大小写不敏感、歧义候选、Resource/Message 优先分类、未知建议、缓存重建 |
+| `reflect_json` | 按第 13 节矩阵：结构体补丁、未知字段（含建议）、元组/列表/数组/Map/Set、枚举三形态、Option、新类型、向量对象合并、四元数三形态、颜色四形态、句柄路径/运行时键/类型不匹配、默认值缺失、描述卡片 |
+| `caps/components` | 资源冒充组件、未注册类型、拼写阈值边界、脚本组件合并/替换/删除、必需关系阻断、prepare 不修改原值 |
+| `world` | spawn 原子性（中途失败不留实体）、set 补丁保留未写字段、query 过滤与分页、stale 引用、资源缺失、clear 例外 |
+| `time`/`app` | 暂停后 update 不投递、单步帧 delta 与次数、resume 清步、quit 截断校验、帧上限与退出截图时序、窗口缺失 |
+| `rpc` | 别名映射、通知无响应、Pending 串行与超时、错误响应结构、tclf 解析错误不中断会话 |
+| `screenshot` | headless 尺寸/主色、windowed 主窗口截图、no_render 拒绝、路径建目录失败、ascii=false 省略字段 |
+| `asset`/`scene` | 路径逃逸拒绝、未知扩展名、`runtime:` 类型错配、快照往返（含父子）、乱序父行限制、场景类型门槛 |
+| `input` | 键码构建（含非字符键的 logical 当前缺陷）、按下/释放同步、滚轮单位、release_all |
+| `script`（Hub） | 语言选择、未知扩展名、无宿主、迟到 init、错误折叠/淘汰、热重载节流与内容比对 |
+| `project` | 未知字段拒绝、定位行号、模板往返、脚本条目检查、权限标签检查 |
+| Lua/JS 宿主（M2） | VM 隔离、超时中断、内存上限、沙箱逃逸尝试（列举被拒路径）、错误行列 |
+| CLI/MCP（M3/M4） | 用法错误 exit 2、JSON 单对象输出、EOF 收尾、MCP 工具 Schema 与能力参数一致 |
+
+## 9. 测试运行命令（评审冻结）
+
+```bash
+cargo test -p pure_spec --lib
+cargo test -p pureengine --lib
+cargo test --workspace
+cargo test -p pureengine --test headless_2d -- --ignored   # GPU 环境
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --check
+```
+
+GPU/窗口相关测试以 `#[ignore]` 隔离并在 CI 中单开任务；本地 M1 验收须显式运行并保存输出到任务记录。

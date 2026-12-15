@@ -1,0 +1,290 @@
+# Capability 设计
+
+## 1. 核心模型
+
+PureEngine 的全部可操作能力都表达为 Capability。Capability 是 `pure_spec` 中的机器可读契约，而不是某个前端私有的函数：
+
+```text
+group.name
+  │
+  ├─ summary          一句话摘要
+  ├─ description      完整说明（Markdown）
+  ├─ params Schema    JSON Schema；无参数时为 None
+  ├─ result Schema    JSON Schema
+  ├─ examples         标题 + 参数示例
+  ├─ errors           除通用错误外可能返回的错误码
+  ├─ danger           只读 / 可变 / 破坏性 / 外部影响
+  ├─ stability        稳定 / 实验性
+  ├─ permission       脚本调用所需的权限标签，可为空
+  ├─ requires         运行前提，如 window、audio
+  └─ positional       CLI 裸参数对应字段（可选）
+```
+
+注册时以 Rust 类型参数 `P` 与结果 `R` 建立类型化 handler。注册表负责生成 Schema、解码参数、编码结果，并捕获 handler panic，将其转换为 `INTERNAL` 错误。
+
+核心不变量：
+
+- 能力名称全局唯一，格式为 `<group>.<name>`；
+- 每个示例必须通过对应参数 Schema；
+- Schema 必须能被 JSON Schema 验证器编译；
+- 同一能力只能注册一次，重复注册应视为程序错误；
+- 所有前端都通过同一注册表调用，不允许 CLI、MCP 或脚本绕过注册表另设命令语义。
+
+## 2. 调用流程
+
+```text
+调用方（CLI / RPC / MCP / 脚本）
+        │
+        ▼
+EngineCtx::call_as(origin, name, params)
+        │
+        ├─ 解析 Capability
+        ├─ 若 origin 为 Script，检查 permission
+        ├─ 替换当前 Origin 并记录统计
+        ├─ Registry::call
+        │     ├─ serde_path_to_error 解码参数
+        │     ├─ 类型化 handler
+        │     └─ catch_unwind → INTERNAL
+        └─ 编码结果为 JSON Value
+```
+
+无参数能力应容忍 `null`、`{}` 和 `[]`，以便不同前端使用一致的调用形态。
+
+## 3. 错误模型
+
+所有跨边界错误使用同一结构：
+
+```json
+{
+  "code": "INVALID_PARAMS",
+  "message": "unknown field `transation` for `Transform`",
+  "hint": "did you mean `translation`?",
+  "details": {
+    "path": "components.Transform",
+    "fields": ["translation", "rotation", "scale"]
+  }
+}
+```
+
+### 3.1 错误码
+
+| 代码 | 含义 | 典型处理建议 |
+|---|---|---|
+| `INVALID_PARAMS` | 参数与 Schema 不符，`details.path` 指向字段 | 按 `details.schema` 或 `system.describe` 修正 |
+| `UNKNOWN_CAPABILITY` | 能力不存在，`details.suggestions` 给出相近名称 | 使用建议名称或先调用 `system.capabilities` |
+| `NOT_FOUND` | 命名对象不存在，`details.kind` 说明对象类型 | 检查拼写、路径或先列表查询 |
+| `STALE_ENTITY` | 实体引用已过期，代数不匹配 | 重新查询实体，不要复用旧 ID |
+| `INVALID_STATE` | 操作本身合法，但当前状态不允许 | 等待 Pending 完成、恢复运行或改变前置状态 |
+| `PERMISSION_DENIED` | 脚本缺少权限标签 | 在 `project.toml` 中授权对应标签 |
+| `UNSUPPORTED` | 当前模式、构建或平台不支持 | 改用 headless/windowed 或启用相应宿主 |
+| `SCRIPT_ERROR` | 脚本编译或运行错误，details 含语言、行列、源码行 | 修复脚本或查看 `script.errors` |
+| `TIMEOUT` | 操作超过时间预算 | 检查资产、渲染或脚本是否卡住 |
+| `IO` | 文件系统错误，details 含路径 | 检查路径、权限和项目根 |
+| `RENDER` | GPU/渲染失败 | 查看日志与 `render.info` |
+| `INTERNAL` | 引擎缺陷，通常来自被捕获的 panic | 使用触发参数提 issue |
+
+### 3.2 JSON-RPC 映射
+
+`pure_spec` 将错误映射到 JSON-RPC 数字代码：
+
+| EngineError | JSON-RPC code |
+|---|---:|
+| `INVALID_PARAMS` | -32602 |
+| `UNKNOWN_CAPABILITY` | -32601 |
+| `INTERNAL` | -32603 |
+| 其他应用错误 | -32000 |
+
+协议层还定义解析错误、无效请求等代码。Capability 错误体必须放在 JSON-RPC `error.data` 中，不能只保留一句摘要。
+
+### 3.3 错误质量要求
+
+新增 Capability 时应尽量做到：
+
+- 参数路径精确到字段；
+- 未知字段给出已知字段列表或相近建议；
+- 名称拼写错误给出候选；
+- 文件型错误给出用户输入路径和规范化后的项目相对路径；
+- 状态错误说明“当前什么操作正在进行、应等待什么”；
+- 不以 panic、空结果或成功状态掩盖失败。
+
+## 4. 危险等级与前端确认
+
+| Danger | 含义 | 前端建议 |
+|---|---|---|
+| `ReadOnly` | 只观察状态 | 可直接调用 |
+| `Mutating` | 修改引擎或世界状态 | 正常调用，必要时提示将改变状态 |
+| `Destructive` | 删除、清理、退出、覆盖等不可逆操作 | CLI/MCP 可要求确认或显式参数 |
+| `External` | 访问网络、子进程或项目外文件 | 应与权限门禁叠加，默认谨慎 |
+
+`Danger` 是给操作者与 Agent 的风险提示，不替代脚本权限检查。
+
+## 5. `requires` 语义
+
+`requires` 表示运行前提，例如 `window`。当前注册表主要保存该元数据；具体 handler 仍须在不满足条件时返回 `UNSUPPORTED` 或相应的状态错误。前端不应因为一个能力标注了 `requires` 就假定注册表会自动拦截，因为拦截策略尚需统一实现与测试。
+
+设计要求：M1 编译通过后，应为每个 `requires` 能力补模式测试，确认 headless/no_render/windowed 三种模式的错误一致。
+
+## 6. 能力分组（目标清单与当前状态）
+
+下表的“已编码”指注册调用点已经存在于当前草稿代码中，不代表编译通过或测试通过。`audio` 与 `script` 模块文件目前缺失，是构建阻塞项。逐项参数、默认值、钳制、副作用与错误码见 [technical/capability-spec.md](technical/capability-spec.md)。
+
+### 6.1 `system`
+
+| Capability | 说明 | 状态 |
+|---|---|---|
+| `system.capabilities` | 按组/关键词列出能力，可选择返回详情 | 已编码，未验证 |
+| `system.describe` | 返回单个能力契约、错误说明与同组能力 | 已编码，未验证 |
+| `system.schema` | 返回整份注册表 Schema 文档 | 已编码，未验证 |
+| `system.ping` | 返回存活状态、帧号、版本与模式 | 已编码，未验证 |
+| `system.call` | 以 `{capability, params}` 通用调用 | 已编码，未验证 |
+| `system.guide` | 返回简短 Markdown 操作手册 | 已编码，未验证 |
+
+### 6.2 `app`
+
+| Capability | 说明 | 状态 |
+|---|---|---|
+| `app.info` | 引擎版本、模式、帧、项目、脚本、窗口、渲染器 | 已编码，未验证 |
+| `app.stats` | FPS、实体数、调用统计、脚本健康、日志量 | 已编码，未验证 |
+| `app.pause` | 暂停游戏时间 | 已编码，未验证 |
+| `app.resume` | 恢复游戏时间 | 已编码，未验证 |
+| `app.step` | 确定性推进 N 帧；跨帧 Pending | 已编码，未验证 |
+| `app.quit` | 在当前帧结束时退出 | 已编码，未验证 |
+| `app.window` | 读取主窗口状态 | 已编码，未验证 |
+| `app.set_window` | 修改窗口标题、尺寸、可见性 | 已编码，未验证 |
+| `app.screenshot` | 截图并等待完成，可含 ASCII 与主色 | 已编码，未验证 |
+
+### 6.3 `registry`
+
+| Capability | 说明 | 状态 |
+|---|---|---|
+| `registry.components` | 列出组件/资源/消息类型，支持搜索、精选列表、分页 | 已编码，未验证 |
+| `registry.describe` | 返回单个类型的字段、文档、默认 JSON、需求组件和可用性 | 已编码，未验证 |
+| `registry.resources` | 列出资源类型 | 已编码，未验证 |
+
+### 6.4 `world`
+
+| Capability | 说明 | 状态 |
+|---|---|---|
+| `world.spawn` | 用组件映射创建实体，支持父级与名称简写 | 已编码，未验证 |
+| `world.get` | 读取一个或全部可见组件 | 已编码，未验证 |
+| `world.set` | 以补丁语义写入组件 | 已编码，未验证 |
+| `world.remove` | 删除组件；受必需组件关系限制 | 已编码，未验证 |
+| `world.query` | 按 `with`/`without` 查询并批量返回组件 | 已编码，未验证 |
+| `world.count` | 按组件过滤计数 | 已编码，未验证 |
+| `world.entities` | 列出实体、名称、父子关系和组件名 | 已编码，未验证 |
+| `world.despawn` | 删除实体，可递归删除后代 | 已编码，未验证 |
+| `world.reparent` | 挂载或分离实体 | 已编码，未验证 |
+| `world.clear` | 清理 Agent 创建的实体，可保留例外 | 已编码，未验证 |
+| `world.get_resource` | 读取全局资源 | 已编码，未验证 |
+| `world.set_resource` | 补丁式修改全局资源 | 已编码，未验证 |
+
+### 6.5 `time`、`log`、`render`
+
+| 组 | Capability | 状态 |
+|---|---|---|
+| `time` | `info`、`set_scale`、`set_max_delta`、`set_fixed_delta` | 已编码，未验证 |
+| `log` | `tail`、`errors`、`write`、`clear` | 已编码，未验证 |
+| `render` | `info`、`set_clear_color`、`set_msaa`、`set_ambient` | 已编码，未验证 |
+
+README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.errors`。评审时应确认是否将其保留在公开契约中。
+
+### 6.6 `asset`
+
+| Capability | 说明 | 状态 |
+|---|---|---|
+| `asset.files` | 列出资产根目录文件，支持扩展名/文本过滤与分页 | 已编码，未验证 |
+| `asset.load` | 发起文件资产加载，等待递归依赖完成 | 已编码，未验证 |
+| `asset.status` | 查询文件资产或运行时资产状态 | 已编码，未验证 |
+| `asset.list` | 列出运行时资产键 | 已编码，未验证 |
+| `asset.inspect` | 判断引用是文件还是运行时资产，并报告类型/存在性 | 已编码，未验证 |
+| `asset.create_mesh` | 创建程序化网格，返回 `runtime:` 键 | 已编码，未验证 |
+| `asset.create_texture` | 创建纯色纹理，返回 `runtime:` 键 | 已编码，未验证 |
+| `asset.create_material_2d` | 创建 2D 材质 | 已编码，未验证 |
+| `asset.create_material_3d` | 用 `StandardMaterial` 字段创建 3D 材质 | 已编码，未验证 |
+
+路径安全规则、支持的扩展名与模式限制见 [reflect-json.md](reflect-json.md) 和 [project-format.md](project-format.md)。
+
+### 6.7 `scene`
+
+| Capability | 说明 | 状态 |
+|---|---|---|
+| `scene.snapshot` | 把实体与组件序列化为 JSON 快照 | 已编码，未验证 |
+| `scene.restore` | 将快照恢复为新实体并返回 ID 映射 | 已编码，未验证 |
+| `scene.spawn` | 加载 glTF 场景或 Bevy WorldAsset 场景 | 已编码，未验证 |
+| `scene.save` | 把快照写入 JSON 文件 | 已编码，未验证 |
+
+快照不是跨版本稳定存档格式。`format` 与 `version` 字段用于识别输入，但 v1 不承诺长期兼容；需要兼容策略时另加 ADR。
+
+### 6.8 `input`
+
+| Capability | 说明 | 状态 |
+|---|---|---|
+| `input.state` | 读取当前按键、鼠标按钮和累积运动 | 已编码，未验证 |
+| `input.key_codes` | 列出 `KeyCode` 名称 | 已编码，未验证 |
+| `input.key` | 按下或释放按键，并写入 Bevy 消息 | 已编码，未验证 |
+| `input.mouse_move` | 移动光标并累积运动 | 已编码，未验证 |
+| `input.mouse_button` | 按下或释放鼠标按钮 | 已编码，未验证 |
+| `input.mouse_wheel` | 注入滚轮滚动 | 已编码，未验证 |
+| `input.release_all` | 释放所有按键与鼠标按钮 | 已编码，未验证 |
+
+输入注入必须与真实窗口输入走同一消息路径，避免脚本收到与运行状态不一致的合成事件。
+
+### 6.9 `audio` 与 `script`（缺失，设计中）
+
+`caps/mod.rs` 已声明 `audio`、`script` 模块并在注册表中调用其 `register`，但对应文件尚不存在，因此当前工作区无法编译。这两组在评审前应补齐设计，再决定实现顺序。
+
+建议的目标能力如下，最终参数以评审后的契约测试为准：
+
+| 组 | 建议 Capability | 设计要点 |
+|---|---|---|
+| `audio` | `audio.play` | 接收资产路径或 `runtime:` 键、目标实体、音量/循环/速度等播放设置；无音频后端时返回 `UNSUPPORTED` |
+| `audio` | `audio.stop` | 停止实体上的音频，区分“移除播放器”和“暂停” |
+| `audio` | `audio.pause`、`audio.resume` | 若底层 sink 支持，明确暂停是保留播放位置还是从头播放 |
+| `audio` | `audio.set_volume` | 同时定义作用对象：单实体播放、全局音量或指定 sink |
+| `audio` | `audio.list` | 列出可播放声音、当前播放实体和状态 |
+| `script` | `script.load` | 按脚本 ID/路径和源码加载；需要 `script` 权限 |
+| `script` | `script.unload` | 卸载指定脚本并清理其错误记录 |
+| `script` | `script.reload` | 重新加载一个或全部脚本；定义局部状态丢失语义 |
+| `script` | `script.list` | 返回语言、状态、钩子、加载耗时和错误 |
+| `script` | `script.eval` | 在指定语言中求值短片段；需要 `script` 权限 |
+| `script` | `script.errors` | 返回折叠后的脚本错误 |
+| `script` | `script.clear_errors` | 清理错误记录 |
+| `script` | `script.events` | 返回可订阅事件及示例载荷 |
+
+注：引擎核心已调用 `script.reload`，但在 `script` 能力组实现前，该调用必然失败。这是当前草稿的已知缺口，设计评审应明确它属于 M1 必备能力还是可延后能力。
+
+## 7. 统计与可观测性
+
+每次 Capability 调用应更新：
+
+- 总调用数和错误数；
+- 按 Origin 统计；
+- 按 Capability 统计；
+- 最近一次错误（能力、错误码、消息、帧号）。
+
+脚本错误由 `Session` 与 `ScriptHub` 双层记录：语义上应明确哪一层是权威来源，避免 `script.errors` 与 `app.stats.script_errors` 计数不一致。建议以 `Session` 的折叠错误作为运行期权威视图，`ScriptHub` 只保留宿主报告的原始归并结果，最终实现时二选一或明确同步规则。
+
+## 8. 新增 Capability 的准入清单
+
+新增或修改 Capability 时必须回答：
+
+1. 名称和分组是什么？是否能用一句话向 Agent 解释？
+2. 参数与结果的类型、默认值和未知字段策略是什么？
+3. 是否跨帧？若是，Pending 的完成、失败和超时条件是什么？
+4. 是否改变状态？危险等级是什么？
+5. 脚本是否允许？若不允许，权限标签是什么？
+6. 在三种运行模式下分别是什么行为？
+7. 失败时返回哪种错误码，`details` 是否足够行动？
+8. 是否至少有一个通过 Schema 的示例？示例参数是否能在测试模式中真实执行？
+9. 是否影响截图、确定性、热重载或脚本事件顺序？
+10. 是否需要同步更新 `docs/capabilities.md`、脚本类型声明和 MCP 工具映射？
+
+## 9. 版本与兼容性
+
+v1 阶段允许在里程碑之间调整未发布 Capability 的参数形状，但必须遵守：
+
+- 已发布的 `system.schema` 是事实来源；
+- 破坏性变更必须更新示例与契约测试；
+- 错误码只能新增或明确废弃，不能默默改变含义；
+- `danger`、`permission`、`requires` 的变化属于契约变化，应在变更记录中说明；
+- 脚本组件名称与实体 ID 格式属于长期兼容面，变更门槛高于普通参数。

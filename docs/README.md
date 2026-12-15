@@ -1,0 +1,65 @@
+# PureEngine 设计文档
+
+本目录是 PureEngine 的详细设计与实现状态说明。根目录 [README.md](../README.md) 负责介绍愿景、总体规划和里程碑；本目录负责定义各子系统“应该如何工作”、当前代码到了哪一步，以及下一步的验收标准。
+
+在设计评审通过之前，不继续扩写引擎代码。评审时应优先确认下列高影响决策：
+
+1. 是否接受直接以 Bevy 0.20.1 为运行时底座，并以 `pureengine` 作为隔离层；
+2. 是否接受“能力注册表”作为 CLI、JSON-RPC、MCP 和脚本 API 的唯一契约来源；
+3. 是否接受反射 JSON + 脚本组件的通用数据模型；
+4. 是否接受每文件独立 VM、挂起请求（Pending）和确定性单步的运行时模型；
+5. 是否接受 `project.toml`、权限标签和路径边界规则。
+
+## 文档索引
+
+| 文档 | 内容 | 主要读者 |
+|---|---|---|
+| [architecture.md](architecture.md) | 总体架构、crate 边界、运行模式、帧循环、上下文与安全边界 | 引擎开发者、评审者 |
+| [capabilities.md](capabilities.md) | Capability 契约、错误模型、权限、分组清单、Pending 语义 | 引擎开发者、Agent 集成者 |
+| [reflect-json.md](reflect-json.md) | 实体 ID、组件 JSON、反射编解码、脚本组件、资源与资产引用 | 引擎与脚本开发者 |
+| [scripting.md](scripting.md) | ScriptHost/ScriptHub、事件、Lua、JS/TS、沙箱、热重载 | 脚本运行时开发者 |
+| [cli-and-mcp.md](cli-and-mcp.md) | `pure` CLI、stdio JSON-RPC、MCP 工具与代码生成 | 工具链开发者、Agent 集成者 |
+| [project-format.md](project-format.md) | `project.toml` 格式、路径规则、默认值和检查规则 | 项目作者、CLI 开发者 |
+| [testing.md](testing.md) | 测试分层、当前验证结果、里程碑验收门槛 | 所有贡献者 |
+| [status.md](status.md) | 当前工作区快照：已验证、已编码未验证、缺失与阻塞项 | 所有贡献者 |
+| [technical/module-design.md](technical/module-design.md) | 逐模块技术方案：算法、不变量、失败模式、测试点 | 实现者、评审者 |
+| [technical/capability-spec.md](technical/capability-spec.md) | 62 个已编码 Capability 与 audio/script 目标契约的逐项规格 | 实现者、Agent 集成者 |
+| [technical/protocols.md](technical/protocols.md) | JSON-RPC、Schema 文档、场景快照、错误与事件的线格式 | 工具链开发者 |
+| [technical/implementation-plan.md](technical/implementation-plan.md) | 从当前不可编译状态恢复到可验证状态的分阶段计划与门槛 | 实现者、评审者 |
+| [tradeoffs.md](tradeoffs.md) | 38 项关键设计的取舍台账：为什么这样选、好处、弊端、备选对比、适用边界、推翻信号 | 所有贡献者、评审者 |
+| [evolution.md](evolution.md) | 如何讨论、实验、修订和推翻既有设计；变更分级与复审触发器 | 所有贡献者 |
+| [adr/](adr/README.md) | 关键架构决策记录 | 评审者、长期维护者 |
+
+## 状态用语
+
+为避免规划与实现混淆，本文档统一使用以下状态：
+
+| 状态 | 含义 |
+|---|---|
+| **已验证** | 代码可构建，且有自动化测试在当前工作区通过 |
+| **已编码，未验证** | 代码已经写出，但尚未成功编译、尚未运行或行为未经测试证明 |
+| **部分实现** | 契约或骨架存在，但关键路径未完成 |
+| **仅设计/规划** | 只有文档定义，没有对应实现 |
+| **待决策** | 设计上存在多种可行方案，需要评审确认后再实现 |
+
+“已编码”不等于“可用”。例如，当前能力注册代码中列出的能力在全仓编译通过前，不能对外宣称已经可运行。
+
+## 设计原则摘要
+
+1. **一个接口**：CLI、JSON-RPC、MCP、Lua、JS/TS 都应调用同一套 Capability，而不是各维护一份命令表。
+2. **可发现优先**：能力必须能通过 `system.capabilities`、`system.describe`、`system.schema` 被发现。
+3. **错误可行动**：错误应包含稳定代码、路径、建议或下一步操作，而非裸字符串。
+4. **可验证优先**：引擎必须支持无窗口、确定性单步、截图和结构化日志，使 Agent 可以闭环验证结果。
+5. **复用 Bevy**：不自研渲染器、ECS、资产加载器、窗口和场景系统；自研范围集中在操作面、编解码、脚本桥接和运行控制。
+6. **默认最小权限**：脚本默认不能访问文件系统、网络和子进程；逃生口能力需要 `project.toml` 显式授权。
+7. **失败不扩散**：单个能力失败、脚本回调失败或单个 Pending 超时，不应无条件终止整个进程；具体语义由能力契约定义。
+
+## 文档维护规则
+
+- 改变公开 Capability、JSON 形态、错误码、权限标签或 `project.toml` 字段时，必须同步更新对应设计文档。
+- 新增能力组时，应在 [capabilities.md](capabilities.md) 中登记名称、参数/结果要点、权限、危险等级、是否跨帧及状态。
+- 新增或改变关键取舍时，必须在 [tradeoffs.md](tradeoffs.md) 中新增/修订条目；重大变更另加 ADR。
+- 新增架构取舍时，应增加或更新 ADR，而不是只改代码注释。
+- 每个里程碑完成时，应更新 [status.md](status.md) 与 [testing.md](testing.md) 中的验证证据。
+- 文档中的示例要区分“目标示例”和“已验证示例”。未验证示例应明确标注。
+- 当结论被推翻时，保留旧条目并标注被取代关系与迁移方式，禁止静默改写历史（流程见 [evolution.md](evolution.md)）。

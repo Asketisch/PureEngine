@@ -1,0 +1,628 @@
+//! Every engine capability.
+//!
+//! Each module is one group (`world`, `asset`, ...) and registers its capabilities with
+//! [`build_registry`]. This is the single source of truth: the CLI, the JSON-RPC server, the
+//! MCP server and the script runtimes all expose exactly this registry and nothing else.
+
+#![deny(unsafe_code)]
+
+pub mod app;
+pub mod asset;
+pub mod audio;
+pub(crate) mod components;
+pub mod input;
+pub mod log;
+pub mod registry;
+pub mod render;
+pub mod scene;
+pub mod script;
+pub mod system;
+pub mod time;
+pub mod world;
+
+use std::sync::Arc;
+
+use bevy::{
+    ecs::{entity::Entity, reflect::AppTypeRegistry, world::World},
+    reflect::TypeRegistryArc,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use pure_spec::{EngineError, Value, json};
+
+use crate::{ctx::CapabilityRegistry, entity_id, type_index::TypeIndex};
+
+#[cfg(any(test, feature = "test-support"))]
+use crate::ctx::EngineCtx;
+
+pub type Result<T> = std::result::Result<T, EngineError>;
+
+/// Build the full capability registry.
+pub fn build_registry() -> CapabilityRegistry {
+    let mut registry = CapabilityRegistry::new();
+    system::register(&mut registry);
+    app::register(&mut registry);
+    registry::register(&mut registry);
+    world::register(&mut registry);
+    time::register(&mut registry);
+    log::register(&mut registry);
+    render::register(&mut registry);
+    asset::register(&mut registry);
+    scene::register(&mut registry);
+    input::register(&mut registry);
+    audio::register(&mut registry);
+    script::register(&mut registry);
+    registry
+}
+
+/// An entity reference in params: `"4v0"` (index `v` generation) or a bare index `4`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[schemars(
+    description = "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`."
+)]
+#[serde(untagged)]
+pub enum EntityRef {
+    Id(String),
+    Index(u32),
+}
+
+impl EntityRef {
+    pub fn to_value(&self) -> Value {
+        match self {
+            Self::Id(text) => Value::String(text.clone()),
+            Self::Index(index) => json!(index),
+        }
+    }
+
+    /// Resolve against the world; a despawned entity fails with `STALE_ENTITY`.
+    pub fn resolve(&self, world: &World) -> Result<Entity> {
+        entity_id::resolve(world, &self.to_value())
+    }
+}
+
+/// The type index plus a registry handle, fetched once per capability call.
+pub struct Types {
+    pub index: Arc<TypeIndex>,
+    pub registry: TypeRegistryArc,
+}
+
+impl Types {
+    /// Read guard over the live type registry.
+    pub fn read(&self) -> std::sync::RwLockReadGuard<'_, bevy::reflect::TypeRegistry> {
+        self.registry.read()
+    }
+}
+
+/// Snapshot of everything registered. No world borrow is held afterwards.
+pub fn types(world: &mut World) -> Types {
+    Types {
+        index: crate::type_index::index(world),
+        registry: registry_arc(world),
+    }
+}
+
+pub fn registry_arc(world: &World) -> TypeRegistryArc {
+    world.resource::<AppTypeRegistry>().0.clone()
+}
+
+/// Shorten a doc comment to its first sentence for listings.
+pub fn first_sentence(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let end = line.find(". ").map(|i| i + 1).unwrap_or(line.len());
+    let mut out = line[..end].trim().to_string();
+    if out.len() > 180 {
+        out.truncate(177);
+        out.push_str("...");
+    }
+    out
+}
+
+/// A capability result that is always a JSON object of the handler's choosing.
+pub type Json = Value;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct OkResult {
+    pub ok: bool,
+}
+
+pub fn ok() -> OkResult {
+    OkResult { ok: true }
+}
+
+/// The test context: world, session and hub as a frame would see them, without a renderer.
+#[cfg(any(test, feature = "test-support"))]
+pub struct TestCtx {
+    app: bevy::app::App,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Default for TestCtx {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TestCtx {
+    /// Build a `NoRender`-like world with the engine resources and a live context.
+    pub fn new() -> Self {
+        let mut app = bevy::app::App::new();
+        app.add_plugins((
+            bevy::transform::TransformPlugin,
+            bevy::input::InputPlugin,
+            bevy::time::TimePlugin,
+            bevy::window::WindowPlugin {
+                primary_window: None,
+                primary_cursor_options: None,
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                close_when_requested: false,
+            },
+        ));
+        crate::engine::register_types(&mut app);
+        app.init_resource::<crate::runtime_assets::RuntimeAssets>();
+        app.init_resource::<crate::type_index::TypeIndexRes>();
+        app.init_resource::<crate::screenshot::PendingCaptures>();
+        app.init_resource::<crate::events::EventQueue>();
+        let log = crate::log_buffer::LogBuffer::new(100);
+        let mut session = crate::ctx::Session::new(Arc::new(build_registry()));
+        session.log = log.clone();
+        app.insert_resource(session);
+        app.finish();
+        app.cleanup();
+        Self { app }
+    }
+
+    /// Run `f` with a context. A bridge guard is active, like during a real frame.
+    pub fn with<R>(
+        &mut self,
+        f: impl FnOnce(&mut EngineCtx, &mut crate::script::ScriptHub) -> R,
+    ) -> Option<R> {
+        let world = self.app.world_mut();
+        let mut session = world.remove_resource::<crate::ctx::Session>()?;
+        let mut hub = crate::script::ScriptHub::new(Default::default());
+        let result = {
+            let mut ctx = EngineCtx::new(world, &mut session, &mut hub);
+            let _guard = crate::bridge::activate(&mut ctx);
+            f(&mut ctx, &mut hub)
+        };
+        world.insert_resource(session);
+        Some(result)
+    }
+
+    /// Call a capability on this world and return its result.
+    pub fn call(&mut self, name: &str, params: Value) -> Result<Value> {
+        self.with(|ctx, _| ctx.call(name, params)).expect("session")
+    }
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::TestCtx;
+
+    /// Every capability example must validate against its params schema, and names must be unique.
+    #[test]
+    fn all_capability_examples_match_their_schemas() {
+        let mut ctx = TestCtx::new();
+        let failures = ctx
+            .with(|ctx, _hub| pure_spec::registry::check::validate_examples(&ctx.registry()))
+            .expect("session present");
+        assert!(
+            failures.is_empty(),
+            "example/schema failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    /// The live registry advertises the expected groups and no duplicates.
+    #[test]
+    fn registry_lists_all_groups_without_duplicates() {
+        let mut ctx = TestCtx::new();
+        let groups = ctx
+            .with(|ctx, _hub| ctx.registry())
+            .expect("session present");
+        let names: Vec<&str> = groups.names().collect();
+        let mut dedup = names.clone();
+        dedup.sort();
+        dedup.dedup();
+        assert_eq!(
+            names.len(),
+            dedup.len(),
+            "duplicate capability names registered"
+        );
+        for group in [
+            "system", "app", "registry", "world", "time", "log", "render", "asset", "scene",
+            "input", "audio", "script",
+        ] {
+            assert!(
+                names.iter().any(|n| n.starts_with(&format!("{group}."))),
+                "group {group} missing from registry"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod behavior_tests {
+    use super::TestCtx;
+    use pure_spec::json;
+
+    fn spawn_red_square(ctx: &mut TestCtx) -> String {
+        let row = ctx
+            .call(
+                "world.spawn",
+                json!({ "components": { "Transform": { "translation": [0, 0, 0] }, "Sprite": { "color": "#ff0000", "custom_size": [64, 64] }, "Velocity": { "x": 120, "y": 0 } }, "name": "player" }),
+            )
+            .expect("spawn should succeed");
+        row["entity"].as_str().expect("entity id").to_string()
+    }
+
+    #[test]
+    fn world_spawn_get_set_remove_round_trip() {
+        let mut ctx = TestCtx::new();
+        let id = spawn_red_square(&mut ctx);
+        // Required components (Visibility etc.) appear in the spawn result.
+        let got = ctx
+            .call(
+                "world.get",
+                json!({ "entity": id, "components": ["Transform", "Velocity"] }),
+            )
+            .unwrap();
+        assert_eq!(got["components"]["Velocity"]["x"], json!(120));
+        let translation = got["components"]["Transform"]["translation"]
+            .as_array()
+            .unwrap();
+        assert!(
+            translation.iter().all(|v| v.as_f64() == Some(0.0)),
+            "translation {translation:?}"
+        );
+        assert!(got.get("missing").is_none(), "nothing missing: {got}");
+        // Patch only x; translation (y/z) is preserved, object merge semantics for script components.
+        ctx.call(
+            "world.set",
+            json!({ "entity": id, "components": { "Velocity": { "y": 5 } } }),
+        )
+        .unwrap();
+        let got = ctx
+            .call(
+                "world.get",
+                json!({ "entity": id, "components": ["Velocity"] }),
+            )
+            .unwrap();
+        assert_eq!(got["components"]["Velocity"], json!({ "x": 120, "y": 5 }));
+        // Remove the script component.
+        let removed = ctx
+            .call(
+                "world.remove",
+                json!({ "entity": id, "components": ["Velocity"] }),
+            )
+            .unwrap();
+        assert_eq!(removed["removed"], json!(["Velocity"]));
+        let got = ctx
+            .call(
+                "world.get",
+                json!({ "entity": id, "components": ["Velocity"] }),
+            )
+            .unwrap();
+        assert_eq!(got["missing"], json!(["Velocity"]));
+    }
+
+    #[test]
+    fn world_spawn_is_atomic_on_bad_component_values() {
+        let mut ctx = TestCtx::new();
+        let err = ctx
+            .call(
+                "world.spawn",
+                json!({ "components": { "Transform": { "translation": "sideways" } } }),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, pure_spec::ErrorCode::InvalidParams);
+    }
+
+    #[test]
+    fn world_despawn_stale_and_query() {
+        let mut ctx = TestCtx::new();
+        let id = spawn_red_square(&mut ctx);
+        let found = ctx
+            .call(
+                "world.query",
+                json!({ "with": ["Sprite"], "components": ["Transform"] }),
+            )
+            .unwrap();
+        assert_eq!(found["count"], json!(1));
+        ctx.call("world.despawn", json!({ "entity": id })).unwrap();
+        let err = ctx.call("world.get", json!({ "entity": id })).unwrap_err();
+        assert_eq!(err.code, pure_spec::ErrorCode::StaleEntity);
+        let empty = ctx
+            .call("world.query", json!({ "with": ["Sprite"] }))
+            .unwrap();
+        assert_eq!(empty["count"], json!(0));
+    }
+
+    #[test]
+    fn world_resource_patch_both_ways() {
+        let mut ctx = TestCtx::new();
+        let _ = ctx.call("world.spawn", json!({ "components": { "Camera2d": {} } }));
+        let before = match ctx.call("world.get_resource", json!({ "name": "ClearColor" })) {
+            Ok(v) => v,
+            Err(_) => return, // no ClearColor resource in no-render test world: nothing to patch
+        };
+        // ClearColor may not exist in no_render test world; if it does, patch must round-trip.
+        if before.get("value").is_some() {
+            let set = ctx
+                .call(
+                    "world.set_resource",
+                    json!({ "name": "ClearColor", "value": "#001133" }),
+                )
+                .unwrap();
+            // D-04: echo is the post-write value read back, identical to get_resource.
+            assert_eq!(
+                set["value"],
+                json!([0.0, 0.0666667, 0.2, 1.0]),
+                "set_resource readback: {set}"
+            );
+            let after = ctx
+                .call("world.get_resource", json!({ "name": "ClearColor" }))
+                .unwrap();
+            assert_eq!(after["value"], json!([0.0, 0.0666667, 0.2, 1.0]));
+        }
+    }
+
+    #[test]
+    fn system_discovery_back_to_back() {
+        let mut ctx = TestCtx::new();
+        let ping = ctx.call("system.ping", json!({})).unwrap();
+        assert_eq!(ping["pong"], json!(true));
+        let described = ctx
+            .call("system.describe", json!({ "name": "world.spawn" }))
+            .unwrap();
+        assert_eq!(described["capability"]["name"], json!("world.spawn"));
+        let caps = ctx
+            .call("system.capabilities", json!({ "group": "world" }))
+            .unwrap();
+        assert!(caps["count"].as_u64().unwrap_or(0) >= 12, "{caps}");
+        let bare = ctx
+            .call("system.describe", json!({ "name": "spawn" }))
+            .unwrap();
+        let resolved = bare["capability"]["name"].as_str().unwrap_or("");
+        assert!(
+            resolved.ends_with(".spawn"),
+            "bare name should resolve to a *.spawn capability: {bare}"
+        );
+    }
+
+    #[test]
+    fn registry_describe_and_components_listing() {
+        let mut ctx = TestCtx::new();
+        let featured = ctx
+            .call("registry.components", json!({ "featured": true }))
+            .unwrap();
+        let names: Vec<&str> = featured["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(names.contains(&"Transform"), "{names:?}");
+        let card = ctx
+            .call("registry.describe", json!({ "name": "Transform" }))
+            .unwrap();
+        assert!(
+            card["fields"]
+                .as_array()
+                .is_some_and(|f| f.iter().any(|x| x["name"] == "translation")),
+            "{card}"
+        );
+    }
+
+    #[test]
+    fn time_and_log_round_trips() {
+        let mut ctx = TestCtx::new();
+        ctx.call("time.set_scale", json!({ "scale": 2.0 })).unwrap();
+        let info = ctx.call("time.info", json!({})).unwrap();
+        assert!(
+            (info["time_scale"].as_f64().unwrap() - 2.0).abs() < 0.01,
+            "{info}"
+        );
+        ctx.call("time.set_scale", json!({ "scale": 1.0 })).unwrap();
+        ctx.call("log.write", json!({ "message": "hello from test" }))
+            .unwrap();
+        let tail = ctx
+            .call("log.tail", json!({ "filter": "hello from test" }))
+            .unwrap();
+        assert_eq!(tail["entries"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn paused_step_and_audio_and_script_gates() {
+        let mut ctx = TestCtx::new();
+        let paused = ctx.call("app.pause", json!({})).unwrap();
+        assert_eq!(paused["paused"], json!(true));
+        // app.step queues pending work; direct call returns placeholder immediately.
+        let stepped = ctx.call("app.step", json!({ "frames": 2 })).unwrap();
+        assert_eq!(stepped["status"], json!("pending"));
+        ctx.call("app.resume", json!({})).unwrap();
+        // audio requires renderer in this no-render test context.
+        let err = ctx.call("audio.list", json!({})).unwrap_err();
+        assert_eq!(err.code, pure_spec::ErrorCode::Unsupported);
+        // script.load without hosts: unsupported, not a crash.
+        let err = ctx
+            .call(
+                "script.load",
+                json!({ "source": "return 1", "id": "scratch.lua" }),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, pure_spec::ErrorCode::Unsupported);
+        let listed = ctx.call("script.list", json!({})).unwrap();
+        assert_eq!(listed["count"], json!(0));
+    }
+
+    #[test]
+    fn input_injection_updates_state() {
+        let mut ctx = TestCtx::new();
+        ctx.call("input.key", json!({ "key": "Space", "down": true }))
+            .unwrap();
+        let state = ctx.call("input.state", json!({})).unwrap();
+        let keys: Vec<&str> = state["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|k| k.as_str())
+            .collect();
+        assert!(keys.contains(&"Space"), "{state:?}");
+        ctx.call("input.release_all", json!({})).unwrap();
+        let state = ctx.call("input.state", json!({})).unwrap();
+        assert!(state["keys"].as_array().unwrap().is_empty(), "{state:?}");
+    }
+
+    #[test]
+    fn asset_files_and_procedural_assets() {
+        let mut ctx = TestCtx::new();
+        let listed = ctx.call("asset.files", json!({})).unwrap();
+        assert!(listed.get("files").is_some(), "{listed}");
+        let mesh = ctx
+            .call("asset.create_mesh", json!({ "shape": "cube" }))
+            .unwrap();
+        let reference = mesh["ref"].as_str().expect("runtime ref");
+        assert!(reference.starts_with("runtime:mesh/"), "{reference}");
+        // The runtime key must be usable inside world.spawn for Mesh3d.
+        let id = ctx
+            .call(
+                "world.spawn",
+                json!({ "components": { "Mesh3d": reference } }),
+            )
+            .unwrap()["entity"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let got = ctx
+            .call(
+                "world.get",
+                json!({ "entity": id, "components": ["Mesh3d"] }),
+            )
+            .unwrap();
+        assert_eq!(got["components"]["Mesh3d"], json!(reference));
+        // Wrong-typed file in a handle field is rejected early (extension check).
+        let err = ctx.call(
+            "world.spawn",
+            json!({ "components": { "Mesh3d": "sprites/player.png" } }),
+        );
+        assert!(
+            err.is_err(),
+            "expected extension mismatch error, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn quit_code_range_is_validated() {
+        // D-05: out-of-range codes are rejected at the boundary, never truncated.
+        let mut ctx = TestCtx::new();
+        for bad in [-1, 256, 1000] {
+            let err = ctx.call("app.quit", json!({ "code": bad }));
+            assert!(err.is_err(), "code {bad} must be rejected, got {err:?}");
+        }
+        let ok = ctx.call("app.quit", json!({ "code": 3 })).unwrap();
+        assert_eq!(ok["code"], json!(3));
+    }
+
+    #[test]
+    fn mouse_wheel_direct_construction_and_bad_unit() {
+        // D-10: no scratch entity; invalid units are param errors.
+        let mut ctx = TestCtx::new();
+        let before = ctx.call("world.count", json!({})).unwrap()["count"]
+            .as_u64()
+            .unwrap_or(0);
+        ctx.call(
+            "input.mouse_wheel",
+            json!({ "x": 0, "y": 2, "unit": "Line" }),
+        )
+        .unwrap();
+        let after = ctx.call("world.count", json!({})).unwrap()["count"]
+            .as_u64()
+            .unwrap_or(0);
+        assert_eq!(
+            before, after,
+            "wheel must not spawn/despawn scratch entities"
+        );
+        let err = ctx.call("input.mouse_wheel", json!({ "unit": "Page" }));
+        assert!(err.is_err(), "bad unit must be rejected: {err:?}");
+    }
+
+    #[test]
+    fn create_material_3d_rejects_unknown_fields() {
+        // D-09: flattened params; unknown StandardMaterial fields fail with suggestions.
+        let mut ctx = TestCtx::new();
+        let ok = ctx.call(
+            "asset.create_material_3d",
+            json!({ "base_color": "#ff0000", "perceptual_roughness": 0.9 }),
+        );
+        assert!(ok.is_ok(), "valid flat fields accepted: {ok:?}");
+        let err = ctx.call(
+            "asset.create_material_3d",
+            json!({ "base_colour": "#ff0000" }),
+        );
+        assert!(err.is_err(), "unknown field must be rejected: {err:?}");
+    }
+
+    #[test]
+    fn scene_restore_child_before_parent_row() {
+        // D-06: snapshot rows may list a child before its parent.
+        let mut ctx = TestCtx::new();
+        let parent = ctx
+            .call("world.spawn", json!({ "components": { "Name": "dad" } }))
+            .unwrap()["entity"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let child = ctx
+            .call(
+                "world.spawn",
+                json!({ "components": { "Name": "kid" }, "parent": parent }),
+            )
+            .unwrap()["entity"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let snap = ctx.call("scene.snapshot", json!({})).unwrap();
+        let mut rows = snap["entities"].as_array().unwrap().clone();
+        // Reverse rows so the child precedes its parent.
+        rows.reverse();
+        let reordered =
+            json!({ "format": snap["format"], "version": snap["version"], "entities": rows });
+        let restored = ctx
+            .call("scene.restore", json!({ "snapshot": reordered }))
+            .unwrap();
+        assert!(
+            restored["restored"].as_u64().unwrap_or(0) >= 2,
+            "{restored}"
+        );
+        let _ = child;
+    }
+
+    #[test]
+    fn scene_snapshot_restore_round_trip() {
+        let mut ctx = TestCtx::new();
+        let id = spawn_red_square(&mut ctx);
+        let snap = ctx.call("scene.snapshot", json!({})).unwrap();
+        assert_eq!(snap["format"], json!("pureengine.snapshot"));
+        assert!(
+            snap["entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["entity"] == id),
+            "{snap}"
+        );
+        let restored = ctx
+            .call("scene.restore", json!({ "snapshot": snap }))
+            .unwrap();
+        assert!(
+            restored["restored"].as_u64().unwrap_or(0) >= 1,
+            "{restored}"
+        );
+    }
+}

@@ -1,0 +1,31 @@
+[project]
+name = "hello_3d_lua"
+version = "0.1.0"
+description = ""
+entry = "scripts/main.lua"
+dimension = "3d"
+
+[window]
+title = "hello_3d_lua"
+width = 800
+height = 600
+resizable = true
+vsync = true
+
+[permissions]
+grants = []
+
+[scripts]
+entries = []
+timeout_ms = 1000
+memory_mb = 64
+watch = true
+
+[time]
+max_delta = 0.25
+fixed_delta = 0.016666666666666666
+time_scale = 1.0
+
+[render]
+msaa = "off"
+power_preference = "high"

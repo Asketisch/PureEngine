@@ -1,0 +1,174 @@
+// `EngineError` is 128B by design (see pure_spec lib.rs); test closures return it too.
+#![allow(clippy::result_large_err)]
+use pure_spec::json;
+use pureengine::{
+    caps::TestCtx,
+    engine::{Engine, EngineConfig, Hosts},
+    project::LoadedProject,
+};
+use pureengine_lua::lua_host;
+
+fn run_with_lua(script: &str, frames: u64) -> (i32, Vec<String>) {
+    let manifest = r#"
+[project]
+name = "lua-test"
+entry = "scripts/main.lua"
+dimension = "2d"
+
+[window]
+width = 128
+height = 96
+
+[scripts]
+watch = false
+
+[time]
+fixed_delta = 0.016666666666666666
+"#;
+    let config = pureengine::project::Project::parse(manifest).expect("parse");
+    let project = LoadedProject {
+        config,
+        root: std::env::temp_dir(),
+    };
+    let mut engine_config = EngineConfig::no_render();
+    engine_config.apply_project(&project);
+    engine_config.frames = Some(frames);
+    engine_config.fixed_dt = Some(1.0 / 60.0);
+    engine_config.rpc = true;
+    let mut hosts = Hosts::default();
+    hosts
+        .scripts
+        .push(lua_host(&pureengine::project::ScriptsConfig::default()));
+    let mut engine = Engine::build(engine_config, hosts).expect("build");
+    // Load via capability (source form needs id) on a later frame by direct push as RPC method.
+    engine.push_request(pure_spec::rpc::Request {
+        jsonrpc: "2.0".into(),
+        id: Some(pure_spec::rpc::RequestId::Number(1)),
+        method: "script.load".into(),
+        params: Some(json!({ "source": script, "id": "scripts/main.lua" })),
+    });
+    // Delay the errors query until after several update frames by parking it behind
+    // app.step: the step request is sequenced first, errors are read after it completes.
+    engine.push_request(pure_spec::rpc::Request {
+        jsonrpc: "2.0".into(),
+        id: Some(pure_spec::rpc::RequestId::Number(2)),
+        method: "app.step".into(),
+        params: Some(json!({ "frames": 3 })),
+    });
+    engine.push_request(pure_spec::rpc::Request {
+        jsonrpc: "2.0".into(),
+        id: Some(pure_spec::rpc::RequestId::Number(3)),
+        method: "script.errors".into(),
+        params: Some(json!({})),
+    });
+    let code = engine.run();
+    let out = engine.take_output();
+    (code, out)
+}
+
+#[test]
+fn lua_init_spawns_and_updates() {
+    let script = r#"
+local player = nil
+engine.on("init", function()
+  engine.world.spawn({ components = { Name = "hero", Transform = { translation = { 0, 0, 0 } }, Velocity = { x = 60, y = 0 } } })
+end)
+engine.on("update", function(ev)
+  engine.log.info("frame " .. tostring(ev.frame))
+end)
+"#;
+    let (code, out) = run_with_lua(script, 6);
+    assert_eq!(code, 0, "{out:?}");
+    assert!(
+        out.iter().any(|l| l.contains("\"id\":1")),
+        "load response: {out:?}"
+    );
+    // no script errors mentioning main.lua beyond informational logs
+    let has_error = out.iter().any(|l| {
+        l.contains("SCRIPT_ERROR")
+            || (l.contains("errors") && l.contains("\"count\":1") && l.contains("main.lua"))
+    });
+    assert!(!has_error, "unexpected script error output: {out:?}");
+}
+
+#[test]
+fn lua_runtime_error_is_folded() {
+    let script = r#"
+engine.on("update", function() error("boom") end)
+"#;
+    let (code, out) = run_with_lua(script, 4);
+    assert_eq!(code, 0, "engine survives script errors: {out:?}");
+    assert!(
+        out.iter()
+            .any(|l| l.contains("\"id\":3") && l.contains("boom")),
+        "folded error in script.errors: {out:?}"
+    );
+}
+
+#[test]
+fn lua_sandbox_has_no_io() {
+    let mut ctx = TestCtx::new();
+    let hub_result = ctx.with(|ctx, hub| {
+        hub.add_host(lua_host(&pureengine::project::ScriptsConfig::default()));
+        ctx.with_vm(|ctx, hub| {
+            hub.eval(
+                ctx,
+                pureengine::project::Language::Lua,
+                "return io == nil and os ~= nil",
+                "eval.lua",
+            )
+        })
+    });
+    let value = hub_result.expect("session").expect("eval ok");
+    assert_eq!(value, json!(true));
+    // open() must not exist on os
+    let mut ctx2 = TestCtx::new();
+    let value2 = ctx2
+        .with(|ctx, hub| {
+            hub.add_host(lua_host(&pureengine::project::ScriptsConfig::default()));
+            ctx.with_vm(|ctx, hub| {
+                hub.eval(
+                    ctx,
+                    pureengine::project::Language::Lua,
+                    "return type(os.open)",
+                    "eval.lua",
+                )
+            })
+        })
+        .expect("session")
+        .expect("eval ok");
+    assert_eq!(value2, json!("nil"));
+}
+
+#[test]
+fn lua_timeout_interrupts_loop() {
+    let script = r#"
+engine.on("update", function()
+  local x = 0
+  while true do x = x + 1 end
+end)
+"#;
+    let config = pureengine::project::ScriptsConfig {
+        timeout_ms: 50,
+        ..Default::default()
+    };
+    let mut ctx = TestCtx::new();
+    let result = ctx.with(|ctx, hub| {
+        hub.add_host(lua_host(&config));
+        let loaded = ctx.with_vm(|ctx, hub| hub.load(ctx, "scripts/main.lua", script));
+        assert!(loaded.is_ok(), "{loaded:?}");
+        ctx.with_vm(|ctx, hub| {
+            hub.emit(
+                ctx,
+                "update",
+                json!({ "dt": 0.016, "elapsed": 0.0, "frame": 1 }),
+            );
+            Ok::<(), pure_spec::EngineError>(())
+        })
+    });
+    assert!(result.is_some());
+    let errors = ctx
+        .with(|ctx, _| ctx.session().script_errors().len())
+        .expect("session");
+    assert!(errors >= 1, "timeout error recorded");
+}

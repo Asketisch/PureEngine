@@ -1,0 +1,385 @@
+//! `scene.*` — JSON snapshots of the world, and scene files (glTF, Bevy scenes).
+//!
+//! A *snapshot* is the agent-friendly save format: plain JSON, written by
+//! `scene.snapshot` and read back by `scene.restore` / `scene.spawn`. Native scene files
+//! (`.glb`, `.gltf`, `.scn.ron`) are loaded by Bevy's own loaders.
+
+use std::{collections::BTreeMap, path::Path};
+
+use bevy::{
+    asset::AssetServer,
+    ecs::{entity::Entity, hierarchy::ChildOf, name::Name, world::World},
+    gltf::GltfAssetLabel,
+    reflect::Reflect,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use pure_spec::{EngineError, registry::Danger};
+
+use crate::{
+    caps::{EntityRef, Result, asset::check_path, components, components::Class, types},
+    ctx::EngineCtx,
+    entity_id,
+    project::permission,
+    rpc::Pending,
+    type_index::TypeEntry,
+};
+
+use super::world::{agent_entities, descendants};
+
+/// `format` field of every snapshot, so `restore` can recognise its own input.
+pub const FORMAT: &str = "pureengine.snapshot";
+
+// ------------------------------------------------------------------ snapshot
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotParams {
+    /// Only this entity and everything under it. Default: the whole world.
+    #[serde(default)]
+    pub root: Option<EntityRef>,
+    /// Only these components. Default: every component.
+    #[serde(default)]
+    pub components: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SnapshotRow {
+    /// Entity id in the world the snapshot was taken from.
+    pub entity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Parent's id within the snapshot, for top-level entities under `root`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    pub components: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Snapshot {
+    pub format: &'static str,
+    pub version: u32,
+    pub entities: Vec<SnapshotRow>,
+}
+
+fn snapshot(ctx: &mut EngineCtx, params: SnapshotParams) -> Result<Snapshot> {
+    let root = components::resolve_parent(ctx.world(), params.root)?;
+    let types = types(ctx.world());
+    let world: &World = ctx.world();
+    let selected = match root {
+        Some(root) => descendants(world, root),
+        None => agent_entities(world),
+    };
+    for name in &params.components {
+        components::classify(&types, world, name)?;
+    }
+    let mut rows = Vec::new();
+    for entity in selected {
+        // Hierarchy travels in `parent`, not as components.
+        let names: Vec<String> = if params.components.is_empty() {
+            components::names_of(world, &types, entity, false)
+                .into_iter()
+                .filter(|name| name.as_str() != "ChildOf" && name.as_str() != "Children")
+                .collect()
+        } else {
+            params
+                .components
+                .iter()
+                .filter(|name| name.as_str() != "ChildOf" && name.as_str() != "Children")
+                .cloned()
+                .collect()
+        };
+        let (mut components, _) = components::read_named(world, &types, entity, &names)?;
+        components.remove("ChildOf");
+        components.remove("Children");
+        if components.is_empty() {
+            continue;
+        }
+        let reference = world.get_entity(entity).ok();
+        let parent = reference
+            .and_then(|r| r.get::<ChildOf>())
+            .map(|c| c.parent())
+            .filter(|parent| *parent != root.unwrap_or(Entity::PLACEHOLDER));
+        rows.push(SnapshotRow {
+            entity: entity_id::encode(entity),
+            name: reference
+                .and_then(|r| r.get::<Name>())
+                .map(|n| n.as_str().to_string()),
+            parent: parent.map(entity_id::encode),
+            components,
+        });
+    }
+    Ok(Snapshot {
+        format: FORMAT,
+        version: 1,
+        entities: rows,
+    })
+}
+
+// ------------------------------------------------------------------ restore
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreParams {
+    /// The object returned by `scene.snapshot` (or loaded from a file `scene.save` wrote).
+    pub snapshot: Value,
+    /// Parent for the restored top-level entities.
+    #[serde(default)]
+    pub parent: Option<EntityRef>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Restored {
+    pub restored: usize,
+    /// Old entity id → new entity id.
+    pub entities: BTreeMap<String, String>,
+}
+
+/// Prefix an error with where in the params it happened.
+fn at(mut err: EngineError, at: &str) -> EngineError {
+    if let Some(path) = err.details.get("path").and_then(Value::as_str) {
+        err.details["path"] = json!(format!("{at}.{path}"));
+    }
+    err.message = format!("{at}: {}", err.message);
+    err
+}
+
+/// Everything is validated and built before the first entity is spawned, so a bad
+/// snapshot restores nothing.
+struct Planned<'a> {
+    old: String,
+    name: Option<String>,
+    parent: Option<String>,
+    built: Vec<(&'a TypeEntry, Box<dyn Reflect>)>,
+    scripts: Vec<(String, Value)>,
+}
+
+fn restore(ctx: &mut EngineCtx, params: RestoreParams) -> Result<Restored> {
+    let rows = params
+        .snapshot
+        .get("entities")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            EngineError::param_error(
+                "snapshot",
+                "expected the object returned by `scene.snapshot` (it has an `entities` array)",
+                None,
+            )
+        })?;
+    let fallback_parent = components::resolve_parent(ctx.world(), params.parent)?;
+    let types = types(ctx.world());
+
+    let mut plan: Vec<Planned<'_>> = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let where_ = format!("snapshot.entities[{index}]");
+        let old = row.get("entity").and_then(Value::as_str).ok_or_else(|| {
+            EngineError::param_error(format!("{where_}.entity"), "missing entity id", None)
+        })?;
+        let components: BTreeMap<String, Value> = match row.get("components") {
+            Some(value) => serde_json::from_value(value.clone()).map_err(|e| {
+                EngineError::param_error(
+                    format!("{where_}.components"),
+                    format!("not an object of component values: {e}"),
+                    None,
+                )
+            })?,
+            None => BTreeMap::new(),
+        };
+        let class = components::classify_map(&types, ctx.world(), &components)
+            .map_err(|e| at(e, &where_))?;
+        let mut built = Vec::new();
+        let mut scripts = Vec::new();
+        for (name, class) in class {
+            let name = name.to_string();
+            match class {
+                Class::Rust(entry) => built.push((
+                    entry,
+                    components::build(ctx.world(), &types, entry, &components[&name])
+                        .map_err(|e| at(e, &where_))?,
+                )),
+                Class::Script => scripts.push((name.clone(), components[&name].clone())),
+            }
+        }
+        plan.push(Planned {
+            old: old.to_string(),
+            name: row.get("name").and_then(Value::as_str).map(str::to_string),
+            parent: row
+                .get("parent")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            built,
+            scripts,
+        });
+    }
+    let known: Vec<&str> = plan.iter().map(|item| item.old.as_str()).collect();
+    for item in &plan {
+        if let Some(parent) = &item.parent
+            && !known.contains(&parent.as_str())
+        {
+            return Err(EngineError::param_error(
+                "snapshot",
+                format!("entity `{}` lists parent `{parent}`, which is not part of the snapshot", item.old),
+                Some("snapshots of one entity's subtree keep ids inside that subtree; take a snapshot without `root` for linked entities".into()),
+            ));
+        }
+    }
+
+    // Two-pass restore (D-06): spawn + write every row first, then attach parents.
+    // Parent rows therefore no longer need to precede child rows in the snapshot;
+    // a child's parent is resolved from the complete old->new mapping.
+    let mut mapping: BTreeMap<String, String> = BTreeMap::new();
+    let mut entities_by_old: BTreeMap<String, bevy::ecs::entity::Entity> = BTreeMap::new();
+    let mut parents: Vec<(bevy::ecs::entity::Entity, Option<String>)> = Vec::new();
+    for item in plan {
+        let entity = ctx.world().spawn(()).id();
+        components::write_all(ctx.world(), &types, entity, &item.built)?;
+        let scripts = item
+            .scripts
+            .iter()
+            .map(|(name, value)| (name.as_str(), value));
+        components::write_scripts(ctx.world(), entity, scripts)?;
+        if let Some(name) = item.name.filter(|n| !n.is_empty()) {
+            let mut target = ctx.world().get_entity_mut(entity).expect("just spawned");
+            target.insert(Name::new(name));
+        }
+        parents.push((entity, item.parent.clone()));
+        entities_by_old.insert(item.old.clone(), entity);
+        mapping.insert(item.old, entity_id::encode(entity));
+    }
+    for (entity, parent_old) in parents {
+        let parent = parent_old
+            .as_ref()
+            .and_then(|old| entities_by_old.get(old.as_str()).copied())
+            .or(fallback_parent);
+        if let Some(parent) = parent {
+            let mut target = ctx.world().get_entity_mut(entity).expect("just spawned");
+            target.insert(ChildOf(parent));
+        }
+    }
+    let restored = mapping.len();
+    Ok(Restored {
+        restored,
+        entities: mapping,
+    })
+}
+
+// ------------------------------------------------------------------ scene files
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnSceneParams {
+    /// Scene file relative to the assets folder: `.glb` / `.gltf` (first scene) or a Bevy
+    /// scene (`.scn.ron`).
+    pub path: String,
+    /// Patch for the scene root's `Transform`, e.g. `{ "translation": [0, 0, -5] }`.
+    #[serde(default)]
+    pub transform: Option<Value>,
+    #[serde(default)]
+    pub parent: Option<EntityRef>,
+}
+
+/// The response arrives once the scene is loaded; it names the entity the scene was
+/// spawned under.
+fn spawn_scene(ctx: &mut EngineCtx, params: SpawnSceneParams) -> Result<Value> {
+    let kind = check_path(ctx, &params.path)?;
+    if !matches!(kind, "Gltf" | "WorldAsset") {
+        return Err(EngineError::param_error(
+            "path",
+            format!(
+                "`{}` is a {kind}, not a scene: use glTF (`.glb`, `.gltf`) or a Bevy scene (`.scn.ron`)",
+                params.path
+            ),
+            Some(format!(
+                "to show a single {kind}, put its path into the matching component with `world.spawn`"
+            )),
+        ));
+    }
+    if let Some(pending) = &ctx.session().pending {
+        return Err(EngineError::invalid_state(pending.busy_message()));
+    }
+    let parent = components::resolve_parent(ctx.world(), params.parent)?;
+    let id = ctx.session().current_request.clone();
+    let handle = if kind == "Gltf" {
+        ctx.world()
+            .resource_mut::<AssetServer>()
+            .load(GltfAssetLabel::Scene(0).from_asset(params.path.clone()))
+    } else {
+        ctx.world()
+            .resource_mut::<AssetServer>()
+            .load(params.path.clone())
+    };
+    ctx.session().set_pending(Pending::Scene {
+        id,
+        path: params.path.clone(),
+        handle,
+        transform: params.transform,
+        parent,
+        started: std::time::Instant::now(),
+    });
+    Ok(json!({ "status": "pending", "path": params.path }))
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveParams {
+    /// File to write. Relative paths are relative to the project directory.
+    pub path: String,
+    /// Only this entity and everything under it.
+    #[serde(default)]
+    pub root: Option<EntityRef>,
+}
+
+fn save(ctx: &mut EngineCtx, params: SaveParams) -> Result<Value> {
+    let snapshot = snapshot(
+        ctx,
+        SnapshotParams {
+            root: params.root,
+            components: Vec::new(),
+        },
+    )?;
+    let target = match Path::new(&params.path).is_absolute() {
+        true => std::path::PathBuf::from(&params.path),
+        false => ctx
+            .session()
+            .project
+            .as_ref()
+            .map_or_else(std::env::current_dir, |p| Ok(p.root.clone()))
+            .unwrap_or_default()
+            .join(&params.path),
+    };
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|err| EngineError::io(parent.display(), &err))?;
+    }
+    let text = serde_json::to_string_pretty(&snapshot)
+        .map_err(|err| EngineError::internal(format!("encode snapshot: {err}")))?;
+    std::fs::write(&target, text).map_err(|err| EngineError::io(target.display(), &err))?;
+    Ok(json!({ "path": target.to_string_lossy(), "entities": snapshot.entities.len() }))
+}
+
+pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
+    registry
+        .capability::<SnapshotParams, Snapshot>("scene.snapshot", "Save entities and their components as JSON")
+        .description("Entity ids in the snapshot are only meaningful for `scene.restore`, which maps them to fresh entities. Hierarchy is kept through each row's `parent`.")
+        .danger(Danger::ReadOnly)
+        .handler(snapshot);
+
+    registry
+        .capability::<RestoreParams, Restored>("scene.restore", "Recreate entities from a snapshot")
+        .example("the result of an earlier `scene.snapshot`", json!({ "snapshot": { "format": "pureengine.snapshot", "version": 1, "entities": [ { "entity": "1v0", "components": { "Sprite": { "color": "#00ff00" } } } ] } }))
+        .handler(restore);
+
+    registry
+        .capability::<SpawnSceneParams, Value>("scene.spawn", "Load a glTF or Bevy scene file and add it to the world")
+        .description("Returns `{ \"entity\", \"path\" }` once loaded; the scene's contents appear under that entity.")
+        .example("a model", json!({ "path": "models/robot.glb", "transform": { "translation": [0, 0, -5] } }))
+        .handler(spawn_scene);
+
+    registry
+        .capability::<SaveParams, Value>("scene.save", "Write a snapshot to a JSON file")
+        .permission(permission::FS_WRITE)
+        .handler(save);
+}

@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.97"
+repository = "https://github.com/pureengine/pureengine"
+
+[workspace.dependencies]
+pure_spec = { path = "crates/pure_spec" }
+pureengine = { path = "crates/pureengine" }
+pureengine_lua = { path = "crates/pureengine_lua" }
+pureengine_js = { path = "crates/pureengine_js" }
+
+# Rendering / ECS / assets / windowing are delegated to Bevy (which sits on wgpu + naga + winit).
+# We deliberately do NOT re-implement any of those layers.
+bevy = { version = "0.20.1", default-features = false, features = [
+    "std",
+    "async_executor",
+    "multi_threaded",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_state",
+    "reflect_auto_register",
+    "reflect_documentation",
+    "serialize",
+    "file_watcher",
+    "scene",
+    "picking",
+    "2d",
+    "3d",
+    "ui",
+    "audio",
+    "wav",
+    "mp3",
+    "flac",
+    "png",
+    "jpeg",
+    "hdr",
+] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+schemars = "1"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+toml = "0.9"
+strsim = "0.11"
+csscolorparser = "0.9"
+serde_path_to_error = "0.1"
+
+mlua = { version = "0.12.3", features = ["lua54", "vendored", "send", "serialize"] }
+rquickjs = { version = "0.15", features = ["loader", "macro", "parallel"] }
+
+# Pinned to the exact versions Bevy 0.20.1 uses (see Cargo.lock) so nothing is built twice.
+wgpu = "30.0.2"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[profile.dev]
+# Our own crates: light optimisation keeps the frame loop usable in debug builds.
+opt-level = 1
+
+[profile.dev.package."*"]
+# Dependencies (wgpu, naga, bevy_pbr shaders...) run at full speed.
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
