@@ -95,7 +95,7 @@ M1–M5 适配全部消除，保留于 git 历史，不再作为当前状态。
 | G-01 | GPU headless 2D/3D 截图测试（`--ignored`，含像素主色/蓝簇断言） | 代码与断言存在；2026-12-15 此审计机无 GPU（`Unable to find a GPU`），像素断言未经本机复验；托管 CI 无 GPU，靠本地 GPU 机运行 |
 | G-02 | Windows CI 腿运行时行为 | 已由 `x86_64-pc-windows-gnu` 交叉编译 + clippy `-D warnings` 实证；真实 Windows runner 运行时仍待该腿每次 push 验证 |
 | G-03 | 脚本内存上限、热重载专项测试 | ✅ 已关闭（2026-12-15 本轮）：Lua/JS 内存上限正反例（超限折叠为脚本错误+引擎存活，小分配通过）+ JS `reload_changed`（未变更=0/变更=1/新代码标记恰运行一次）；反假绿已验：临时禁用两处 `set_memory_limit` 后新测试真实 FAIL（`.zhuye/evidence/mutant-*.log`），恢复后全绿 |
-| G-04 | `pure types` 非 featured / 脚本组件字段精度 | ✅ 大部关闭（2026-12-15）：全部组件字段级生成（186 个具名成员，枚举联合+嵌套一层内联），tsc 正反例 18 例、fixture 逐字节一致；残余边界：脚本组件索引签名、深度第 3 层 `unknown`（111 处，见 `docs/evidence/2026-12-15-audit.md`）|
+| G-04 | `pure types` 非 featured / 脚本组件字段精度 | ✅ 大部关闭（2026-12-15）：全部组件字段级生成（186 个具名成员，枚举联合+嵌套一层内联），tsc 正反例 18 例、fixture 逐字节一致；残余边界：脚本组件索引签名、深度第 3 层 `unknown`（107 处，见 `docs/evidence/2026-12-15-audit.md`）|
 | G-05 | 截图像素金图比对 | 未做逐像素比对，容差按实测标定（可能跨驱动漂移） |
 | G-06 | M6 扩展（物理/UI便捷能力/WebSocket/打包导出） | 未规划实现，README §12 范围外 |
 

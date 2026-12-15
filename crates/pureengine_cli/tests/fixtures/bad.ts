@@ -20,3 +20,4 @@ engine.world.spawn({ components: { AmbientLight: { brightness: "bright" } } });
 engine.world.spawn({ components: { AmbientLight: { bogus: 1 } } });
 engine.world.spawn({ components: { Msaa: "Sample16" } });
 engine.world.spawn({ components: { PointLight: { intensity: "high" } } });
+engine.render.set_clear_color({ color: 12345 });

@@ -29,10 +29,10 @@ interface ScreenshotParams { path?: string | null; ascii?: boolean; }
 interface SetWindowParams { title?: string | null; width?: number | null; height?: number | null; visible?: boolean | null; }
 interface Stats { frame: number; fps: number; delta_secs: number; paused: boolean; entities: number; capability_calls: number; capability_errors: number; scripts: number; script_errors: number; runtime_assets: number; log_entries: number; }
 interface StepParams { frames?: number; dt?: number | null; }
-interface CreateMaterial2dParams { color?: unknown; texture?: string | null; }
+interface CreateMaterial2dParams { color?: string | [number, number, number] | [number, number, number, number]; texture?: string | null; }
 type CreateMaterial3dParams = Record<string, unknown>;
 interface CreateMeshParams { shape: string; size?: number | null; radius?: number | null; half_width?: number | null; half_height?: number | null; height?: number | null; tube_radius?: number | null; sides?: number; }
-interface CreateTextureParams { width: number; height: number; color?: unknown; }
+interface CreateTextureParams { width: number; height: number; color?: string | [number, number, number] | [number, number, number, number]; }
 interface FilesParams { extension?: string | null; search?: string | null; limit?: number; offset?: number; }
 interface FilesResult { root: string; count: number; files: string[]; }
 interface InspectParams { ref: string; }
@@ -67,8 +67,8 @@ interface ComponentsResult { total: number; types: TypeSummary[]; hint?: string 
 interface DescribeTypeParams { name: string; }
 interface ResourcesResult { resources: TypeSummary[]; }
 interface RenderInfo { mode: string; backend?: string | null; adapter?: string | null; device_type?: string | null; width: number; height: number; msaa: string; cameras: number; }
-interface AmbientParams { color?: unknown; brightness?: number | null; }
-interface ColorParams { color: unknown; }
+interface AmbientParams { color?: string | [number, number, number] | [number, number, number, number]; brightness?: number | null; }
+interface ColorParams { color: string | [number, number, number] | [number, number, number, number]; }
 type MsaaSetting = "off" | "sample2" | "sample4" | "sample8";
 interface MsaaParams { msaa: MsaaSetting; }
 interface RestoreParams { snapshot: unknown; parent?: EntityRef | null; }

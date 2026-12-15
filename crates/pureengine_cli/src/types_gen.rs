@@ -132,6 +132,17 @@ impl DtsGen {
                     && ptype.get("additionalProperties") == Some(&Value::Bool(true))
                 {
                     "Components".to_string()
+                } else if prop == "color" {
+                    // Capability color params are serde_json::Value at the Rust layer,
+                    // but every handler funnels them through color_from_json, which
+                    // accepts exactly these forms (see caps/render.rs, caps/asset.rs).
+                    match self.type_of(ptype).as_str() {
+                        "unknown" => {
+                            "string | [number, number, number] | [number, number, number, number]"
+                                .into()
+                        }
+                        other => other.to_string(),
+                    }
                 } else {
                     self.type_of(ptype)
                 };
