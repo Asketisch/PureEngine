@@ -26,6 +26,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      # Bevy's audio stack links ALSA on Linux; hosted images lack libasound2-dev.
+      - name: Install ALSA dev libraries (Linux only)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
