@@ -1,0 +1,36 @@
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.68s
+     Running tests/frame_loop.rs (target/debug/build/pureengine/73ae1d5e2931c497/out/frame_loop-73ae1d5e2931c497)
+
+running 2 tests
+[2m2026-12-15T10:13:41.066299Z[0m [31mERROR[0m [2mbevy_log[0m[2m:[0m Could not set global logger and tracing subscriber as they are already set. Consider disabling LogPlugin.
+[2m2026-12-15T10:13:41.068158Z[0m [32m INFO[0m [2mbevy_diagnostic::system_information_diagnostics_plugin::internal[0m[2m:[0m SystemInfo { os: "macOS 27.2.1", kernel: "27.2.0", cpu: "Apple M5 Pro", core_count: "18", memory: "24.0 GiB" }
+[2m2026-12-15T10:13:41.068158Z[0m [32m INFO[0m [2mbevy_diagnostic::system_information_diagnostics_plugin::internal[0m[2m:[0m SystemInfo { os: "macOS 27.2.1", kernel: "27.2.0", cpu: "Apple M5 Pro", core_count: "18", memory: "24.0 GiB" }
+[2m2026-12-15T10:13:41.069887Z[0m [32m INFO[0m [2mbevy_app::terminal_ctrl_c_handler[0m[2m:[0m Skipping installing `Ctrl+C` handler as one was already installed. Please call `TerminalCtrlCHandlerPlugin::gracefully_exit` in your own `Ctrl+C` handler if you want Bevy to gracefully exit on `Ctrl+C`.
+[2m2026-12-15T10:13:41.070551Z[0m [33m WARN[0m [2mbevy_asset::io::source[0m[2m:[0m Skip creating file watcher because path "/Users/admin/Code/CNB/PureEngine/crates/pureengine/assets" does not exist.
+[2m2026-12-15T10:13:41.070574Z[0m [33m WARN[0m [2mbevy_asset::io::source[0m[2m:[0m AssetSourceId::Default does not have an AssetWatcher configured. Consider adding an "assets" directory.
+[2m2026-12-15T10:13:41.070552Z[0m [33m WARN[0m [2mbevy_asset::io::source[0m[2m:[0m Skip creating file watcher because path "/Users/admin/Code/CNB/PureEngine/crates/pureengine/assets" does not exist.
+[2m2026-12-15T10:13:41.070635Z[0m [33m WARN[0m [2mbevy_asset::io::source[0m[2m:[0m AssetSourceId::Default does not have an AssetWatcher configured. Consider adding an "assets" directory.
+test headless_renders_2d_and_screenshots ... FAILED
+test headless_renders_3d_and_screenshots ... FAILED
+
+failures:
+
+---- headless_renders_2d_and_screenshots stdout ----
+
+thread 'headless_renders_2d_and_screenshots' (3669917) panicked at /Users/admin/.cargo/registry/src/rsproxy.cn-e3de039b2554c837/bevy_render-0.20.1/src/renderer/mod.rs:308:36:
+Unable to find a GPU! Make sure you have installed required drivers!
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- headless_renders_3d_and_screenshots stdout ----
+
+thread 'headless_renders_3d_and_screenshots' (3669918) panicked at /Users/admin/.cargo/registry/src/rsproxy.cn-e3de039b2554c837/bevy_render-0.20.1/src/renderer/mod.rs:308:36:
+Unable to find a GPU! Make sure you have installed required drivers!
+
+
+failures:
+    headless_renders_2d_and_screenshots
+    headless_renders_3d_and_screenshots
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `-p pureengine --test frame_loop`

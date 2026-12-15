@@ -210,3 +210,156 @@ fn js_timeout_interrupts_loop() {
         .expect("session");
     assert!(errors >= 1, "timeout error recorded: {errors}");
 }
+
+#[test]
+fn js_memory_cap_fails_oversized_allocation_and_engine_recovers() {
+    // G-03: a 1 MiB QuickJS memory limit must turn an oversized allocation
+    // into a folded script error, not a crash; engine must stay usable.
+    let script = r#"
+engine.on("update", () => {
+  const chunks = [];
+  for (let i = 0; i < 200; i++) chunks.push("x".repeat(16384));
+  if (chunks.length === 0) throw new Error("unreachable");
+});
+"#;
+    let config = pureengine::project::ScriptsConfig {
+        memory_mb: 1,
+        ..Default::default()
+    };
+    let mut ctx = TestCtx::new();
+    let result = ctx.with(|ctx, hub| {
+        hub.add_host(js_host(&config));
+        let loaded = ctx.with_vm(|ctx, hub| hub.load(ctx, "scripts/main.js", script));
+        assert!(loaded.is_ok(), "{loaded:?}");
+        ctx.with_vm(|ctx, hub| {
+            hub.emit(
+                ctx,
+                "update",
+                json!({ "dt": 0.016, "elapsed": 0.0, "frame": 1 }),
+            );
+            Ok::<(), pure_spec::EngineError>(())
+        })
+    });
+    assert!(result.is_some());
+    let errors = ctx
+        .with(|ctx, _| ctx.session().script_errors().to_vec())
+        .expect("session");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.to_ascii_lowercase().contains("mem")),
+        "expected a memory-limit script error, got: {errors:?}"
+    );
+}
+
+#[test]
+fn js_memory_cap_allows_small_allocation() {
+    let script = r#"
+engine.on("update", () => {
+  const s = "y".repeat(1024);
+  if (s.length !== 1024) throw new Error("len");
+});
+"#;
+    let config = pureengine::project::ScriptsConfig {
+        memory_mb: 64,
+        ..Default::default()
+    };
+    let mut ctx = TestCtx::new();
+    let result = ctx.with(|ctx, hub| {
+        hub.add_host(js_host(&config));
+        let loaded = ctx.with_vm(|ctx, hub| hub.load(ctx, "scripts/main.js", script));
+        assert!(loaded.is_ok(), "{loaded:?}");
+        ctx.with_vm(|ctx, hub| {
+            hub.emit(
+                ctx,
+                "update",
+                json!({ "dt": 0.016, "elapsed": 0.0, "frame": 1 }),
+            );
+            Ok::<(), pure_spec::EngineError>(())
+        })
+    });
+    assert!(result.is_some());
+    let errors = ctx
+        .with(|ctx, _| ctx.session().script_errors().len())
+        .expect("session");
+    assert_eq!(
+        errors, 0,
+        "small allocation under 64 MiB cap must not error"
+    );
+}
+
+#[test]
+fn js_hot_reload_picks_up_changed_file_and_skips_unchanged() {
+    // G-03: reload_changed must (a) return 0 when the file is unchanged,
+    // (b) return 1 after the file changes, and (c) run the new code.
+    // Note: TestCtx::with builds a fresh hub per call, so the whole reload
+    // sequence must happen inside one `with` closure (as in a real frame).
+    let dir = std::env::temp_dir().join(format!("pure-hot-reload-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).expect("mkdir");
+    let id = "scripts/main.js";
+    let v1 = r#"engine.on("update", () => { engine.log.info("reload-marker-v1"); });"#;
+    let v2 = r#"engine.on("update", () => { engine.log.info("reload-marker-v2"); });"#;
+    let path = dir.join(id);
+    std::fs::write(&path, v1).expect("write v1");
+
+    type R = Result<(usize, usize, usize, Vec<String>), pure_spec::EngineError>;
+    let mut ctx = TestCtx::new();
+    let out = ctx.with(|ctx, hub| -> Option<R> {
+        hub.add_host(js_host(&pureengine::project::ScriptsConfig::default()));
+        Some(ctx.with_vm(|ctx, hub| {
+            hub.load(ctx, id, v1)?;
+            hub.emit(
+                ctx,
+                "update",
+                json!({ "dt": 0.016, "elapsed": 0.0, "frame": 1 }),
+            );
+            let unchanged = hub.reload_changed(ctx, &dir);
+            std::fs::write(&path, v2).expect("write v2");
+            let changed = hub.reload_changed(ctx, &dir);
+            hub.emit(
+                ctx,
+                "update",
+                json!({ "dt": 0.016, "elapsed": 0.0, "frame": 2 }),
+            );
+            let again = hub.reload_changed(ctx, &dir);
+            let markers = ctx
+                .session()
+                .log
+                .tail(
+                    50,
+                    pureengine::log_buffer::LogLevel::Info,
+                    Some("reload-marker"),
+                )
+                .0
+                .iter()
+                .map(|e| e.message.clone())
+                .collect::<Vec<_>>();
+            Ok((unchanged, changed, again, markers))
+        }))
+    });
+    let Ok((unchanged1, changed, again, msgs)) =
+        out.expect("session").expect("hot reload sequence")
+    else {
+        panic!("hot reload sequence failed")
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(unchanged1, 0, "unchanged file must not reload");
+    assert_eq!(changed, 1, "changed file must reload exactly once");
+    assert_eq!(again, 0, "second poll with no change must reload nothing");
+    assert!(
+        msgs.iter().any(|m| m.contains("reload-marker-v1")),
+        "v1 marker missing: {msgs:?}"
+    );
+    assert!(
+        msgs.iter().any(|m| m.contains("reload-marker-v2")),
+        "v2 marker missing (hot reload did not run new code): {msgs:?}"
+    );
+    assert_eq!(
+        msgs.iter()
+            .filter(|m| m.contains("reload-marker-v2"))
+            .count(),
+        1,
+        "v2 must run exactly once, got: {msgs:?}"
+    );
+}

@@ -2,3 +2,9 @@
 .DS_Store
 *.rs.bk
 .pure/
+/api.json
+/llms.txt
+/pureengine.d.ts
+/pureengine.lua
+
+/.zhuye/

@@ -625,4 +625,28 @@ mod behavior_tests {
             "{restored}"
         );
     }
+
+    #[test]
+    fn scene_save_rejects_paths_escaping_the_project_root() {
+        // docs/project-format.md §4: `scene.save` relative paths are rooted at the
+        // project directory; absolute paths and `..` escapes must be rejected.
+        let mut ctx = TestCtx::new();
+        let escape = std::env::temp_dir().join("pureengine-scene-save-escape.json");
+        let _ = std::fs::remove_file(&escape);
+        let paths = [
+            "../escape.json".to_string(),
+            escape.to_string_lossy().into_owned(),
+        ];
+        for path in &paths {
+            let err = ctx.call("scene.save", json!({ "path": path }));
+            assert!(
+                err.is_err(),
+                "scene.save must reject escaping path {path}: {err:?}"
+            );
+        }
+        assert!(
+            !escape.exists(),
+            "no file may be written outside the project root"
+        );
+    }
 }

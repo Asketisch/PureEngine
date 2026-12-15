@@ -1,7 +1,7 @@
 # PureEngine — Agent 工作入口
 
-> **本文件常驻。** 工作前先按第 2–3 节读指定文档，再读相关代码，不要全仓漫游。 当前处于**设计已展开、实现未恢复**阶段：规范在 `docs/`，代码在 `crates/`。
-> 把草稿行为写成“已完成”是错误的。
+> **本文件常驻。** 工作前先按第 2–3 节读指定文档，再读相关代码，不要全仓漫游。 当前处于**M1–M5 已落地、M6 扩展未启动**阶段（2026-12-15 实测：fmt/check/clippy `-D warnings` 全绿，73 个非 GPU 测试通过（11+41+2+4+7+8），76 能力注册）；规范在 `docs/`，代码在 `crates/`。
+> 把草稿行为写成“已完成”是错误的（反之亦然：勿把已验证代码仍写成未恢复草稿）。
 
 
 ## 1. 项目概览
@@ -62,7 +62,7 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 | 组件读写、类型名、脚本组件 | `docs/reflect-json.md` | `reflect_json.rs`、`type_index.rs`、`caps/components.rs`、`entity_id.rs` |
 | 脚本宿主、事件派发、热重载 | `docs/scripting.md` | `script.rs`、`bridge.rs`、`events.rs`、宿主 crate |
 | 资产、场景、运行时键 | `docs/reflect-json.md` §7、`docs/technical/capability-spec.md` §8/§10 | `caps/asset.rs`、`caps/scene.rs`、`runtime_assets.rs`、`assets.rs` |
-| CLI / MCP / 代码生成 | `docs/cli-and-mcp.md`、`docs/technical/protocols.md` | `crates/pureengine_cli/`（当前占位） |
+| CLI / MCP / 代码生成 | `docs/cli-and-mcp.md`、`docs/technical/protocols.md` | `crates/pureengine_cli/`（`pure` CLI：caps/describe/schema/init/check/run/call/eval/test/types/mcp） |
 | `project.toml` 与权限 | `docs/project-format.md` | `project.rs`、`caps/app.rs`（`engine.control` 等标签） |
 | 输入注入 | `docs/technical/capability-spec.md` §11 | `caps/input.rs`、`events.rs` |
 

@@ -215,22 +215,22 @@ Lua / TS 里的 `Velocity`、`Health` 背后没有 Rust 类型。约定是：**�
 
 ### 5.1 能力分组
 
-状态：🔧 已编码、未验证（有注册与处理器草稿，但工作区尚未编译通过） · ⬜ 设计中/待补齐。逐项参数、默认值、错误和模式行为见 [docs/technical/capability-spec.md](docs/technical/capability-spec.md)。
+状态（2026-12-15 实测）：✅ 全部 12 组 76 个能力已注册并有行为/契约测试覆盖（见 §10–§11）。逐项参数、默认值、错误和模式行为见 [docs/technical/capability-spec.md](docs/technical/capability-spec.md)。
 
 | 组 | 能力 | 作用 | 状态 |
 |---|---|---|---|
-| `system` | `capabilities` `describe` `schema` `ping` `call` `guide` | 注册表自描述：清单、单个能力的契约、整份 Schema、通用调用、一页速查 | 🔧 |
-| `app` | `info` `stats` `pause` `resume` `step` `quit` `screenshot` `window` `set_window` | 运行控制与观察；截图返回 PNG 路径 + 亮度 ASCII 预览 + 主色 | 🔧 |
-| `registry` | `components` `describe` `resources` | 类型清单（`featured: true` 给出常用约 30 个）、类型卡片（字段、文档、默认值 JSON）、资源列表 | 🔧 |
-| `world` | `spawn` `despawn` `entities` `get` `set` `remove` `query` `count` `reparent` `clear` `get_resource` `set_resource` | 通用的世界读写，覆盖全部已注册组件 | 🔧 |
-| `time` | `info` `set_scale` `set_max_delta` `set_fixed_delta` | 时间观察与调整 | 🔧 |
-| `log` | `tail` `errors` `write` `clear` | 结构化日志环 | 🔧 |
-| `render` | `info` `set_clear_color` `set_msaa` `set_ambient` | GPU 信息与渲染设置 | 🔧 |
-| `asset` | `files` `load` `status` `list` `inspect` `create_mesh` `create_material_2d` `create_material_3d` `create_texture` | 列出可用文件、加载与状态、程序化资产 | 🔧 |
-| `scene` | `snapshot` `restore` `spawn` `save` | JSON 快照 / 恢复；加载 glTF 与 `.scn.ron`；保存场景 | 🔧 |
-| `input` | `state` `key` `key_codes` `mouse_move` `mouse_button` `mouse_wheel` `release_all` | 注入与观察输入（Agent 驱动的测试） | 🔧 |
-| `audio` | `play` `stop` `pause` `set_volume` `list`（目标契约） | 播放控制 | ⬜ |
-| `script` | `load` `unload` `reload` `list` `eval` `errors` `clear_errors` `events`（目标契约） | 脚本生命周期、求值、错误、可订阅事件清单 | ⬜ |
+| `system` | `capabilities` `describe` `schema` `ping` `call` `guide` | 注册表自描述：清单、单个能力的契约、整份 Schema、通用调用、一页速查 | ✅ |
+| `app` | `info` `stats` `pause` `resume` `step` `quit` `screenshot` `window` `set_window` | 运行控制与观察；截图返回 PNG 路径 + 亮度 ASCII 预览 + 主色 | ✅ |
+| `registry` | `components` `describe` `resources` | 类型清单（`featured: true` 给出常用约 30 个）、类型卡片（字段、文档、默认值 JSON）、资源列表 | ✅ |
+| `world` | `spawn` `despawn` `entities` `get` `set` `remove` `query` `count` `reparent` `clear` `get_resource` `set_resource` | 通用的世界读写，覆盖全部已注册组件 | ✅ |
+| `time` | `info` `set_scale` `set_max_delta` `set_fixed_delta` | 时间观察与调整 | ✅ |
+| `log` | `tail` `errors` `write` `clear` | 结构化日志环 | ✅ |
+| `render` | `info` `set_clear_color` `set_msaa` `set_ambient` | GPU 信息与渲染设置 | ✅ |
+| `asset` | `files` `load` `status` `list` `inspect` `create_mesh` `create_material_2d` `create_material_3d` `create_texture` | 列出可用文件、加载与状态、程序化资产 | ✅ |
+| `scene` | `snapshot` `restore` `spawn` `save` | JSON 快照 / 恢复；加载 glTF 与 `.scn.ron`；保存场景 | ✅ |
+| `input` | `state` `key` `key_codes` `mouse_move` `mouse_button` `mouse_wheel` `release_all` | 注入与观察输入（Agent 驱动的测试） | ✅ |
+| `audio` | `play` `stop` `pause` `resume` `set_volume` `list` | 播放控制 | ✅ |
+| `script` | `load` `unload` `reload` `list` `eval` `errors` `clear_errors` `events` | 脚本生命周期、求值、错误、可订阅事件清单 | ✅ |
 
 ### 5.2 JSON-RPC 协议
 
@@ -481,9 +481,8 @@ PureEngine/
 │   ├── pureengine_lua/        # Lua 宿主
 │   ├── pureengine_js/         # JS / TS 宿主
 │   └── pureengine_cli/        # pure：CLI、RPC 传输、MCP、代码生成、模板
-├── examples/                  # 2D / 3D × Lua / JS / TS（规划）
-├── tests/                     # 集成与端到端测试（规划）
-└── docs/                      # 架构决策记录、生成的 api.json / llms.txt（规划）
+├── examples/                  # 2D / 3D × Lua / JS / TS 六示例（已落地）
+└── docs/                      # 架构决策记录；api.json / llms.txt 由 `pure types` 生成（不入仓）
 ```
 
 ---
@@ -514,7 +513,7 @@ PureEngine/
 cargo fmt --check && cargo check --workspace --all-targets   # 通过
 cargo clippy --workspace --all-targets                       # 0 error
 cargo test -p pure_spec                                      # 11 passed
-cargo test -p pureengine --lib                               # 36 passed（含契约+行为测试）
+cargo test -p pureengine --lib                               # 41 passed（含契约+行为测试）
 cargo test -p pureengine_lua                                 # 4 passed
 cargo test -p pureengine_js                                  # 7 passed
 cargo test -p pureengine_cli                                 # 8 passed（含 d.ts 字段精度 + tsc 正反校验）
@@ -541,7 +540,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
 **已知差距（诚实标注）**
 
 - 截图像素断言已补：2D 中心窗均值、3D 蓝色立方体像素簇均有断言（见下「本轮补强」）；未做逐像素金图比对，容差按实测光照/覆盖标定。
-- `pure types` 的 `.d.ts` 已达字段级精度并覆盖关键组件：featured 组件生成 `Components` 接口与逐组件字段类型（经 `registry.describe` 同源生成，`tsc` 正反例 14 例含组件字段校验见 `crates/pureengine_cli/tests/fixtures/`）；非 featured 组件与脚本组件走索引签名回退（`unknown`），深度嵌套字段（`Option<…>` 内部）亦为 `unknown`。
+- `pure types` 的 `.d.ts` 已覆盖全部注册组件（186 个具名 `Components` 成员，经 `registry.components`+`registry.describe` 同源生成，`tsc` 正反例 18 例含非 featured 组件字段校验见 `crates/pureengine_cli/tests/fixtures/`，生成产物与 fixture 逐字节一致）；脚本组件走索引签名回退，深度嵌套第 3 层字段回退 `unknown`（全文 117 处）。
 - CI 三平台矩阵已配置（`.github/workflows/ci.yml`，ubuntu/macos/windows × fmt/clippy/check/test/示例冒烟）。Windows 腿证据：workspace（lib+tests+CLI）已对本机 `x86_64-pc-windows-gnu` 目标完成交叉编译与 clippy `-D warnings`（2026-12-15 实测），运行时行为由该腿自身步骤在每次 push 验证。GPU 截图测试仍需本地 `--ignored` 运行（无 GPU 的托管 runner）。
 - D-01/D-04/D-05/D-06/D-08/D-09/D-10 已全部关闭（2026-12-15，含行为回归测试；见 `docs/technical/implementation-plan.md` §4）。
 

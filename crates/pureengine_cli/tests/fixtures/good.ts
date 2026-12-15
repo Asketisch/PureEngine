@@ -24,3 +24,5 @@ engine.log.tail({ min_level: "debug" });
 engine.script.eval({ code: "return 1", language: "ts" });
 void n;
 void firstName;
+// Non-featured components now have field-level types too.
+engine.world.spawn({ components: { AmbientLight: { color: "#ffffff", brightness: 80 }, PointLight: { intensity: 1000, range: 20 }, Msaa: "Sample4", Visibility: "Hidden", Node: { position_type: "Absolute" } } });

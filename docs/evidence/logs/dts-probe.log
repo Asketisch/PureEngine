@@ -1,0 +1,20 @@
+d.ts probe 2026-12-15T10:14:43Z
+wrote 4 files to /tmp/pure-types-probe
+74
+307:interface Transform {
+interface Removed { entity: string; removed: string[]; missing?: string[]; }
+interface ReparentParams { entity: EntityRef; parent?: EntityRef | null; }
+interface SetParams { entity: EntityRef; components: Components; }
+interface Changed { entity: string; changed: string[]; }
+interface SetResourceParams { name: string; value: unknown; }
+interface SpawnParams { components: Components; parent?: EntityRef | null; name?: string | null; }
+// Component field types (from `registry.describe` on the live type registry).
+// Every field is optional: missing fields keep their defaults (patch semantics).
+// Unknown component names are script components (plain JSON) — the index signature allows them.
+interface Components {
+  [component: string]: unknown;
+  "Anchor"?: Anchor;
+  "BackgroundColor"?: BackgroundColor;
+  "Camera"?: Camera;
+  "Camera3d"?: Camera3d;
+  "ChildOf"?: ChildOf;

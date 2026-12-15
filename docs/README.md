@@ -23,7 +23,7 @@
 | [testing.md](testing.md) | 测试分层、当前验证结果、里程碑验收门槛 | 所有贡献者 |
 | [status.md](status.md) | 当前工作区快照：已验证、已编码未验证、缺失与阻塞项 | 所有贡献者 |
 | [technical/module-design.md](technical/module-design.md) | 逐模块技术方案：算法、不变量、失败模式、测试点 | 实现者、评审者 |
-| [technical/capability-spec.md](technical/capability-spec.md) | 62 个已编码 Capability 与 audio/script 目标契约的逐项规格 | 实现者、Agent 集成者 |
+| [technical/capability-spec.md](technical/capability-spec.md) | 76 个 Capability 的逐项规格（含 audio/script 两组） | 实现者、Agent 集成者 |
 | [technical/protocols.md](technical/protocols.md) | JSON-RPC、Schema 文档、场景快照、错误与事件的线格式 | 工具链开发者 |
 | [technical/implementation-plan.md](technical/implementation-plan.md) | 从当前不可编译状态恢复到可验证状态的分阶段计划与门槛 | 实现者、评审者 |
 | [tradeoffs.md](tradeoffs.md) | 38 项关键设计的取舍台账：为什么这样选、好处、弊端、备选对比、适用边界、推翻信号 | 所有贡献者、评审者 |

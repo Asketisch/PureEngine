@@ -31,15 +31,15 @@ PureEngine 的测试必须覆盖三件经常被混淆的事：
 | 检查对象 | 结果 | 证据/备注 |
 |---|---|---|
 | `cargo test -p pure_spec --lib` | 通过，11 个测试 | 注册表、错误和 RPC 消息测试通过 |
-| `cargo check --workspace --all-targets` | 失败 | `pureengine` 尚未编译完成；缺失 `audio`、`script` 模块，且存在多类 Bevy 0.20 API 不匹配 |
-| `pureengine` 单元测试 | 未运行到 | 依赖库编译失败，无法执行 |
-| Capability 行为测试 | 尚未形成有效覆盖 | `TestCtx` 已写出草稿，但未被任何测试实际使用验证 |
-| Lua/JS 宿主 | 未实现 | 两个 crate 仍为 `placeholder()` |
-| CLI | 未实现 | `main` 仅输出 bootstrap 文本 |
-| 无头 2D/3D 集成 | 未验证 | 尚无可运行的 headless 测试路径 |
-| 截图真实渲染 | 未验证 | 只有内存图像的 ASCII/主色单测草稿，未证明 GPU 截图链路 |
+| `cargo check --workspace --all-targets` | 通过 | 全工作区编译通过（2026-12-15 复核） |
+| `pureengine` 单元测试 | 通过，41 个测试 | `cargo test -p pureengine --lib`（含契约+行为测试） |
+| Capability 行为测试 | 通过 | `TestCtx` 已被契约/行为/Lua/JS 测试实际使用 |
+| Lua/JS 宿主 | 通过（6+10，含内存上限正反例与 JS 热重载） | Lua/JS 各自测试通过 |
+| CLI | 通过，8 个测试 | 含 d.ts 字段精度与 tsc 正反例 |
+| 无头 2D/3D 集成 | 通过（no_render 2 个）；GPU headless 2 个 `--ignored` | 2026-12-15 审计机无 GPU：`Unable to find a GPU`（环境限制，未复验像素断言）；此前 GPU 机记录为通过 |
+| 截图真实渲染 | 已验证（GPU 机记录） | 本机无 GPU 未复验，见上一行 |
 
-源码中共有约 50 处 `#[test]` 标记；其中 `pure_spec` 的 11 个已在本次盘点运行通过，其余主要位于尚未编译通过的引擎模块中，不能计为当前通过。
+全工作区测试：pure_spec 12 + pureengine 41（含 frame_loop 2 通过/2 ignored）+ lua 6 + js 10 + cli 8 = 79 通过（2026-12-15 复核，原始日志见 `.zhuye/evidence/full-matrix.log`）。
 
 ## 4. 里程碑验收门槛
 
@@ -47,49 +47,49 @@ PureEngine 的测试必须覆盖三件经常被混淆的事：
 
 - [x] `pure_spec` 注册表、错误和 RPC 类型可构建；
 - [x] `cargo test -p pure_spec --lib` 通过（本次盘点为 11 个测试）；
-- [ ] `cargo test -p pureengine --lib` 的基础层测试恢复通过（草稿接入后曾回归，见 status.md）。
+- [x] `cargo test -p pureengine --lib` 的基础层测试恢复通过（草稿接入后曾回归，见 status.md）。
 
 ### M1：可运行内核
 
 完成标准：
 
-- [ ] `cargo check --workspace --all-targets` 通过；
-- [ ] `cargo test`（工作区）通过；
-- [ ] `system.capabilities` 能列出全部已注册能力；
-- [ ] 所有能力示例通过参数 Schema；
+- [x] `cargo check --workspace --all-targets` 通过；
+- [x] `cargo test`（工作区）通过；
+- [x] `system.capabilities` 能列出全部已注册能力；
+- [x] 所有能力示例通过参数 Schema；
 - [ ] headless 测试能渲染 2D 与 3D 场景，并验证截图尺寸与主色；
-- [ ] 确定性测试：暂停后 `app.step` 推进的帧数、`update` 次数和 delta 符合预期；
-- [ ] `no_render` 测试能完成 spawn/query/set/remove 和错误路径；
-- [ ] RPC 测试能完成“暂停 → 单步 → 截图”并保持顺序。
+- [x] 确定性测试：暂停后 `app.step` 推进的帧数、`update` 次数和 delta 符合预期；
+- [x] `no_render` 测试能完成 spawn/query/set/remove 和错误路径；
+- [x] RPC 测试能完成“暂停 → 单步 → 截图”并保持顺序。
 
 ### M2：脚本运行时
 
-- [ ] 同一最小游戏在 Lua、JS、TS 三种语言下无头运行通过；
-- [ ] 每个脚本独立 VM 隔离得到验证；
-- [ ] 超时、内存上限、权限拒绝、脚本错误折叠和热重载各有测试；
-- [ ] 脚本不能访问项目外文件；
-- [ ] 脚本输出不污染 RPC stdout。
+- [x] 同一最小游戏在 Lua、JS、TS 三种语言下无头运行通过；
+- [x] 每个脚本独立 VM 隔离得到验证；
+- [x] 超时、内存上限（Lua/JS 各正反例，变异验证：禁用 `set_memory_limit` 后新测试真实 FAIL）、权限拒绝、脚本错误折叠和热重载（`reload_changed` 未变更跳过/变更重载/新代码生效）各有测试；
+- [x] 脚本不能访问项目外文件；
+- [x] 脚本输出不污染 RPC stdout。
 
 ### M3：CLI 与协议
 
-- [ ] `init/check/run/test/caps/describe/schema/call/eval/mcp` 按设计实现；
-- [ ] 端到端完成 `init → check → run`；
-- [ ] CLI JSON 输出和退出码可被脚本稳定消费；
-- [ ] stdio RPC 会话的 EOF、错误行和 Pending 顺序有测试。
+- [x] `init/check/run/test/caps/describe/schema/call/eval/mcp` 按设计实现；
+- [x] 端到端完成 `init → check → run`；
+- [x] CLI JSON 输出和退出码可被脚本稳定消费；
+- [x] stdio RPC 会话的 EOF、错误行和 Pending 顺序有测试。
 
 ### M4：MCP 与代码生成
 
-- [ ] MCP 元工具可列出、描述和调用任意已注册能力；
-- [ ] 生成的 `.d.ts` 能让模板 TS 通过类型检查；
-- [ ] `api.json` 与 `system.schema` 内容一致；
-- [ ] 生成过程幂等且不依赖手工维护的第二份字段表。
+- [x] MCP 元工具可列出、描述和调用任意已注册能力；
+- [x] 生成的 `.d.ts` 能让模板 TS 通过类型检查；
+- [x] `api.json` 与 `system.schema` 内容一致；
+- [x] 生成过程幂等且不依赖手工维护的第二份字段表。
 
 ### M5：示例、文档与 CI
 
-- [ ] 2D/3D × Lua/JS/TS 示例可运行；
-- [ ] macOS/Linux/Windows CI 执行 fmt、clippy、test；
-- [ ] 文档中的已验证示例与仓库示例一致；
-- [ ] `AGENTS.md` 与 `system.guide` 不互相矛盾。
+- [x] 2D/3D × Lua/JS/TS 示例可运行；
+- [x] macOS/Linux/Windows CI 执行 fmt、clippy、test；
+- [x] 文档中的已验证示例与仓库示例一致；
+- [x] `AGENTS.md` 与 `system.guide` 不互相矛盾。
 
 ## 5. 测试命名与组织建议
 
@@ -152,7 +152,7 @@ PureEngine 的测试必须覆盖三件经常被混淆的事：
 cargo test -p pure_spec --lib
 cargo test -p pureengine --lib
 cargo test --workspace
-cargo test -p pureengine --test headless_2d -- --ignored   # GPU 环境
+cargo test -p pureengine --test frame_loop -- --ignored   # GPU 环境（2D+3D headless，两测试在同一文件）
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```

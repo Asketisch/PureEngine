@@ -133,52 +133,358 @@ interface SpawnParams { components: Components; parent?: EntityRef | null; name?
 // Unknown component names are script components (plain JSON) — the index signature allows them.
 interface Components {
   [component: string]: unknown;
+  "AccessibleLabel"?: AccessibleLabel;
+  "ActiveDescendant"?: ActiveDescendant;
+  "AmbientLight"?: AmbientLight;
   "Anchor"?: Anchor;
+  "AnimatedBy"?: AnimatedBy;
+  "AnimationGraphHandle"?: AnimationGraphHandle;
+  "AnimationPlayer"?: AnimationPlayer;
+  "AnimationTransitions"?: AnimationTransitions;
+  "AutoDirectionalNavigation"?: AutoDirectionalNavigation;
+  "AutoExposure"?: AutoExposure;
   "BackgroundColor"?: BackgroundColor;
+  "BackgroundGradient"?: BackgroundGradient;
+  "Bloom"?: Bloom;
+  "BorderColor"?: BorderColor;
+  "BorderGradient"?: BorderGradient;
+  "BoxShadow"?: BoxShadow;
+  "BoxShadowSamples"?: BoxShadowSamples;
+  "CalculatedClip"?: CalculatedClip;
   "Camera"?: Camera;
   "Camera3d"?: Camera3d;
+  "CascadeShadowConfig"?: CascadeShadowConfig;
+  "Cascades"?: Cascades;
+  "CascadesFrusta"?: CascadesFrusta;
   "ChildOf"?: ChildOf;
   "Children"?: Children;
+  "ChromaticAberration"?: ChromaticAberration;
+  "ClusterConfig"?: ClusterConfig;
+  "ClusteredDecal"?: ClusteredDecal;
+  "ColorGrading"?: ColorGrading;
+  "CompositingSpace"?: CompositingSpace;
+  "ComputedNode"?: ComputedNode;
+  "ComputedStackIndex"?: ComputedStackIndex;
+  "ComputedTextBlock"?: ComputedTextBlock;
+  "ComputedUiRenderTargetInfo"?: ComputedUiRenderTargetInfo;
+  "ComputedUiTargetCamera"?: ComputedUiTargetCamera;
+  "ContactShadows"?: ContactShadows;
+  "ContrastAdaptiveSharpening"?: ContrastAdaptiveSharpening;
+  "CubemapFrusta"?: CubemapFrusta;
+  "CursorIcon"?: CursorIcon;
+  "CursorOptions"?: CursorOptions;
+  "DebandDither"?: DebandDither;
+  "DelayedCommandQueue"?: DelayedCommandQueue;
+  "DenoiseCas"?: DenoiseCas;
+  "DeprecatedInteraction"?: DeprecatedInteraction;
+  "DepthOfField"?: DepthOfField;
+  "DialogDragState"?: DialogDragState;
   "DirectionalLight"?: DirectionalLight;
+  "DirectionalLightTexture"?: DirectionalLightTexture;
+  "DirectlyHovered"?: DirectlyHovered;
+  "DistanceFog"?: DistanceFog;
+  "DynamicWorldRoot"?: DynamicWorldRoot;
+  "EntityCursor"?: EntityCursor;
+  "EnvironmentMapLight"?: EnvironmentMapLight;
+  "FocusPolicy"?: FocusPolicy;
+  "FogVolume"?: FogVolume;
+  "FontHinting"?: FontHinting;
+  "Fxaa"?: Fxaa;
+  "Gamepad"?: Gamepad;
+  "GamepadSettings"?: GamepadSettings;
+  "GeneratedEnvironmentMapLight"?: GeneratedEnvironmentMapLight;
+  "Gizmo"?: Gizmo;
   "GlobalTransform"?: GlobalTransform;
+  "GlobalZIndex"?: GlobalZIndex;
+  "GltfExtras"?: GltfExtras;
+  "GltfMaterialExtras"?: GltfMaterialExtras;
+  "GltfMaterialName"?: GltfMaterialName;
+  "GltfMeshExtras"?: GltfMeshExtras;
+  "GltfMeshName"?: GltfMeshName;
+  "GltfSceneExtras"?: GltfSceneExtras;
+  "GltfSceneName"?: GltfSceneName;
+  "Hovered"?: Hovered;
+  "IgnoreScroll"?: IgnoreScroll;
+  "ImageNode"?: ImageNode;
+  "ImageNodeSize"?: ImageNodeSize;
+  "ImageNodeTextureAtlasLayout"?: ImageNodeTextureAtlasLayout;
+  "InlineImage"?: InlineImage;
+  "IrradianceVolume"?: IrradianceVolume;
+  "LayoutConfig"?: LayoutConfig;
+  "LetterSpacing"?: LetterSpacing;
+  "LightProbe"?: LightProbe;
+  "Lightmap"?: Lightmap;
+  "LineHeight"?: LineHeight;
+  "MainEntity"?: MainEntity;
+  "MainPassResolutionOverride"?: MainPassResolutionOverride;
+  "ManualTextureViewHandle"?: ManualTextureViewHandle;
+  "MenuFocusState"?: MenuFocusState;
+  "MenuPopup"?: MenuPopup;
   "Mesh2d"?: Mesh2d;
+  "Mesh2dWireframe"?: Mesh2dWireframe;
   "Mesh3d"?: Mesh3d;
+  "Mesh3dWireframe"?: Mesh3dWireframe;
   "MeshMaterial2d<ColorMaterial>"?: MeshMaterial2dColorMaterial;
   "MeshMaterial3d<StandardMaterial>"?: MeshMaterial3dStandardMaterial;
+  "MeshMorphWeights"?: MeshMorphWeights;
+  "MeshTag"?: MeshTag;
+  "MipBias"?: MipBias;
+  "Monitor"?: Monitor;
+  "MorphWeights"?: MorphWeights;
+  "MotionBlur"?: MotionBlur;
+  "Msaa"?: Msaa;
   "Name"?: Name;
   "Node"?: Node;
+  "ObservedBy"?: ObservedBy;
+  "OuterColor"?: OuterColor;
+  "Outline"?: Outline;
+  "ParallaxCorrection"?: ParallaxCorrection;
+  "Pickable"?: Pickable;
+  "PickingInteraction"?: PickingInteraction;
   "PlaybackSettings"?: PlaybackSettings;
   "PointLight"?: PointLight;
+  "PointLightTexture"?: PointLightTexture;
+  "PointerId"?: PointerId;
+  "PointerInteraction"?: PointerInteraction;
+  "PointerPressState"?: PointerPressState;
+  "Popover"?: Popover;
+  "Projection"?: Projection;
+  "RectLight"?: RectLight;
+  "RelativeCursorPosition"?: RelativeCursorPosition;
+  "RenderTarget"?: RenderTarget;
+  "SceneComponentInfo"?: SceneComponentInfo;
+  "ScreenSpaceAmbientOcclusion"?: ScreenSpaceAmbientOcclusion;
+  "ScreenSpaceReflections"?: ScreenSpaceReflections;
+  "ScreenSpaceTransmission"?: ScreenSpaceTransmission;
+  "Screenshot"?: Screenshot;
+  "Scrollbar"?: Scrollbar;
+  "ScrollbarDragState"?: ScrollbarDragState;
+  "ScrollbarThumb"?: ScrollbarThumb;
+  "SelectedTab"?: SelectedTab;
+  "ShadowFilteringMethod"?: ShadowFilteringMethod;
+  "ShowAabbGizmo"?: ShowAabbGizmo;
+  "ShowFrustumGizmo"?: ShowFrustumGizmo;
+  "ShowLightGizmo"?: ShowLightGizmo;
+  "ShowSkinnedMeshBoundsGizmo"?: ShowSkinnedMeshBoundsGizmo;
+  "SimplifiedMesh"?: SimplifiedMesh;
+  "SkinnedMesh"?: SkinnedMesh;
+  "Skybox"?: Skybox;
+  "Slider"?: Slider;
+  "SliderDragState"?: SliderDragState;
+  "SliderPrecision"?: SliderPrecision;
+  "SliderRange"?: SliderRange;
+  "SliderStep"?: SliderStep;
+  "SliderValue"?: SliderValue;
+  "Smaa"?: Smaa;
+  "SpatialListener"?: SpatialListener;
   "SpotLight"?: SpotLight;
+  "SpotLightTexture"?: SpotLightTexture;
   "Sprite"?: Sprite;
+  "StrikethroughColor"?: StrikethroughColor;
+  "TabGroup"?: TabGroup;
+  "TabIndex"?: TabIndex;
+  "TabList"?: TabList;
+  "TemporalAntiAliasing"?: TemporalAntiAliasing;
+  "TemporalJitter"?: TemporalJitter;
   "Text"?: Text;
   "Text2d"?: Text2d;
+  "Text2dShadow"?: Text2dShadow;
+  "TextBackgroundColor"?: TextBackgroundColor;
+  "TextBounds"?: TextBounds;
   "TextColor"?: TextColor;
   "TextFont"?: TextFont;
   "TextLayout"?: TextLayout;
+  "TextLayoutInfo"?: TextLayoutInfo;
+  "TextShadow"?: TextShadow;
+  "TextSpan"?: TextSpan;
+  "TilemapChunk"?: TilemapChunk;
+  "TilemapChunkTileData"?: TilemapChunkTileData;
   "Tonemapping"?: Tonemapping;
   "Transform"?: Transform;
+  "UiAntiAlias"?: UiAntiAlias;
+  "UiDebugOptions"?: UiDebugOptions;
+  "UiGlobalTransform"?: UiGlobalTransform;
+  "UiTransform"?: UiTransform;
+  "UnderlineColor"?: UnderlineColor;
+  "ViewportNode"?: ViewportNode;
+  "Vignette"?: Vignette;
   "Visibility"?: Visibility;
+  "VisibilityRange"?: VisibilityRange;
+  "VolumetricFog"?: VolumetricFog;
+  "Window"?: Window;
+  "Wireframe2dColor"?: Wireframe2dColor;
+  "WireframeColor"?: WireframeColor;
+  "WireframeLineWidth"?: WireframeLineWidth;
+  "WireframeTopology"?: WireframeTopology;
+  "WireframeXray"?: WireframeXray;
+  "WorldAssetRoot"?: WorldAssetRoot;
+  "ZIndex"?: ZIndex;
+}
+type AccessibleLabel = string;
+type ActiveDescendant = string | number | null;
+interface AmbientLight {
+  color?: string | [number, number, number] | [number, number, number, number];
+  brightness?: number;
+  affects_lightmapped_meshes?: boolean;
 }
 type Anchor = [number, number] | { x?: number; y?: number };
+type AnimatedBy = string | number;
+type AnimationGraphHandle = string;
+interface AnimationPlayer {
+  active_animations?: unknown;
+}
+interface AnimationTransitions {
+  main_animation?: unknown | null;
+  transitions?: { current_weight?: number; weight_decline_per_sec?: number; animation?: unknown }[];
+}
+interface AutoDirectionalNavigation {
+  respect_tab_order?: boolean;
+}
+interface AutoExposure {
+  range?: unknown;
+  filter?: unknown;
+  speed_brighten?: number;
+  speed_darken?: number;
+  exponential_transition_distance?: number;
+  metering_mask?: string;
+  compensation_curve?: string;
+}
 type BackgroundColor = string | [number, number, number] | [number, number, number, number];
+type BackgroundGradient = ({ "Linear": unknown } | { "Radial": unknown } | { "Conic": unknown })[];
+interface Bloom {
+  intensity?: number;
+  low_frequency_boost?: number;
+  low_frequency_boost_curvature?: number;
+  high_pass_frequency?: number;
+  prefilter?: { threshold?: number; threshold_softness?: number };
+  composite_mode?: "EnergyConserving" | "Additive";
+  max_mip_dimension?: number;
+  scale?: [number, number] | { x?: number; y?: number };
+}
+interface BorderColor {
+  top?: string | [number, number, number] | [number, number, number, number];
+  right?: string | [number, number, number] | [number, number, number, number];
+  bottom?: string | [number, number, number] | [number, number, number, number];
+  left?: string | [number, number, number] | [number, number, number, number];
+}
+type BorderGradient = ({ "Linear": unknown } | { "Radial": unknown } | { "Conic": unknown })[];
+type BoxShadow = ({ color?: string | [number, number, number] | [number, number, number, number]; x_offset?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y_offset?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; spread_radius?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; blur_radius?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" })[];
+type BoxShadowSamples = number;
+type CalculatedClip = { "Rects": unknown } | "FullyClipped";
 interface Camera {
-  viewport?: unknown | null;
+  viewport?: { physical_position?: unknown; physical_size?: unknown; depth?: unknown } | null;
   order?: number;
   is_active?: boolean;
-  computed?: unknown;
-  output_mode?: "Write" | "Skip";
+  computed?: { clip_from_view?: { x_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number }; y_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number }; z_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number }; w_axis?: [number, number, number, number] | { x?: number; y?: number; z?: number; w?: number } }; target_info?: unknown | null; old_viewport_size?: unknown | null; old_sub_camera_view?: unknown | null };
+  output_mode?: { "Write": { blend_state?: unknown | null; clear_color?: "Default" | { "Custom": string | [number, number, number] | [number, number, number, number] } | "None" } } | "Skip";
   msaa_writeback?: "Off" | "Auto" | "Always";
-  clear_color?: "Default" | "Custom" | "None";
+  clear_color?: "Default" | { "Custom": string | [number, number, number] | [number, number, number, number] } | "None";
   invert_culling?: boolean;
-  sub_camera_view?: unknown | null;
+  sub_camera_view?: { full_size?: unknown; offset?: [number, number] | { x?: number; y?: number }; size?: unknown } | null;
 }
 interface Camera3d {
-  depth_load_op?: "Clear" | "Load";
+  depth_load_op?: { "Clear": number } | "Load";
   depth_texture_usages?: unknown;
 }
+interface CascadeShadowConfig {
+  bounds?: number[];
+  overlap_proportion?: number;
+  minimum_distance?: number;
+}
+interface Cascades {
+  cascades?: unknown;
+}
+interface CascadesFrusta {
+  frusta?: unknown;
+}
 type ChildOf = string | number;
-type Children = string | number[];
+type Children = (string | number)[];
+interface ChromaticAberration {
+  color_lut?: unknown | null;
+  intensity?: number;
+  max_samples?: number;
+}
+type ClusterConfig = "None" | "Single" | { "XYZ": { dimensions?: unknown; z_config?: unknown; dynamic_resizing?: boolean } } | { "FixedZ": { total?: number; z_slices?: number; z_config?: unknown; dynamic_resizing?: boolean } };
+interface ClusteredDecal {
+  base_color_texture?: unknown | null;
+  normal_map_texture?: unknown | null;
+  metallic_roughness_texture?: unknown | null;
+  emissive_texture?: unknown | null;
+  tag?: number;
+}
+interface ColorGrading {
+  global?: { exposure?: number; temperature?: number; tint?: number; hue?: number; post_saturation?: number; midtones_range?: unknown };
+  shadows?: { saturation?: number; contrast?: number; gamma?: number; gain?: number; lift?: number };
+  midtones?: { saturation?: number; contrast?: number; gamma?: number; gain?: number; lift?: number };
+  highlights?: { saturation?: number; contrast?: number; gamma?: number; gain?: number; lift?: number };
+}
+type CompositingSpace = "Srgb" | "Linear" | "Oklab";
+interface ComputedNode {
+  size?: [number, number] | { x?: number; y?: number };
+  content_size?: [number, number] | { x?: number; y?: number };
+  scrollbar_size?: [number, number] | { x?: number; y?: number };
+  scroll_position?: [number, number] | { x?: number; y?: number };
+  outline_width?: number;
+  outline_offset?: number;
+  unrounded_size?: [number, number] | { x?: number; y?: number };
+  border?: { min_inset?: [number, number] | { x?: number; y?: number }; max_inset?: [number, number] | { x?: number; y?: number } };
+  border_radius?: { top_left?: [number, number] | { x?: number; y?: number }; top_right?: [number, number] | { x?: number; y?: number }; bottom_right?: [number, number] | { x?: number; y?: number }; bottom_left?: [number, number] | { x?: number; y?: number } };
+  padding?: { min_inset?: [number, number] | { x?: number; y?: number }; max_inset?: [number, number] | { x?: number; y?: number } };
+  inverse_scale_factor?: number;
+  em_size?: unknown;
+  rem_size?: unknown;
+}
+type ComputedStackIndex = number;
+interface ComputedTextBlock {
+  entities?: unknown;
+  needs_rerender?: boolean;
+  uses_viewport_sizes?: boolean;
+  uses_rem_sizes?: boolean;
+}
+interface ComputedUiRenderTargetInfo {
+  scale_factor?: number;
+  physical_size?: { x?: number; y?: number };
+}
+interface ComputedUiTargetCamera {
+  camera?: string | number | null;
+}
+interface ContactShadows {
+  linear_steps?: number;
+  thickness?: number;
+  length?: number;
+}
+interface ContrastAdaptiveSharpening {
+  enabled?: boolean;
+  sharpening_strength?: number;
+  denoise?: boolean;
+}
+interface CubemapFrusta {
+  frusta?: unknown;
+}
+type CursorIcon = { "Custom": "Image" | "Url" } | { "System": "Default" | "ContextMenu" | "Help" | "Pointer" | "Progress" | "Wait" | "Cell" | "Crosshair" | "Text" | "VerticalText" | "Alias" | "Copy" | "Move" | "NoDrop" | "NotAllowed" | "Grab" | "Grabbing" | "EResize" | "NResize" | "NeResize" | "NwResize" | "SResize" | "SeResize" | "SwResize" | "WResize" | "EwResize" | "NsResize" | "NeswResize" | "NwseResize" | "ColResize" | "RowResize" | "AllScroll" | "ZoomIn" | "ZoomOut" };
+interface CursorOptions {
+  visible?: boolean;
+  grab_mode?: "None" | "Confined" | "Locked";
+  hit_test?: boolean;
+}
+type DebandDither = "Disabled" | "Enabled";
+interface DelayedCommandQueue {
+  submit_at?: unknown;
+}
+type DenoiseCas = boolean;
+type DeprecatedInteraction = "Pressed" | "Hovered" | "None";
+interface DepthOfField {
+  mode?: "Bokeh" | "Gaussian";
+  focal_distance?: number;
+  sensor_height?: number;
+  aperture_f_stops?: number;
+  max_circle_of_confusion_diameter?: number;
+  max_depth?: number;
+}
+interface DialogDragState {
+  start_dialog_translation?: { x?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } };
+  start_pointer_location?: [number, number] | { x?: number; y?: number };
+}
 interface DirectionalLight {
   color?: string | [number, number, number] | [number, number, number, number];
   illuminance?: number;
@@ -188,29 +494,183 @@ interface DirectionalLight {
   shadow_depth_bias?: number;
   shadow_normal_bias?: number;
 }
-type GlobalTransform = unknown;
+interface DirectionalLightTexture {
+  image?: string;
+  tiled?: boolean;
+}
+type DirectlyHovered = boolean;
+interface DistanceFog {
+  color?: string | [number, number, number] | [number, number, number, number];
+  directional_light_color?: string | [number, number, number] | [number, number, number, number];
+  directional_light_exponent?: number;
+  falloff?: { "Linear": { start?: number; end?: number } } | { "Exponential": { density?: number } } | { "ExponentialSquared": { density?: number } } | { "Atmospheric": { extinction?: [number, number, number] | { x?: number; y?: number; z?: number }; inscattering?: [number, number, number] | { x?: number; y?: number; z?: number } } };
+}
+type DynamicWorldRoot = string;
+type EntityCursor = { "Custom": "Image" | "Url" } | { "System": "Default" | "ContextMenu" | "Help" | "Pointer" | "Progress" | "Wait" | "Cell" | "Crosshair" | "Text" | "VerticalText" | "Alias" | "Copy" | "Move" | "NoDrop" | "NotAllowed" | "Grab" | "Grabbing" | "EResize" | "NResize" | "NeResize" | "NwResize" | "SResize" | "SeResize" | "SwResize" | "WResize" | "EwResize" | "NsResize" | "NeswResize" | "NwseResize" | "ColResize" | "RowResize" | "AllScroll" | "ZoomIn" | "ZoomOut" };
+interface EnvironmentMapLight {
+  diffuse_map?: string;
+  specular_map?: string;
+  intensity?: number;
+  rotation?: { x?: number; y?: number; z?: number; w?: number } | [number, number, number, number] | { euler_deg: [number, number, number] } | { axis_angle: [number, number, number, number] };
+  affects_lightmapped_mesh_diffuse?: boolean;
+}
+type FocusPolicy = "Block" | "Pass";
+interface FogVolume {
+  fog_color?: string | [number, number, number] | [number, number, number, number];
+  density_factor?: number;
+  density_texture?: unknown | null;
+  density_texture_offset?: [number, number, number] | { x?: number; y?: number; z?: number };
+  absorption?: number;
+  scattering?: number;
+  scattering_asymmetry?: number;
+  light_tint?: string | [number, number, number] | [number, number, number, number];
+  light_intensity?: number;
+}
+type FontHinting = "Disabled" | "Enabled";
+interface Fxaa {
+  enabled?: boolean;
+  edge_threshold?: "Low" | "Medium" | "High" | "Ultra" | "Extreme";
+  edge_threshold_min?: "Low" | "Medium" | "High" | "Ultra" | "Extreme";
+}
+interface Gamepad {
+  vendor_id?: number | null;
+  product_id?: number | null;
+  digital?: { pressed?: unknown; just_pressed?: unknown; just_released?: unknown };
+  analog?: { axis_data?: unknown };
+}
+interface GamepadSettings {
+  default_button_settings?: { press_threshold?: number; release_threshold?: number };
+  default_axis_settings?: { livezone_upperbound?: number; deadzone_upperbound?: number; deadzone_lowerbound?: number; livezone_lowerbound?: number; threshold?: number };
+  default_button_axis_settings?: { high?: number; low?: number; threshold?: number };
+  button_settings?: unknown;
+  axis_settings?: unknown;
+  button_axis_settings?: unknown;
+}
+interface GeneratedEnvironmentMapLight {
+  environment_map?: string;
+  intensity?: number;
+  rotation?: { x?: number; y?: number; z?: number; w?: number } | [number, number, number, number] | { euler_deg: [number, number, number] } | { axis_angle: [number, number, number, number] };
+  affects_lightmapped_mesh_diffuse?: boolean;
+}
+interface Gizmo {
+  handle?: string;
+  line_config?: { width?: number; perspective?: boolean; style?: "Solid" | "Dotted" | { "Dashed": { gap_scale?: number; line_scale?: number } }; joints?: "None" | "Miter" | { "Round": number } | "Bevel"; animation_offset?: number };
+  depth_bias?: number;
+}
+type GlobalTransform = { translation?: { x?: number; y?: number; z?: number } };
+type GlobalZIndex = number;
+interface GltfExtras {
+  value?: string;
+}
+interface GltfMaterialExtras {
+  value?: string;
+}
+type GltfMaterialName = string;
+interface GltfMeshExtras {
+  value?: string;
+}
+type GltfMeshName = string;
+interface GltfSceneExtras {
+  value?: string;
+}
+type GltfSceneName = string;
+type Hovered = boolean;
+type IgnoreScroll = { x?: boolean; y?: boolean };
+interface ImageNode {
+  color?: string | [number, number, number] | [number, number, number, number];
+  image?: string;
+  texture_atlas?: { layout?: string; index?: number } | null;
+  flip_x?: boolean;
+  flip_y?: boolean;
+  rect?: { min?: [number, number] | { x?: number; y?: number }; max?: [number, number] | { x?: number; y?: number } } | null;
+  image_mode?: "Auto" | "Stretch" | { "Sliced": unknown } | { "Tiled": { tile_x?: boolean; tile_y?: boolean; stretch_value?: number } };
+  visual_box?: "ContentBox" | "PaddingBox" | "BorderBox";
+}
+interface ImageNodeSize {
+  size?: { x?: number; y?: number };
+}
+type ImageNodeTextureAtlasLayout = string;
+interface InlineImage {
+  color?: string | [number, number, number] | [number, number, number, number];
+  image?: string;
+  width?: number | null;
+  height?: number | null;
+  flip_x?: boolean;
+  flip_y?: boolean;
+}
+interface IrradianceVolume {
+  voxels?: string;
+  intensity?: number;
+  affects_lightmapped_meshes?: boolean;
+}
+interface LayoutConfig {
+  use_rounding?: boolean;
+}
+type LetterSpacing = { "Px": number } | { "Rem": number };
+interface LightProbe {
+  falloff?: [number, number, number] | { x?: number; y?: number; z?: number };
+}
+interface Lightmap {
+  image?: string;
+  uv_rect?: { min?: [number, number] | { x?: number; y?: number }; max?: [number, number] | { x?: number; y?: number } };
+  bicubic_sampling?: boolean;
+}
+type LineHeight = { "Px": number } | { "RelativeToFont": number };
+type MainEntity = string | number;
+type MainPassResolutionOverride = { x?: number; y?: number };
+type ManualTextureViewHandle = number;
+type MenuFocusState = { "Opening": "Next" | "Previous" | "First" | "Last" } | "Open" | "Closed";
+interface MenuPopup {
+  layout?: "Column" | "Row" | "Grid";
+}
 type Mesh2d = string;
+type Mesh2dWireframe = string;
 type Mesh3d = string;
+type Mesh3dWireframe = string;
 type MeshMaterial2dColorMaterial = string;
 type MeshMaterial3dStandardMaterial = string;
+type MeshMorphWeights = { "Value": { weights?: number[] } } | { "Reference": string | number };
+interface MeshTag {
+  value?: number;
+  type_id?: unknown | null;
+}
+type MipBias = number;
+interface Monitor {
+  name?: string | null;
+  physical_height?: number;
+  physical_width?: number;
+  physical_position?: { x?: number; y?: number };
+  refresh_rate_millihertz?: number | null;
+  scale_factor?: number;
+  video_modes?: { physical_size?: unknown; bit_depth?: number; refresh_rate_millihertz?: number }[];
+}
+interface MorphWeights {
+  weights?: number[];
+  first_mesh?: unknown | null;
+}
+interface MotionBlur {
+  shutter_angle?: number;
+  samples?: number;
+}
+type Msaa = "Off" | "Sample2" | "Sample4" | "Sample8";
 type Name = string;
 interface Node {
   display?: "Flex" | "Grid" | "Block" | "None";
   box_sizing?: "BorderBox" | "ContentBox";
   position_type?: "Relative" | "Absolute";
-  overflow?: unknown;
+  overflow?: { x?: "Visible" | "Clip" | "Hidden" | "Scroll"; y?: "Visible" | "Clip" | "Hidden" | "Scroll" };
   scrollbar_width?: number;
-  overflow_clip_margin?: unknown;
-  left?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  right?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  top?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  bottom?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  width?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  height?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  min_width?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  min_height?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  max_width?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  max_height?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
+  overflow_clip_margin?: { visual_box?: "ContentBox" | "PaddingBox" | "BorderBox"; margin?: number };
+  left?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  right?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  top?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  bottom?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  width?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  height?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  min_width?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  min_height?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  max_width?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  max_height?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
   aspect_ratio?: number | null;
   align_items?: "Default" | "Start" | "StartSafe" | "End" | "EndSafe" | "FlexStart" | "FlexStartSafe" | "FlexEnd" | "FlexEndSafe" | "Center" | "CenterSafe" | "Baseline" | "Stretch";
   justify_items?: "Default" | "Start" | "StartSafe" | "End" | "EndSafe" | "Center" | "CenterSafe" | "Baseline" | "Stretch";
@@ -219,28 +679,41 @@ interface Node {
   align_content?: "Default" | "Start" | "StartSafe" | "End" | "EndSafe" | "FlexStart" | "FlexStartSafe" | "FlexEnd" | "FlexEndSafe" | "Center" | "CenterSafe" | "Stretch" | "SpaceBetween" | "SpaceEvenly" | "SpaceAround";
   justify_content?: "Default" | "Start" | "StartSafe" | "End" | "EndSafe" | "FlexStart" | "FlexStartSafe" | "FlexEnd" | "FlexEndSafe" | "Center" | "CenterSafe" | "Stretch" | "SpaceBetween" | "SpaceEvenly" | "SpaceAround";
   direction?: "Ltr" | "Rtl";
-  margin?: unknown;
-  padding?: unknown;
-  border?: unknown;
-  border_radius?: unknown;
+  margin?: { left?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; right?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; top?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; bottom?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } };
+  padding?: { left?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; right?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; top?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; bottom?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } };
+  border?: { left?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; right?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; top?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; bottom?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } };
+  border_radius?: { top_left?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; top_right?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; bottom_right?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; bottom_left?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" } };
   flex_direction?: "Row" | "Column" | "RowReverse" | "ColumnReverse";
   flex_wrap?: "NoWrap" | "Wrap" | "WrapReverse";
   flex_grow?: number;
   flex_shrink?: number;
-  flex_basis?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  row_gap?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
-  column_gap?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem";
+  flex_basis?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  row_gap?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  column_gap?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
   grid_auto_flow?: "Row" | "Column" | "RowDense" | "ColumnDense";
-  grid_template_rows?: unknown[];
-  grid_template_columns?: unknown[];
-  grid_auto_rows?: unknown[];
-  grid_auto_columns?: unknown[];
-  grid_row?: unknown;
-  grid_column?: unknown;
+  grid_template_rows?: ({ repetition?: "Count" | "AutoFill" | "AutoFit"; tracks?: unknown })[];
+  grid_template_columns?: ({ repetition?: "Count" | "AutoFill" | "AutoFit"; tracks?: unknown })[];
+  grid_auto_rows?: ({ min_sizing_function?: "Px" | "Percent" | "Em" | "Rem" | "MinContent" | "MaxContent" | "Auto" | "VMin" | "VMax" | "Vh" | "Vw"; max_sizing_function?: "Px" | "Percent" | "Em" | "Rem" | "MinContent" | "MaxContent" | "FitContentPx" | "FitContentPercent" | "Auto" | "Fraction" | "VMin" | "VMax" | "Vh" | "Vw" })[];
+  grid_auto_columns?: ({ min_sizing_function?: "Px" | "Percent" | "Em" | "Rem" | "MinContent" | "MaxContent" | "Auto" | "VMin" | "VMax" | "Vh" | "Vw"; max_sizing_function?: "Px" | "Percent" | "Em" | "Rem" | "MinContent" | "MaxContent" | "FitContentPx" | "FitContentPercent" | "Auto" | "Fraction" | "VMin" | "VMax" | "Vh" | "Vw" })[];
+  grid_row?: { start?: unknown | null; span?: unknown | null; end?: unknown | null };
+  grid_column?: { start?: unknown | null; span?: unknown | null; end?: unknown | null };
 }
+type ObservedBy = (string | number)[];
+type OuterColor = string | [number, number, number] | [number, number, number, number];
+interface Outline {
+  width?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  offset?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number };
+  color?: string | [number, number, number] | [number, number, number, number];
+}
+type ParallaxCorrection = "None" | "Auto" | { "Custom": [number, number, number] | { x?: number; y?: number; z?: number } };
+interface Pickable {
+  should_block_lower?: boolean;
+  is_hoverable?: boolean;
+}
+type PickingInteraction = "Pressed" | "Hovered" | "None";
 interface PlaybackSettings {
   mode?: "Once" | "Loop" | "Despawn" | "Remove";
-  volume?: "Linear" | "Decibels";
+  volume?: { "Linear": number } | { "Decibels": number };
   speed?: number;
   paused?: boolean;
   muted?: boolean;
@@ -261,6 +734,119 @@ interface PointLight {
   shadow_normal_bias?: number;
   shadow_map_near_z?: number;
 }
+interface PointLightTexture {
+  image?: string;
+  cubemap_layout?: "CrossVertical" | "CrossHorizontal" | "SequenceVertical" | "SequenceHorizontal";
+}
+type PointerId = "Mouse" | { "Touch": number } | { "Custom": unknown };
+interface PointerInteraction {
+  sorted_entities?: unknown[];
+}
+interface PointerPressState {
+  primary?: boolean;
+  secondary?: boolean;
+  middle?: boolean;
+}
+interface Popover {
+  positions?: ({ side?: "Top" | "Bottom" | "Left" | "Right"; align?: "Start" | "Center" | "End"; gap?: number })[];
+  window_margin?: number;
+}
+type Projection = { "Perspective": unknown } | { "Orthographic": unknown } | { "Custom": unknown };
+interface RectLight {
+  color?: string | [number, number, number] | [number, number, number, number];
+  intensity?: number;
+  range?: number;
+  width?: number;
+  height?: number;
+}
+interface RelativeCursorPosition {
+  cursor_over?: boolean;
+  normalized?: [number, number] | { x?: number; y?: number } | null;
+}
+type RenderTarget = { "Window": "Primary" | "Entity" } | { "Image": unknown } | { "TextureView": unknown } | { "None": { size?: { x?: number; y?: number } } };
+interface SceneComponentInfo {
+  spawned_from_scene?: boolean;
+  component_name?: unknown;
+}
+interface ScreenSpaceAmbientOcclusion {
+  quality_level?: "Low" | "Medium" | "High" | "Ultra" | { "Custom": { slice_count?: number; samples_per_slice_side?: number } };
+  radius?: number;
+  constant_object_thickness?: number;
+}
+interface ScreenSpaceReflections {
+  min_perceptual_roughness?: unknown;
+  max_perceptual_roughness?: unknown;
+  thickness?: number;
+  linear_steps?: number;
+  linear_march_exponent?: number;
+  edge_fadeout?: unknown;
+  bisection_steps?: number;
+  use_secant?: boolean;
+}
+interface ScreenSpaceTransmission {
+  steps?: number;
+  quality?: "Low" | "Medium" | "High" | "Ultra";
+}
+type Screenshot = "Window" | "Image" | "TextureView" | "None";
+interface Scrollbar {
+  target?: string | number;
+  orientation?: "Horizontal" | "Vertical";
+  min_thumb_length?: number;
+}
+interface ScrollbarDragState {
+  dragging?: boolean;
+  drag_origin?: number;
+}
+interface ScrollbarThumb {
+  border_radius?: { top_left?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; top_right?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; bottom_right?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" }; bottom_left?: { x?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem"; y?: "Auto" | "Px" | "Percent" | "Vw" | "Vh" | "VMin" | "VMax" | "Em" | "Rem" } };
+  border?: { left?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; right?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; top?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; bottom?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } };
+}
+type SelectedTab = string | number | null;
+type ShadowFilteringMethod = "Hardware2x2" | "Gaussian" | "Temporal";
+interface ShowAabbGizmo {
+  color?: string | [number, number, number] | [number, number, number, number] | null;
+}
+interface ShowFrustumGizmo {
+  color?: string | [number, number, number] | [number, number, number, number] | null;
+}
+interface ShowLightGizmo {
+  color?: { "Manual": string | [number, number, number] | [number, number, number, number] } | "Varied" | "MatchLightColor" | "ByLightType" | null;
+}
+interface ShowSkinnedMeshBoundsGizmo {
+  color?: string | [number, number, number] | [number, number, number, number] | null;
+}
+type SimplifiedMesh = string;
+interface SkinnedMesh {
+  inverse_bindposes?: string;
+  joints?: (string | number)[];
+}
+interface Skybox {
+  image?: unknown | null;
+  brightness?: number;
+  rotation?: { x?: number; y?: number; z?: number; w?: number } | [number, number, number, number] | { euler_deg: [number, number, number] } | { axis_angle: [number, number, number, number] };
+}
+interface Slider {
+  track_click?: "Drag" | "Step" | "Snap";
+  orientation?: "Auto" | "Horizontal" | "Vertical";
+}
+interface SliderDragState {
+  dragging?: boolean;
+  offset?: number;
+}
+type SliderPrecision = number;
+interface SliderRange {
+  start?: number;
+  end?: number;
+}
+type SliderStep = number;
+type SliderValue = number;
+interface Smaa {
+  preset?: "Low" | "Medium" | "High" | "Ultra";
+}
+interface SpatialListener {
+  left_ear_offset?: [number, number, number] | { x?: number; y?: number; z?: number };
+  right_ear_offset?: [number, number, number] | { x?: number; y?: number; z?: number };
+}
 interface SpotLight {
   color?: string | [number, number, number] | [number, number, number, number];
   intensity?: number;
@@ -275,41 +861,189 @@ interface SpotLight {
   outer_angle?: number;
   inner_angle?: number;
 }
+interface SpotLightTexture {
+  image?: string;
+}
 interface Sprite {
   image?: string;
-  texture_atlas?: unknown | null;
+  texture_atlas?: { layout?: string; index?: number } | null;
   color?: string | [number, number, number] | [number, number, number, number];
   flip_x?: boolean;
   flip_y?: boolean;
   custom_size?: [number, number] | { x?: number; y?: number } | null;
-  rect?: unknown | null;
-  image_mode?: "Auto" | "Scale" | "Sliced" | "Tiled";
-  alpha_mode?: "Opaque" | "Mask" | "Blend";
+  rect?: { min?: [number, number] | { x?: number; y?: number }; max?: [number, number] | { x?: number; y?: number } } | null;
+  image_mode?: "Auto" | { "Scale": "FillCenter" | "FillStart" | "FillEnd" | "FitCenter" | "FitStart" | "FitEnd" } | { "Sliced": unknown } | { "Tiled": { tile_x?: boolean; tile_y?: boolean; stretch_value?: number } };
+  alpha_mode?: "Opaque" | { "Mask": number } | "Blend";
+}
+type StrikethroughColor = string | [number, number, number] | [number, number, number, number];
+interface TabGroup {
+  order?: number;
+  modal?: boolean;
+}
+type TabIndex = number;
+interface TabList {
+  orientation?: "Horizontal" | "Vertical";
+  activation?: "Manual" | "Automatic";
+}
+interface TemporalAntiAliasing {
+  reset?: boolean;
+}
+interface TemporalJitter {
+  offset?: [number, number] | { x?: number; y?: number };
 }
 type Text = string;
 type Text2d = string;
+interface Text2dShadow {
+  offset?: [number, number] | { x?: number; y?: number };
+  color?: string | [number, number, number] | [number, number, number, number];
+}
+type TextBackgroundColor = string | [number, number, number] | [number, number, number, number];
+interface TextBounds {
+  width?: number | null;
+  height?: number | null;
+}
 type TextColor = string | [number, number, number] | [number, number, number, number];
 interface TextFont {
-  font?: "Handle" | "Family" | "Families" | "List" | "Generic";
-  font_size?: "Px" | "Vw" | "Vh" | "VMin" | "VMax" | "Rem";
+  font?: { "Handle": string } | { "Family": unknown } | { "Families": unknown } | { "List": unknown[] } | { "Generic": "Serif" | "SansSerif" | "Cursive" | "Fantasy" | "Monospace" | "SystemUi" | "UiSerif" | "UiSansSerif" | "UiMonospace" | "UiRounded" | "Emoji" | "Math" | "FangSong" };
+  font_size?: { "Px": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Rem": number };
   weight?: unknown;
   width?: unknown;
-  style?: "Normal" | "Italic" | "Oblique";
+  style?: "Normal" | "Italic" | { "Oblique": number | null };
   font_smoothing?: "None" | "AntiAliased";
-  font_features?: unknown;
-  font_variations?: unknown;
+  font_features?: { features?: unknown[] };
+  font_variations?: { variations?: unknown[] };
 }
 interface TextLayout {
   justify?: "Left" | "Center" | "Right" | "Justified" | "Start" | "End";
   linebreak?: "WordBoundary" | "AnyCharacter" | "WordOrCharacter" | "NoWrap";
 }
-type Tonemapping = "Inherited" | "Hidden" | "Visible";
+interface TextLayoutInfo {
+  scale_factor?: number;
+  glyphs?: ({ position?: [number, number] | { x?: number; y?: number }; atlas_info?: unknown; section_index?: number; line_index?: number })[];
+  run_geometry?: { section_index?: number; bounds?: unknown; strikethrough_y?: number; strikethrough_thickness?: number; underline_y?: number; underline_thickness?: number }[];
+  size?: [number, number] | { x?: number; y?: number };
+  cursor?: unknown | null;
+  selection_rects?: ({ min?: [number, number] | { x?: number; y?: number }; max?: [number, number] | { x?: number; y?: number } })[];
+  preedit_underline_rects?: ({ min?: [number, number] | { x?: number; y?: number }; max?: [number, number] | { x?: number; y?: number } })[];
+  inline_boxes?: unknown[];
+}
+interface TextShadow {
+  offset?: [number, number] | { x?: number; y?: number };
+  color?: string | [number, number, number] | [number, number, number, number];
+}
+type TextSpan = string;
+interface TilemapChunk {
+  chunk_size?: { x?: number; y?: number };
+  tile_display_size?: { x?: number; y?: number };
+  tileset?: string;
+  alpha_mode?: "Opaque" | { "Mask": number } | "Blend";
+}
+type TilemapChunkTileData = unknown[];
+type Tonemapping = "None" | "Linear" | "Reinhard" | "ReinhardLuminance" | "AcesFitted" | "AgX" | "SomewhatBoringDisplayTransform" | "TonyMcMapface" | "BlenderFilmic" | "KhronosPbrNeutral";
 interface Transform {
   translation?: [number, number, number] | { x?: number; y?: number; z?: number };
   rotation?: { x?: number; y?: number; z?: number; w?: number } | [number, number, number, number] | { euler_deg: [number, number, number] } | { axis_angle: [number, number, number, number] };
   scale?: [number, number, number] | { x?: number; y?: number; z?: number };
 }
+type UiAntiAlias = "On" | "Off";
+interface UiDebugOptions {
+  enabled?: boolean;
+  outline_border_box?: boolean;
+  outline_padding_box?: boolean;
+  outline_content_box?: boolean;
+  outline_scrollbars?: boolean;
+  line_width?: number;
+  line_color_override?: string | [number, number, number] | [number, number, number, number] | null;
+  show_hidden?: boolean;
+  show_clipped?: boolean;
+  ignore_border_radius?: boolean;
+}
+type UiGlobalTransform = { translation?: [number, number] | { x?: number; y?: number } };
+interface UiTransform {
+  translation?: { x?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number }; y?: "Auto" | { "Px": number } | { "Percent": number } | { "Vw": number } | { "Vh": number } | { "VMin": number } | { "VMax": number } | { "Em": number } | { "Rem": number } };
+  scale?: [number, number] | { x?: number; y?: number };
+  rotation?: { cos?: number; sin?: number };
+}
+type UnderlineColor = string | [number, number, number] | [number, number, number, number];
+interface ViewportNode {
+  camera?: string | number | null;
+}
+interface Vignette {
+  intensity?: number;
+  radius?: number;
+  smoothness?: number;
+  roundness?: number;
+  center?: [number, number] | { x?: number; y?: number };
+  edge_compensation?: number;
+  color?: string | [number, number, number] | [number, number, number, number];
+}
 type Visibility = "Inherited" | "Hidden" | "Visible";
+interface VisibilityRange {
+  start_margin?: unknown;
+  end_margin?: unknown;
+  use_aabb?: boolean;
+}
+interface VolumetricFog {
+  ambient_color?: string | [number, number, number] | [number, number, number, number];
+  ambient_intensity?: number;
+  jitter?: number;
+  step_count?: number;
+}
+interface Window {
+  present_mode?: "AutoVsync" | "AutoNoVsync" | "Fifo" | "FifoRelaxed" | "Immediate" | "Mailbox";
+  mode?: "Windowed" | { "BorderlessFullscreen": "Current" | "Primary" | "Index" | "Entity" } | { "Fullscreen": ["Current" | "Primary" | "Index" | "Entity", "Current" | "Specific"] };
+  position?: "Automatic" | { "Centered": "Current" | "Primary" | "Index" | "Entity" } | { "At": { x?: number; y?: number } };
+  resolution?: { physical_width?: number; physical_height?: number; scale_factor_override?: number | null; scale_factor?: number };
+  title?: string;
+  name?: string | null;
+  composite_alpha_mode?: "Auto" | "Opaque" | "PreMultiplied" | "PostMultiplied" | "Inherit";
+  resize_constraints?: { min_width?: number; min_height?: number; max_width?: number; max_height?: number };
+  resizable?: boolean;
+  enabled_buttons?: { minimize?: boolean; maximize?: boolean; close?: boolean };
+  decorations?: boolean;
+  transparent?: boolean;
+  focused?: boolean;
+  window_level?: "AlwaysOnBottom" | "Normal" | "AlwaysOnTop";
+  canvas?: string | null;
+  fit_canvas_to_parent?: boolean;
+  prevent_default_event_handling?: boolean;
+  internal?: { minimize_request?: boolean | null; maximize_request?: boolean | null; drag_move_request?: boolean; drag_resize_request?: unknown | null; physical_cursor_position?: unknown | null };
+  ime_enabled?: boolean;
+  ime_position?: [number, number] | { x?: number; y?: number };
+  window_theme?: "Light" | "Dark" | null;
+  visible?: boolean;
+  skip_taskbar?: boolean;
+  clip_children?: boolean;
+  desired_maximum_frame_latency?: unknown | null;
+  recognize_pinch_gesture?: boolean;
+  recognize_rotation_gesture?: boolean;
+  recognize_doubletap_gesture?: boolean;
+  recognize_pan_gesture?: unknown | null;
+  movable_by_window_background?: boolean;
+  fullsize_content_view?: boolean;
+  has_shadow?: boolean;
+  titlebar_shown?: boolean;
+  titlebar_transparent?: boolean;
+  titlebar_show_title?: boolean;
+  titlebar_show_buttons?: boolean;
+  borderless_game?: boolean;
+  prefers_home_indicator_hidden?: boolean;
+  prefers_status_bar_hidden?: boolean;
+  preferred_screen_edges_deferring_system_gestures?: "None" | "Top" | "Left" | "Bottom" | "Right" | "All";
+}
+interface Wireframe2dColor {
+  color?: string | [number, number, number] | [number, number, number, number];
+}
+interface WireframeColor {
+  color?: string | [number, number, number] | [number, number, number, number];
+}
+interface WireframeLineWidth {
+  width?: number;
+}
+type WireframeTopology = "Triangles" | "Quads";
+type WireframeXray = boolean;
+type WorldAssetRoot = string;
+type ZIndex = number;
 interface EngineGroup_app {
   info(params?: Record<string, never>): AppInfo; // Engine, Bevy and project versions, frame, mode, window and renderer
   pause(params?: Record<string, never>): Paused; // Freeze game time; rendering and RPC continue

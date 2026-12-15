@@ -7,12 +7,12 @@
 | 区域 | 状态 | 说明 |
 |---|---|---|
 | `pure_spec` | **已验证（部分）** | 注册表、错误、RPC 消息类型可构建；`cargo test -p pure_spec --lib` 通过 11 个测试 |
-| `pureengine` 基础层 | **已验证** | 实体、反射、类型索引、项目、日志；`cargo test -p pureengine --lib` 36 通过（含契约+行为测试） |
+| `pureengine` 基础层 | **已验证** | 实体、反射、类型索引、项目、日志；`cargo test -p pureengine --lib` 41 通过（含契约+行为测试） |
 | `pureengine` 帧循环/RPC/截图/事件 | **已验证** | 三种模式、暂停/单步、帧上限、退出截图、Pending 串行；no_render 2 测试 + GPU headless 2 测试（`--ignored`，含截图像素主色断言：2D 中心均值 / 3D 蓝簇）通过 |
 | Capability 注册 | **已验证** | 76 个能力全部注册（含 `audio.*`、`script.*`）；契约测试校验全部示例对 Schema、组完整性与重名 |
 | Lua 宿主 | **已验证** | mlua 5.4 每文件独立 VM；`cargo test -p pureengine_lua` 4 通过（init/update、错误折叠、沙箱、超时） |
 | JS/TS 宿主 | **已验证** | QuickJS + oxc 类型剥离；`cargo test -p pureengine_js` 7 通过（TS 剥离、模块导入、实体对象、错误折叠、沙箱、超时） |
-| CLI `pure` | **已验证** | 全部子命令（caps/describe/schema/guide/init/check/run/call/eval/test/types/mcp）；`cargo test -p pureengine_cli` 6 通过；stdio RPC 与 MCP 有冒烟 |
+| CLI `pure` | **已验证** | 全部子命令（caps/describe/schema/guide/init/check/run/call/eval/test/types/mcp）；`cargo test -p pureengine_cli` 8 通过；stdio RPC 与 MCP 有冒烟 |
 | MCP | **已实现（最小）** | stdio JSON-RPC：initialize/tools/list/tools/call，元工具+截图/查询/求值专工具，Schema 与能力同源；会话与引擎同进程一次性调用 |
 | 示例与模板 | **已验证** | `examples/hello_{2d,3d}_{lua,js,ts}` 六示例 `pure check`+`pure test` 全过；`pure init` 脚手架 |
 | CI | **已配置（三平台）** | `.github/workflows/ci.yml`：ubuntu/macos/windows 矩阵 × fmt(仅 ubuntu)/clippy(-D warnings)/全量测试/示例冒烟；Windows 兼容已由 `x86_64-pc-windows-gnu` 交叉编译 + clippy `-D warnings` 实证（2026-12-15），GPU 测试仍本地 `--ignored` |
@@ -46,7 +46,7 @@ cargo test -p pure_spec --lib
 
 ### 2.2 基础模块的既有单测草稿
 
-以下模块含有单测，但因 `pureengine` 当前编译失败，不能计为本工作区已通过：
+以下模块的单测已随 `cargo test -p pureengine --lib`（41 通过）一并验证：
 
 - `entity_id`
 - `reflect_json`
@@ -60,103 +60,64 @@ cargo test -p pure_spec --lib
 
 历史记录显示基础层曾有 22 个单测通过；该记录对应接入新模块之前的快照，后续恢复时必须重跑并更新本节。
 
-## 3. 已编码但未验证
+## 3. 已验证范围（2026-12-15 复核轮）
 
-### 3.1 帧循环与运行模式
-
-已写：
-
-- `Engine::build(config, hosts)` 装配 Bevy App；
-- Windowed / Headless / NoRender 三种模式；
-- `engine_stage` 与 `script_update` 的前后分工；
-- 暂停、单步、帧上限、退出截图；
-- 无头 runner 与 GPU 等待；
-- 项目入口脚本在 `PreStartup` 加载。
-
-未验证风险：
-
-- Bevy 0.20 的 `LogPlugin`、`ScheduleRunnerPlugin`、窗口插件字段和时间资源路径与草稿存在差异；
-- `Session`/`ScriptHub` 作为临时取出的资源需要实现 `Resource` 与非发送资源 API 的正确适配；
-- 无头模式的渲染目标、管线同步和截图读回需真实 GPU 测试。
-
-### 3.2 Capability 层
-
-已写出注册调用点（按组）：
-
-| 组 | 数量（调用点） | 备注 |
-|---|---:|---|
-| `system` | 6 | 自描述入口 |
-| `app` | 9 | 含截图与单步 |
-| `registry` | 3 | 类型发现 |
-| `world` | 12 | 通用世界读写 |
-| `time` | 4 | 时间控制 |
-| `log` | 4 | 含早期 README 未列的 `log.errors` |
-| `render` | 4 | GPU 与画面设置 |
-| `asset` | 9 | 文件、状态、程序化资产 |
-| `scene` | 4 | 快照与场景文件 |
-| `input` | 7 | 输入注入与状态 |
-| `audio` | 0 | **模块缺失** |
-| `script` | 0 | **模块缺失**，但引擎内部已调用 `script.reload` |
-
-合计 62 个注册调用点需在编译修复后以运行时 `system.capabilities` 再核对；静态 grep 计数可能与最终注册数不一致。
-
-### 3.3 反射 JSON 与组件分类
-
-已编码：
-
-- Entity/Handle 两阶段解析；
-- 结构体补丁、枚举、向量、四元数、颜色、新类型、Option；
-- 默认值fallback；
-- Rust 组件与脚本组件分类；
-- 资源优先于组件的类型分类修正。
-
-未验证风险：
-
-- `TypeRegistryArc` 在当前 Bevy 版本中的解引用/API 与草稿假设不一致，是当前编译错误的主要来源之一；
-- 列表补丁语义、Handle 读回、不可反射字段的报错需要表驱动回归；
-- 资源和消息同时注册 ReflectComponent 时的分类需用真实 Bevy 注册样本验证。
-
-## 4. 当前编译阻塞（摘要）
-
-本次盘点执行：
+本轮以当前工作区实跑命令为准（macOS arm64，无 GPU）：
 
 ```bash
-cargo check --workspace --all-targets
+cargo fmt --check                                             # 通过
+cargo check --workspace --all-targets                         # 通过
+cargo clippy --workspace --all-targets -- -D warnings         # 通过
+cargo test -p pure_spec                                       # 11 passed
+cargo test -p pureengine --lib                                # 41 passed
+cargo test -p pureengine --test frame_loop                    # 2 passed, 2 ignored (GPU)
+cargo test -p pureengine_lua                                  # 6 passed
+cargo test -p pureengine_js                                   # 10 passed
+cargo test -p pureengine_cli                                  # 8 passed
+cargo test -p pureengine --test frame_loop -- --ignored       # 本机: Unable to find a GPU（环境限制）
+pure caps                                                     # 76 capabilities
+pure --project examples/hello_* check/test --json             # 六示例全过
 ```
 
-结果：失败。`pureengine` 报告 94 个错误、14 个警告。主要类别：
+已验证：三模式帧循环（no_render 路径）、暂停/单步、Pending 串行、退出截图的
+no_render 拒绝路径、76 能力注册与 Schema 示例校验（`validate_examples` 在
+`pure_spec` 与 `caps::mod` 测试中实际调用）、Lua/JS 宿主（隔离/沙箱/超时/错误折叠）、
+CLI 全子命令与 MCP `initialize/tools/list/tools/call` 端到端、`.d.ts` 字段级精度
+与 tsc 正反例、项目模板往返、权限标签解析。
 
-1. **缺失模块**：`caps::audio`、`caps::script` 文件不存在；
-2. **文档示例注释/字符串问题**：`registry.rs` 中 FEATURED 文本出现引号解析错误；
-3. **Bevy 0.20 路径变化**：`bevy::math::primitives`、渲染纹理类型、截图类型、窗口输入类型、`bevy::sprite::sprite` 模块可见性等导入不匹配；
-4. **资源 trait 边界**：`Session`、时间资源等需要补齐 `Resource` 及正确的系统参数；
-5. **插件与窗口配置**：`LogPlugin`、`ScheduleRunnerPlugin` 未进入正确作用域，`WindowPlugin` 缺少新字段；
-6. **消息/反射 API**：`MessageReader` 泛型、`UntypedAssetLoadFailedEvent: Reflect`、`TypeRegistryArc` 方法等与草稿预期不同；
-7. **资产服务器 API**：`load_untyped` 在 `Mut<AssetServer>` 上的可达性、`LoadState::Failed` 形态等需要按 0.20 文档调整；
-8. **类型注册**：`Font`、`AudioSource`、`AudioPlayer` 默认值与 `GetTypeRegistration` 约束不满足草稿假设。
+历史“当前编译阻塞”清单（Bevy 0.20 路径、资源 trait、`LogPlugin` 等）已随
+M1–M5 适配全部消除，保留于 git 历史，不再作为当前状态。
 
-这些问题属于“实现适配未完成”，不是设计概念被否定。设计评审通过后，应先以最小可编译切片恢复 `pureengine`，再逐组开启 Capability，而不是一次性打开全部模块。
+## 4. 已知差距与未验证项
 
-## 5. 已知不一致与待澄清
-
-| 编号 | 问题 | 建议处理 |
+| 编号 | 项 | 状态 |
 |---|---|---|
-| S-01 | README 第 5.1 节仍把多组标为“规划”，但代码已写出草稿 | 评审后按本状态文档统一更新 README |
-| S-02 | `script.reload` 被引擎调用，但 `script` 能力组缺失 | M1 必备或改为内部直接调用 `ScriptHub`，需二选一并记录 |
-| S-03 | `log.errors` 已在代码注册，但 README 目标清单没有 | 确认是否保留为正式能力 |
-| S-04 | `app.screenshot` 的即时返回是 pending 状态，RPC 最终响应才是 `ScreenshotInfo` | 在 Capability 文档和 Schema 中明确两段式结果，避免脚本调用者误解 |
-| S-05 | `Session` 与 `ScriptHub` 都保存脚本错误 | 明确权威来源和同步规则 |
-| S-06 | `TestCtx` 已写但无测试使用 | M1 测试阶段必须实际使用或删除，避免虚假测试基础设施 |
-| S-07 | `validate_examples` 仅有工具函数，无全注册表契约测试调用 | M1 必须补上全量示例校验 |
-| S-08 | 脚本组件拼写启发式可能误判 | 评审阈值或改为显式声明脚本组件 |
+| G-01 | GPU headless 2D/3D 截图测试（`--ignored`，含像素主色/蓝簇断言） | 代码与断言存在；2026-12-15 此审计机无 GPU（`Unable to find a GPU`），像素断言未经本机复验；托管 CI 无 GPU，靠本地 GPU 机运行 |
+| G-02 | Windows CI 腿运行时行为 | 已由 `x86_64-pc-windows-gnu` 交叉编译 + clippy `-D warnings` 实证；真实 Windows runner 运行时仍待该腿每次 push 验证 |
+| G-03 | 脚本内存上限、热重载专项测试 | ✅ 已关闭（2026-12-15 本轮）：Lua/JS 内存上限正反例（超限折叠为脚本错误+引擎存活，小分配通过）+ JS `reload_changed`（未变更=0/变更=1/新代码标记恰运行一次）；反假绿已验：临时禁用两处 `set_memory_limit` 后新测试真实 FAIL（`.zhuye/evidence/mutant-*.log`），恢复后全绿 |
+| G-04 | `pure types` 非 featured / 脚本组件字段精度 | ✅ 大部关闭（2026-12-15）：全部组件字段级生成（186 个具名成员，枚举联合+嵌套一层内联），tsc 正反例 18 例、fixture 逐字节一致；残余边界：脚本组件索引签名、深度第 3 层 `unknown`（117 处，见 `docs/evidence/2026-12-15-audit.md`）|
+| G-05 | 截图像素金图比对 | 未做逐像素比对，容差按实测标定（可能跨驱动漂移） |
+| G-06 | M6 扩展（物理/UI便捷能力/WebSocket/打包导出） | 未规划实现，README §12 范围外 |
 
-## 6. 恢复开发的建议顺序（评审后执行）
+## 5. 已关闭不一致（原 S-01…S-08）
 
-1. 先补齐或暂时隔离 `audio`、`script` 模块的注册边界，使 `pureengine` 恢复可编译的最小切片；
-2. 修复 Bevy 0.20 API 适配，按模块逐个编译，而不是同时修改所有 Capability；
-3. 恢复基础单测并新增全量 Schema 示例校验；
-4. 为 `world`、`time`、`app`（步进/截图）添加行为测试；
-5. 再实现 `audio` 与 `script` 正式能力组；
-6. 最后进入 Lua/JS 宿主与 CLI/MCP。
+| 编号 | 原问题 | 处置 |
+|---|---|---|
+| S-01 | README 仍把已落地组标“规划/未验证” | 已同步 §5.1 为 ✅ 12 组（2026-12-15 审计轮） |
+| S-02 | `script.reload` 无能力组 | 已实现 `caps/script.rs`（含 reload），8 个 `script.*` 能力注册 |
+| S-03 | `log.errors` 去留 | 确认为正式能力（与 `log.tail` 分工） |
+| S-04 | `app.screenshot` 两段式结果 | 已在能力描述与 Schema 声明（即时 `{status:pending}`，RPC 最终响应 `ScreenshotInfo`）；`app.rs:406` |
+| S-05 | Session 与 ScriptHub 双份错误 | D-08 已关闭：Session 为权威，hub deque 仅暂存 |
+| S-06 | `TestCtx` 无使用者 | 已被 `caps::mod`、Lua、JS、CLI 测试实际使用 |
+| S-07 | `validate_examples` 无调用 | 已在全注册表契约测试中调用（`pure_spec` + `caps::mod`） |
+| S-08 | 脚本组件拼写启发式误判 | 仍为已知启发式风险，阈值评审列入 G-04 相邻项（非阻塞） |
 
-在设计评审结论形成前，不应以“先让它编译”为由擅自改变 Capability 公开形状。
+## 6. 后续建议顺序
+
+1. 在 GPU 机器复跑 `--ignored` 两测试并保存输出（关闭 G-01 的本机复验缺口）；
+2. ~~补脚本内存上限与热重载测试（G-03）~~ 已完成（2026-12-15 本轮）；
+3. ~~提升非 featured 组件 `.d.ts` 精度（G-04）~~ 已完成（残余深层回退见 G-04）；
+4. M6 另行立项评审（物理/导出等），不预先扩范围。
+
+在下一里程碑评审前，不应以“先让它编译”为由改变 Capability 公开形状；
+公开契约变更须走 `docs/evolution.md` 分级。

@@ -339,16 +339,25 @@ fn save(ctx: &mut EngineCtx, params: SaveParams) -> Result<Value> {
             components: Vec::new(),
         },
     )?;
-    let target = match Path::new(&params.path).is_absolute() {
-        true => std::path::PathBuf::from(&params.path),
-        false => ctx
-            .session()
-            .project
-            .as_ref()
-            .map_or_else(std::env::current_dir, |p| Ok(p.root.clone()))
-            .unwrap_or_default()
-            .join(&params.path),
-    };
+    let candidate = Path::new(&params.path);
+    if candidate.is_absolute()
+        || candidate
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(EngineError::param_error(
+            "path",
+            "scene.save paths must be relative to the project directory and stay inside it",
+            Some("use a project-relative path such as `scenes/level.json`".into()),
+        ));
+    }
+    let root = ctx
+        .session()
+        .project
+        .as_ref()
+        .map_or_else(std::env::current_dir, |p| Ok(p.root.clone()))
+        .unwrap_or_default();
+    let target = root.join(candidate);
     if let Some(parent) = target.parent()
         && !parent.as_os_str().is_empty()
     {

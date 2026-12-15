@@ -252,10 +252,10 @@ fn generated_dts_typechecks_example() {
     assert!(!bad.status.success(), "bad.ts must be rejected by tsc");
     let err =
         String::from_utf8_lossy(&bad.stdout).into_owned() + &String::from_utf8_lossy(&bad.stderr);
-    // Every negative line must produce an error (14 cases in bad.ts).
+    // Every negative line must produce an error (18 cases in bad.ts).
     let count = err.matches("error TS").count();
     assert!(
-        count >= 14,
-        "expected >=14 type errors in bad.ts, got {count}:\n{err}"
+        count >= 18,
+        "expected >=18 type errors in bad.ts, got {count}:\n{err}"
     );
 }

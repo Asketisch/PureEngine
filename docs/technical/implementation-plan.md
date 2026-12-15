@@ -58,12 +58,12 @@
 | 编号 | 位置 | 现状 | 目标 |
 |---|---|---|---|
 | D-01 | `system.guide`、`entity_id` 错误文案、`accepts` 说明 | 示例已统一 `4v0`（首代 0）；guide 帧序描述与实现一致（`update` 在时间推进后投递） | ✅ 已关闭（2026-12-15） |
-| D-02 | `input.key` | 非字符键的 `logical_key` 被写成 `{"Character": null}`，且单独构建的 `logical` 变量未被使用 | 按推导结果构造，删除死变量 |
-| D-03 | `app.screenshot` 结果类型 | 声明 `ScreenshotInfo`，即时返回为 pending 占位 | 结果类型改 `Value` 或在描述中声明两段式 |
+| D-02 | `input.key` | 非字符键的 `logical_key` 被写成 `{"Character": null}`，且单独构建的 `logical` 变量未被使用 | 已按推导结果构造 `logical_key`（字符键走 `Character(text)`，其余走 `Key:[REDACTED] | ✅ 已关闭（复核 2026-12-15） |
+| D-03 | `app.screenshot` 结果类型 | 声明 `ScreenshotInfo`，即时返回为 pending 占位 | 结果类型已改 `Value`，能力描述声明两段式结果（即时 `{status:pending, path}`，RPC 最终响应为 `ScreenshotInfo`） | ✅ 已关闭（复核 2026-12-15） |
 | D-04 | `world.set_resource` | 已改为写入后读回全量值（与 `get_resource` 一致），行为测试锁定 | ✅ 已关闭（2026-12-15） |
 | D-05 | `app.quit` | 入口校验 `0..=255`，越界报 `INVALID_PARAMS`（含 hint），不再截断 | ✅ 已关闭（2026-12-15） |
 | D-06 | `scene.restore` | 已改两遍生成（全spawn+写 → 统一挂父），子行先于父行亦可；行为测试锁定 | ✅ 已关闭（2026-12-15） |
-| D-07 | `events` tap | `UntypedAssetLoadFailedEvent` 不可反射仍在列表 | 移除或专用通道处理，并在事件目录中标注不可用 |
+| D-07 | `events` tap | `UntypedAssetLoadFailedEvent` 不可反射仍在列表 | 已移除：`events::tapped!` 仅含 9 类可反射输入/窗口消息，`script.events` 目录由同一宏生成，不再列出该不可反射类型 | ✅ 已关闭（复核 2026-12-15） |
 | D-08 | `session` 与 `hub` 双份脚本错误 | 定性完成：`Session` 为唯一权威（`script.errors` 读取），`ScriptHub` deque 降为宿主侧暂存（注释+测试专用），运行时不再写入 | ✅ 已关闭（2026-12-15） |
 | D-09 | `asset.create_material_3d` 参数 | 契约已在代码文档与能力描述中声明（扁平参数、未知字段经 codec 拒绝并给建议）；行为测试锁定（含示例字段名勘误 `roughness`→`perceptual_roughness`） | ✅ 已关闭（2026-12-15） |
 | D-10 | `input.mouse_wheel` | 已改为直接构造 `MouseWheel`（含 unit 校验），无 scratch 实体（行为测试断言实体计数不变） | ✅ 已关闭（2026-12-15） |

@@ -1,0 +1,31 @@
+   Compiling pureengine_lua v0.1.0 (/Users/admin/Code/CNB/PureEngine/crates/pureengine_lua)
+warning: unused variable: `memory_mb`
+   --> crates/pureengine_lua/src/lib.rs:328:30
+    |
+328 | fn make_vm(_timeout_ms: u64, memory_mb: u64, _origin: Origin) -> Result<Lua, EngineError> {
+    |                              ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_memory_mb`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pureengine_lua` (lib) generated 1 warning (run `cargo fix --lib -p pureengine_lua` to apply 1 suggestion)
+    Finished `test` profile [optimized + debuginfo] target(s) in 3.01s
+     Running tests/host.rs (target/debug/build/pureengine_lua/38e74e2132aeb909/out/host-38e74e2132aeb909)
+
+running 1 test
+test lua_memory_cap_fails_oversized_allocation_and_engine_recovers ... FAILED
+
+failures:
+
+---- lua_memory_cap_fails_oversized_allocation_and_engine_recovers stdout ----
+
+thread 'lua_memory_cap_fails_oversized_allocation_and_engine_recovers' (3663167) panicked at crates/pureengine_lua/tests/host.rs:209:5:
+expected a memory-limit script error, got: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    lua_memory_cap_fails_oversized_allocation_and_engine_recovers
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p pureengine_lua --test host`

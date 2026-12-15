@@ -172,3 +172,81 @@ end)
         .expect("session");
     assert!(errors >= 1, "timeout error recorded");
 }
+
+#[test]
+fn lua_memory_cap_fails_oversized_allocation_and_engine_recovers() {
+    // G-03: a 1 MiB VM cap must reject a >1 MiB allocation as a folded script
+    // error (recorded in Session), not crash the engine; the sandbox must
+    // still evaluate normally afterwards in a fresh context.
+    let script = r#"
+engine.on("update", function()
+  local chunks = {}
+  for i = 1, 200 do chunks[#chunks + 1] = string.rep("x", 16384) end
+end)
+"#;
+    let config = pureengine::project::ScriptsConfig {
+        memory_mb: 1,
+        ..Default::default()
+    };
+    let mut ctx = TestCtx::new();
+    let result = ctx.with(|ctx, hub| {
+        hub.add_host(lua_host(&config));
+        let loaded = ctx.with_vm(|ctx, hub| hub.load(ctx, "scripts/main.lua", script));
+        assert!(loaded.is_ok(), "{loaded:?}");
+        ctx.with_vm(|ctx, hub| {
+            hub.emit(
+                ctx,
+                "update",
+                json!({ "dt": 0.016, "elapsed": 0.0, "frame": 1 }),
+            );
+            Ok::<(), pure_spec::EngineError>(())
+        })
+    });
+    assert!(result.is_some());
+    let errors = ctx
+        .with(|ctx, _| ctx.session().script_errors().to_vec())
+        .expect("session");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.to_ascii_lowercase().contains("mem")),
+        "expected a memory-limit script error, got: {errors:?}"
+    );
+}
+
+#[test]
+fn lua_memory_cap_allows_small_allocation() {
+    // Positive control: the same shape of script under a generous cap runs clean.
+    let script = r#"
+engine.on("update", function()
+  local s = string.rep("y", 1024)
+  assert(#s == 1024)
+end)
+"#;
+    let config = pureengine::project::ScriptsConfig {
+        memory_mb: 64,
+        ..Default::default()
+    };
+    let mut ctx = TestCtx::new();
+    let result = ctx.with(|ctx, hub| {
+        hub.add_host(lua_host(&config));
+        let loaded = ctx.with_vm(|ctx, hub| hub.load(ctx, "scripts/main.lua", script));
+        assert!(loaded.is_ok(), "{loaded:?}");
+        ctx.with_vm(|ctx, hub| {
+            hub.emit(
+                ctx,
+                "update",
+                json!({ "dt": 0.016, "elapsed": 0.0, "frame": 1 }),
+            );
+            Ok::<(), pure_spec::EngineError>(())
+        })
+    });
+    assert!(result.is_some());
+    let errors = ctx
+        .with(|ctx, _| ctx.session().script_errors().len())
+        .expect("session");
+    assert_eq!(
+        errors, 0,
+        "small allocation under 64 MiB cap must not error"
+    );
+}

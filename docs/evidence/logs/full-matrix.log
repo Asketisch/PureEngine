@@ -1,0 +1,419 @@
+date: 2026-12-15T10:14:15Z
+host: Darwin Asketisch.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:47:58 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6050 arm64
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+4424399
+ M .gitignore
+ M AGENTS.md
+ M README.md
+ M crates/pureengine/src/caps/mod.rs
+ M crates/pureengine/src/caps/scene.rs
+ M crates/pureengine_js/tests/host.rs
+ M crates/pureengine_lua/tests/host.rs
+ M docs/README.md
+ M docs/status.md
+ M docs/technical/capability-spec.md
+ M docs/technical/implementation-plan.md
+ M docs/testing.md
+?? .zhuye/
+?? LICENSE-APACHE
+?? LICENSE-MIT
+===== fmt =====
+fmt_exit=0
+===== check =====
+    Checking pureengine_js v0.1.0 (/Users/admin/Code/CNB/PureEngine/crates/pureengine_js)
+    Checking pureengine_lua v0.1.0 (/Users/admin/Code/CNB/PureEngine/crates/pureengine_lua)
+    Checking pureengine_cli v0.1.0 (/Users/admin/Code/CNB/PureEngine/crates/pureengine_cli)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 0.67s
+check_exit=0
+===== clippy =====
+    Finished `dev` profile [optimized + debuginfo] target(s) in 0.38s
+clippy_exit=0
+===== test workspace =====
+   Compiling pureengine_js v0.1.0 (/Users/admin/Code/CNB/PureEngine/crates/pureengine_js)
+   Compiling pureengine_lua v0.1.0 (/Users/admin/Code/CNB/PureEngine/crates/pureengine_lua)
+   Compiling pureengine_cli v0.1.0 (/Users/admin/Code/CNB/PureEngine/crates/pureengine_cli)
+    Finished `test` profile [optimized + debuginfo] target(s) in 2.66s
+     Running unittests src/lib.rs (target/debug/build/pure_spec/0e85ff26f12d6412/out/pure_spec-0e85ff26f12d6412)
+
+running 12 tests
+test error::tests::json_rpc_codes_are_distinct_for_protocol_errors ... ok
+test registry::tests::errors_list_has_no_duplicates ... ok
+test error::tests::unknown_capability_suggests ... ok
+test error::tests::error_round_trips_through_json ... ok
+test rpc::tests::parses_requests_and_notifications ... ok
+test rpc::tests::responses_are_single_line ... ok
+test registry::tests::typed_round_trip ... ok
+test registry::tests::param_errors_point_at_the_path ... ok
+test registry::tests::schema_document_is_self_describing ... ok
+test registry::tests::unknown_names_get_suggestions ... ok
+test registry::tests::handler_panics_become_internal_errors ... ok
+test registry::tests::declared_examples_match_their_schemas ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/lib.rs (target/debug/build/pureengine/02e93634eed2ffdf/out/pureengine-02e93634eed2ffdf)
+
+running 41 tests
+test assets::tests::extensions_map_to_their_owner ... ok
+test caps::contract_tests::registry_lists_all_groups_without_duplicates ... ok
+test entity_id::tests::despawned_entities_are_stale ... ok
+test entity_id::tests::encodes_index_and_generation ... ok
+test entity_id::tests::rejects_malformed_references ... ok
+test log_buffer::tests::ring_keeps_newest_and_counts_dropped ... ok
+test caps::behavior_tests::paused_step_and_audio_and_script_gates ... ok
+test log_buffer::tests::tail_filters_by_text_and_limit ... ok
+test caps::behavior_tests::time_and_log_round_trips ... ok
+test caps::behavior_tests::quit_code_range_is_validated ... ok
+test project::tests::language_detection_and_permissions ... ok
+test caps::behavior_tests::system_discovery_back_to_back ... ok
+test project::tests::minimal_manifest_uses_defaults ... ok
+test project::tests::template_round_trips ... ok
+test project::tests::unknown_fields_are_rejected ... ok
+test reflect_json::tests::describe_shows_defaults_and_accepts ... ok
+test reflect_json::tests::partial_objects_keep_defaults_and_accept_shorthands ... ok
+test reflect_json::tests::round_trips_through_the_json_form ... ok
+test runtime_assets::tests::scheme_detection ... ok
+test reflect_json::tests::type_errors_point_at_the_field ... ok
+test reflect_json::tests::types_without_reflect_default_are_assembled_from_field_defaults ... ok
+test reflect_json::tests::typos_come_back_with_suggestions ... ok
+test screenshot::tests::preview_reflects_a_bright_square_on_black ... ok
+test script::tests::errors_fold_repeats_and_respect_the_cap ... ok
+test caps::behavior_tests::scene_save_rejects_paths_escaping_the_project_root ... ok
+test script_components::tests::names_must_be_identifiers ... ok
+test script_components::tests::objects_merge_and_scalars_replace ... ok
+test caps::behavior_tests::mouse_wheel_direct_construction_and_bad_unit ... ok
+test type_index::tests::empty_index_has_no_matches ... ok
+test type_index::tests::short_names_strip_paths_and_keep_generics ... ok
+test caps::behavior_tests::scene_restore_child_before_parent_row ... ok
+test caps::behavior_tests::registry_describe_and_components_listing ... ok
+test caps::behavior_tests::world_spawn_is_atomic_on_bad_component_values ... ok
+test caps::behavior_tests::create_material_3d_rejects_unknown_fields ... ok
+test caps::behavior_tests::asset_files_and_procedural_assets ... ok
+test caps::behavior_tests::input_injection_updates_state ... ok
+test caps::behavior_tests::world_resource_patch_both_ways ... ok
+test caps::behavior_tests::world_despawn_stale_and_query ... ok
+test caps::behavior_tests::scene_snapshot_restore_round_trip ... ok
+test caps::behavior_tests::world_spawn_get_set_remove_round_trip ... ok
+test caps::contract_tests::all_capability_examples_match_their_schemas ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/frame_loop.rs (target/debug/build/pureengine/0e8043c2ff87a5ad/out/frame_loop-0e8043c2ff87a5ad)
+
+running 4 tests
+test headless_renders_2d_and_screenshots ... ignored, needs a GPU: run with --ignored on a GPU machine
+test headless_renders_3d_and_screenshots ... ignored, needs a GPU: run with --ignored on a GPU machine
+[2m2026-12-15T10:14:19.591309Z[0m [31mERROR[0m [2mbevy_log[0m[2m:[0m Could not set global logger and tracing subscriber as they are already set. Consider disabling LogPlugin.
+[2m2026-12-15T10:14:19.597042Z[0m [31mERROR[0m [2mpureengine::engine[0m[2m:[0m cannot read script `scripts/main.lua`: No such file or directory (os error 2)
+test no_render_runs_fixed_frames_and_reports ... ok
+test no_render_pause_step_screenshot_and_query_round_trip ... ok
+
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running unittests src/main.rs (target/debug/build/pureengine_cli/1679724f65341a09/out/pure-1679724f65341a09)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (target/debug/build/pureengine_cli/5fb95962448dce83/out/cli-5fb95962448dce83)
+
+running 8 tests
+test generated_dts_typechecks_example ... ok
+test describe_resolves_bare_name ... ok
+test caps_lists_world_group ... ok
+test rpc_session_answers_in_order ... ok
+test mcp_tools_list_and_call ... ok
+test types_generation_has_field_precision ... ok
+test call_ping_and_eval ... ok
+test init_check_test_roundtrip ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+
+     Running unittests src/lib.rs (target/debug/build/pureengine_js/2a78b16953f113c5/out/pureengine_js-2a78b16953f113c5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/host.rs (target/debug/build/pureengine_js/d2a98e419d12ac01/out/host-d2a98e419d12ac01)
+
+running 10 tests
+[2m2026-12-15T10:14:24.860735Z[0m [31mERROR[0m [2mbevy_log[0m[2m:[0m Could not set global logger and tracing subscriber as they are already set. Consider disabling LogPlugin.
+[2m2026-12-15T10:14:24.860737Z[0m [31mERROR[0m [2mbevy_log[0m[2m:[0m Could not set global logger and tracing subscriber as they are already set. Consider disabling LogPlugin.
+[2m2026-12-15T10:14:24.860736Z[0m [31mERROR[0m [2mbevy_log[0m[2m:[0m Could not set global logger and tracing subscriber as they are already set. Consider disabling LogPlugin.
+[2m2026-12-15T10:14:24.862024Z[0m [31mERROR[0m [2mpureengine::engine[0m[2m:[0m cannot read script `scripts/main.js`: No such file or directory (os error 2)
+[2m2026-12-15T10:14:24.862024Z[0m [31mERROR[0m [2mpureengine::engine[0m[2m:[0m cannot read script `scripts/main.js`: No such file or directory (os error 2)
+[2m2026-12-15T10:14:24.862028Z[0m [31mERROR[0m [2mpureengine::engine[0m[2m:[0m cannot read script `scripts/main.ts`: No such file or directory (os error 2)
+[2m2026-12-15T10:14:24.862029Z[0m [31mERROR[0m [2mpureengine::engine[0m[2m:[0m cannot read script `scripts/main.js`: No such file or directory (os error 2)
+[2m2026-12-15T10:14:24.865020Z[0m [31mERROR[0m [2mscript[0m[2m:[0m [js] eval.js in `eval` (x1): Unexpected identifier 'fs' [3morigin[0m[2m=[0m"js:eval.js"
+[2m2026-12-15T10:14:24.865808Z[0m [31mERROR[0m [2mscript[0m[2m:[0m [js] scripts/main.js in `update` (x1): boom [3morigin[0m[2m=[0m"js:scripts/main.js"
+test js_memory_cap_allows_small_allocation ... ok
+test js_sandbox_denies_bare_import ... ok
+[2m2026-12-15T10:14:24.866893Z[0m [31mERROR[0m [2mscript[0m[2m:[0m [js] scripts/main.js in `update` (x1): out of memory [3morigin[0m[2m=[0m"js:scripts/main.js"
+test js_hot_reload_picks_up_changed_file_and_skips_unchanged ... ok
+test js_import_pureengine_module ... ok
+test js_runtime_error_is_folded ... ok
+test js_memory_cap_fails_oversized_allocation_and_engine_recovers ... ok
+test js_init_spawns_and_updates ... ok
+test ts_types_are_stripped_and_load ... ok
+test js_eval_and_entity_object ... ok
+[2m2026-12-15T10:14:24.914452Z[0m [31mERROR[0m [2mscript[0m[2m:[0m [js] scripts/main.js in `update` (x1): interrupted [3morigin[0m[2m=[0m"js:scripts/main.js"
+test js_timeout_interrupts_loop ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running unittests src/lib.rs (target/debug/build/pureengine_lua/78085cc8cd2b4835/out/pureengine_lua-78085cc8cd2b4835)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/host.rs (target/debug/build/pureengine_lua/081af9d65eead72e/out/host-081af9d65eead72e)
+
+running 6 tests
+[2m2026-12-15T10:14:27.042653Z[0m [31mERROR[0m [2mbevy_log[0m[2m:[0m Could not set global logger and tracing subscriber as they are already set. Consider disabling LogPlugin.
+[2m2026-12-15T10:14:27.043537Z[0m [31mERROR[0m [2mpureengine::engine[0m[2m:[0m cannot read script `scripts/main.lua`: No such file or directory (os error 2)
+[2m2026-12-15T10:14:27.043545Z[0m [31mERROR[0m [2mpureengine::engine[0m[2m:[0m cannot read script `scripts/main.lua`: No such file or directory (os error 2)
+[2m2026-12-15T10:14:27.045339Z[0m [31mERROR[0m [2mscript[0m[2m:[0m [lua] scripts/main.lua in `update` (x1): runtime error: [string "scripts/main.lua"]:2: boom
+stack traceback:
+	[C]: in ?
+	[C]: in function 'error'
+	[string "scripts/main.lua"]:2: in function <[string "scripts/main.lua"]:2> [3morigin[0m[2m=[0m"lua:scripts/main.lua"
+test lua_memory_cap_allows_small_allocation ... ok
+[2m2026-12-15T10:14:27.046574Z[0m [31mERROR[0m [2mscript[0m[2m:[0m [lua] scripts/main.lua in `update` (x1): memory error: not enough memory [3morigin[0m[2m=[0m"lua:scripts/main.lua"
+test lua_runtime_error_is_folded ... ok
+test lua_memory_cap_fails_oversized_allocation_and_engine_recovers ... ok
+test lua_sandbox_has_no_io ... ok
+test lua_init_spawns_and_updates ... ok
+[2m2026-12-15T10:14:27.095154Z[0m [31mERROR[0m [2mscript[0m[2m:[0m [lua] scripts/main.lua in `update` (x1): runtime error: pureengine: script callback timeout [3morigin[0m[2m=[0m"lua:scripts/main.lua"
+test lua_timeout_interrupts_loop ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+   Doc-tests pure_spec
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pureengine
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pureengine_js
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pureengine_lua
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+test_exit=0
+===== caps =====
+app.info                 Engine, Bevy and project versions, frame, mode, window and renderer [read]
+app.pause                Freeze game time; rendering and RPC continue [write]
+app.quit                 Exit the process at the end of this frame [destructive]
+app.resume               Resume game time after `app.pause` / `app.step` [write]
+app.screenshot           Capture the frame to a PNG and get a text preview [write]
+app.set_window           Change the window title, size or visibility [write]
+app.stats                Frame rate, entity count, capability call counters and script health [read]
+app.step                 Advance N frames with a fixed delta while paused (deterministic) [write]
+app.window               Current window title, size and flags [read]
+asset.create_material_2d Make a 2D material (color, optional texture) [write]
+asset.create_material_3d Make a PBR material from `StandardMaterial` fields [write]
+asset.create_mesh        Make a primitive mesh and get its `runtime:` key [write]
+asset.create_texture     Make a solid-color texture and get its `runtime:` key [write]
+asset.files              List asset files under the project's assets folder [read]
+asset.inspect            What a reference is: a file (and whether it exists) or a runtime asset [read]
+asset.list               Assets created at runtime with their `runtime:` keys [read]
+asset.load               Load a file asset and wait until it and its dependencies are ready [write]
+asset.status             Load state of asset paths or `runtime:` keys [read]
+audio.list               Sounds currently playing, paused or starting [read]
+audio.pause              Pause a playing sound [write]
+audio.play               Play a sound file on an entity [write]
+audio.resume             Resume a paused sound [write]
+audio.set_volume         Set the volume of a playing sound [write]
+audio.stop               Stop a sound and remove its player [write]
+input.key                Press or release a key [write]
+input.key_codes          List the key codes `input.key` accepts [read]
+input.mouse_button       Press or release a mouse button [write]
+input.mouse_move         Move the cursor [write]
+input.mouse_wheel        Scroll the mouse wheel [write]
+input.release_all        Release every key and mouse button [write]
+input.state              Keys and mouse buttons currently held [read]
+log.clear                Empty the log buffer [write]
+log.errors               Read only warnings and errors [read]
+log.tail                 Read recent engine and script log entries [read]
+log.write                Add an entry to the log [write]
+registry.components      List component/resource types with names, fields and summaries [read]
+registry.describe        Card for one type: fields, docs, accepted JSON forms and the default value [read]
+registry.resources       List resource types readable with `world.get_resource` [read]
+render.info              GPU, backend, resolution, MSAA and camera count [read]
+render.set_ambient       Adjust the ambient light [write]
+render.set_clear_color   Set the background color [write]
+render.set_msaa          Set anti-aliasing for every camera [write]
+scene.restore            Recreate entities from a snapshot [write]
+scene.save               Write a snapshot to a JSON file [write]
+scene.snapshot           Save entities and their components as JSON [read]
+scene.spawn              Load a glTF or Bevy scene file and add it to the world [write]
+script.clear_errors      Clear the recorded script errors [write]
+script.errors            Folded script errors from this run [read]
+script.eval              Evaluate a snippet in a fresh, short-lived context [write]
+script.events            Every event a script can subscribe to, with example payloads [read]
+script.list              Loaded scripts with language, status, hooks and load time [read]
+script.load              Load a script file (or inline source) into its own VM [write]
+script.reload            Re-read scripts from disk and reload the changed ones [write]
+script.unload            Unload a script; returns what was removed [write]
+system.call              Call any capability by name (the generic entry point) [write]
+system.capabilities      List capabilities, filterable by group or text [read]
+system.describe          Full contract of one capability: params, result, examples, errors [read]
+system.guide             Short manual for driving the engine (markdown) [read]
+system.ping              Check that the engine is alive and on which frame [read]
+system.schema            The whole capability registry as one JSON document [read]
+time.info                Frame number, delta, elapsed time, speed, pause and step state [read]
+time.set_fixed_delta     Set the fixed-timestep length [write]
+time.set_max_delta       Cap the delta a single frame may report [write]
+time.set_scale           Speed game time up or slow it down [write]
+world.clear              Delete every entity the agent created [destructive]
+world.count              Count entities matching a component filter [read]
+world.despawn            Delete an entity, optionally with all its descendants [destructive]
+world.entities           List entities with name, parent, children and component names [read]
+world.get                Read components of one entity as JSON [read]
+world.get_resource       Read a global resource as JSON [read]
+world.query              Find entities by the components they have [read]
+world.remove             Remove components from an entity [write]
+world.reparent           Attach an entity to another parent, or detach it [write]
+world.set                Write components onto an existing entity (patch semantics) [write]
+world.set_resource       Change fields of a global resource [write]
+world.spawn              Create an entity with components [write]
+76 capabilities
+caps_exit=0
+===== examples =====
+-- examples/hello_2d_js check
+{
+  "ok": true,
+  "problems": [],
+  "count": 0
+}
+exit=0
+-- examples/hello_2d_js test
+[2m2026-12-15T10:14:32.883408Z[0m [32m INFO[0m [2mpureengine[0m[2m:[0m loaded script `scripts/main.js` (js)
+{
+  "ok": true,
+  "script_errors": 0,
+  "output": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pong\":true,\"frame\":1,\"engine\":\"0.1.0\",\"bevy\":\"0.20.1\",\"mode\":\"no_render\"}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"scripts\":[{\"id\":\"scripts/main.js\",\"language\":\"js\",\"status\":\"loaded\",\"hooks\":[\"init\",\"update\"],\"load_ms\":1}],\"count\":1}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"errors\":[],\"count\":0}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"quitting\":true,\"code\":0}}"
+  ]
+}
+exit=0
+-- examples/hello_2d_lua check
+{
+  "ok": true,
+  "problems": [],
+  "count": 0
+}
+exit=0
+-- examples/hello_2d_lua test
+[2m2026-12-15T10:14:32.920094Z[0m [32m INFO[0m [2mpureengine[0m[2m:[0m loaded script `scripts/main.lua` (lua)
+{
+  "ok": true,
+  "script_errors": 0,
+  "output": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pong\":true,\"frame\":1,\"engine\":\"0.1.0\",\"bevy\":\"0.20.1\",\"mode\":\"no_render\"}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"scripts\":[{\"id\":\"scripts/main.lua\",\"language\":\"lua\",\"status\":\"loaded\",\"hooks\":[\"init\",\"update\"],\"load_ms\":0}],\"count\":1}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"errors\":[],\"count\":0}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"quitting\":true,\"code\":0}}"
+  ]
+}
+exit=0
+-- examples/hello_2d_ts check
+{
+  "ok": true,
+  "problems": [],
+  "count": 0
+}
+exit=0
+-- examples/hello_2d_ts test
+[2m2026-12-15T10:14:32.952287Z[0m [32m INFO[0m [2mpureengine[0m[2m:[0m loaded script `scripts/main.ts` (ts)
+{
+  "ok": true,
+  "script_errors": 0,
+  "output": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pong\":true,\"frame\":1,\"engine\":\"0.1.0\",\"bevy\":\"0.20.1\",\"mode\":\"no_render\"}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"scripts\":[{\"id\":\"scripts/main.ts\",\"language\":\"ts\",\"status\":\"loaded\",\"hooks\":[\"init\",\"update\"],\"load_ms\":0}],\"count\":1}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"errors\":[],\"count\":0}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"quitting\":true,\"code\":0}}"
+  ]
+}
+exit=0
+-- examples/hello_3d_js check
+{
+  "ok": true,
+  "problems": [],
+  "count": 0
+}
+exit=0
+-- examples/hello_3d_js test
+[2m2026-12-15T10:14:32.983844Z[0m [32m INFO[0m [2mpureengine[0m[2m:[0m loaded script `scripts/main.js` (js)
+{
+  "ok": true,
+  "script_errors": 0,
+  "output": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pong\":true,\"frame\":1,\"engine\":\"0.1.0\",\"bevy\":\"0.20.1\",\"mode\":\"no_render\"}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"scripts\":[{\"id\":\"scripts/main.js\",\"language\":\"js\",\"status\":\"loaded\",\"hooks\":[\"init\",\"update\"],\"load_ms\":0}],\"count\":1}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"errors\":[],\"count\":0}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"quitting\":true,\"code\":0}}"
+  ]
+}
+exit=0
+-- examples/hello_3d_lua check
+{
+  "ok": true,
+  "problems": [],
+  "count": 0
+}
+exit=0
+-- examples/hello_3d_lua test
+[2m2026-12-15T10:14:33.015817Z[0m [32m INFO[0m [2mpureengine[0m[2m:[0m loaded script `scripts/main.lua` (lua)
+{
+  "ok": true,
+  "script_errors": 0,
+  "output": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pong\":true,\"frame\":1,\"engine\":\"0.1.0\",\"bevy\":\"0.20.1\",\"mode\":\"no_render\"}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"scripts\":[{\"id\":\"scripts/main.lua\",\"language\":\"lua\",\"status\":\"loaded\",\"hooks\":[\"init\",\"update\"],\"load_ms\":0}],\"count\":1}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"errors\":[],\"count\":0}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"quitting\":true,\"code\":0}}"
+  ]
+}
+exit=0
+-- examples/hello_3d_ts check
+{
+  "ok": true,
+  "problems": [],
+  "count": 0
+}
+exit=0
+-- examples/hello_3d_ts test
+[2m2026-12-15T10:14:33.047554Z[0m [32m INFO[0m [2mpureengine[0m[2m:[0m loaded script `scripts/main.ts` (ts)
+{
+  "ok": true,
+  "script_errors": 0,
+  "output": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pong\":true,\"frame\":1,\"engine\":\"0.1.0\",\"bevy\":\"0.20.1\",\"mode\":\"no_render\"}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"scripts\":[{\"id\":\"scripts/main.ts\",\"language\":\"ts\",\"status\":\"loaded\",\"hooks\":[\"init\",\"update\"],\"load_ms\":0}],\"count\":1}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"errors\":[],\"count\":0}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"quitting\":true,\"code\":0}}"
+  ]
+}
+exit=0

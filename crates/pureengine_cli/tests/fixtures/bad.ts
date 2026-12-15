@@ -16,3 +16,7 @@ engine.world.spawn({ components: { Sprite: { color: 12345 } } });
 engine.world.spawn({ components: { Name: 42 } });
 engine.world.spawn({ components: { Mesh3d: 42 } });
 engine.world.spawn({ components: { Transform: { bogus_field: 1 } } });
+engine.world.spawn({ components: { AmbientLight: { brightness: "bright" } } });
+engine.world.spawn({ components: { AmbientLight: { bogus: 1 } } });
+engine.world.spawn({ components: { Msaa: "Sample16" } });
+engine.world.spawn({ components: { PointLight: { intensity: "high" } } });
