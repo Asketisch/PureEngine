@@ -85,12 +85,13 @@ PureEngine 的目标不是再造一个通用渲染器，而是为 Agent 和命�
 
 ## 5. 帧循环与调度顺序（统一七阶段主干管线）
 
-> **设计定稿（[ADR-0005](adr/0005-agent-verification.md)，取代 ADR-0004；待代码对齐）**：原 M1–M5 实现将控制、事件、RPC 与 `script_update` 全部置于 Bevy `First` 调度（[status.md](status.md) 记录其已验证基线）。为消除输入/Transform 滞后一帧、单步与 Rust 玩法/渲染错位以及双轨复杂度，目标主干架构收敛为单一**七阶段受控帧管线**：
+> **方向冻结（[ADR-0005](adr/0005-agent-verification.md)，取代 ADR-0004；条款细节待第零阶段原型确认，代码待对齐）**：原 M1–M5 实现将控制、事件、RPC 与 `script_update` 全部置于 Bevy `First` 调度（[status.md](status.md) 记录其已验证基线）。为消除输入/Transform 滞后一帧、单步与 Rust 玩法/渲染错位以及双轨复杂度，目标主干架构收敛为单一**七阶段受控帧管线**：
 
 ```text
 Phase 1: Control & Ingress（控制与协议入口，First 前半段）
-  ├─ 控制面旁路：即时响应 system.ping / app.info / app.stats / log.tail / operation.status / operation.cancel
-  ├─ rpc::pump：先推进活跃写/步进 Pending；空闲时按 FIFO 派发下一批请求（含 input 注入）
+  ├─ 控制面旁路：即时响应 system.ping / app.info / app.stats / log.tail / log.errors / operation.status / operation.cancel
+  ├─ rpc::pump：先推进活跃写/步进 Pending；空闲时按 FIFO 派发请求（含 input 注入），
+  │            同帧可连续派发同步请求，直至出现跨帧 Pending
   └─ run_control：递增运行帧号，决策本帧时间策略（暂停=0 / 单步=fixed_dt / 固定 / 自动）与退出动作
 Phase 2: Time Advancement（Bevy TimeSystems）
   └─ 按 Phase 1 策略推进 Time<Virtual> / Time<Fixed>
@@ -117,6 +118,13 @@ Phase 7: Render & Verified Readback（渲染与可信读回，Render）
 - `TransformPropagate` 在 Phase 5 完成，脚本或观察读取 `GlobalTransform`、AABB 空间查询与截图看到的场景处于完全一致的稳定点；
 - `app.step` 与受控观察在 Phase 6 结算，确保脚本 `update`、受控 Rust 系统与物理/层级传播均已落盘；
 - 控制面诊断与取消旁路在 Phase 1 永不被 30s Pending 阻塞。
+
+**`world_rev` 递增谓词（Step5 冻结）**：逐帧判定（Phase 6 入口一次），非逐写。触发源枚举：`world.spawn/set/despawn/reparent/clear/set_resource`、脚本 `update` 内的世界写、受控 Rust 系统的世界写、`scene.spawn/restore` 落地、输入注入的状态同步。判定源为 Phase 6 的显式写标记点集合（各写入口在副作用前落标记）加 Bevy 变更检测兜底；暂停帧无写入不递增。同帧多次变更只 +1，故 `expected_world_rev` 只校验「自上次观察以来世界是否变过」，不区分帧内中途改写——乐观并发的细粒度诉求须以 `world.observe` 的稳定点采集满足，不承诺帧内版本。`sim_step` 仅在 Phase 4 实际执行模拟步时 +1；FixedUpdate 一帧多次/零次时按实际步数累计（`sim_step` 为模拟步计数而非帧计数），`app.step(N)` 的完成条件是累计完成 N 步而非 N 帧，三计数状态机见 §9。
+
+**单步三计数（冻结）**：`requested_frames`（逻辑帧亦步）、`completed_frames`（Phase 6 已结算）、`inflight_step`（当前正在执行的单个模拟步，0/1）。30s 无进展超时按壁钟计、每完成一个模拟步刷新；暂停不冻结壁钟（暂停中的截图/加载仍会超时，调用方应续推帧而非依赖暂停冻结）；取消时报告三计数与已知副作用，不伪称回滚。迁移期基线以本节为准，旧「步数清零即完成」仅为迁移前基线行为（见 followup）。
+
+**调度不变量与探针（Step5 冻结）**：七阶段对 Bevy 的依赖点须有探针测试守卫，每次 Bevy 大版本升级必跑五级断言链：同帧 `input.key` → Phase 3 `key_down` 与 `input.state` 同帧可见 → Phase 4 `update` → Phase 5 `GlobalTransform` 新鲜 → Phase 6 `world_rev` 递增且截图同修订。未登记系统必须在 `app.info` 诊断标注「不受单步确定性覆盖」；确定性适用域 = 手动时间 + 受控系统 + 无墙钟随机源（脚本沙箱保留的 `os` 时间函数不得进入确定性断言路径，`time.info` 的墙钟字段 `fps/last_dt` 划为诊断子集，不参与确定性比对，截图同修订比对只用 `(session_id, sim_step, world_rev)`）。
+**执行点分类**：只读查询按「Phase 1 即时读上个稳定点」与「Phase 6 稳定点读（`world.observe`）」两档在能力表标注；`expected_world_rev` 检查必须与副作用在同一执行点完成（Phase 1 派发时校验、Phase 6 结算前复核），禁止受理时校验执行时漂移。写能力携带 `expected_session_id`/`expected_world_rev` 的参数落点尚未写入能力规格，规格化之前不对外承诺（见 [ADR-0005](adr/0005-agent-verification.md) §2）。`world.observe` 定位冻结为独立只读能力（稳定点采集 + 可选同修订截图），非管线内观察的重命名。
 
 时间与单步的当前实现验证基线见 [status.md](status.md)；代码按上述七阶段迁移的验证门槛见 [architecture-review-followup.md](architecture-review-followup.md)。
 
@@ -177,13 +185,8 @@ Phase 7: Render & Verified Readback（渲染与可信读回，Render）
 **控制面 vs 脚本权限边界（修订后，消除死权限与逃生漏洞）**：
 
 - `script.load/unload/reload/eval/clear_errors` 属于**控制面独占能力**，仅允许 `Host`/`Rpc`/`Cli` 调用，`Origin::Script` 一律拒绝（移除原不可达的 `script` 权限标签）；
-- 脚本仅可调用未打权限标签的玩法能力，或在 `project.toml` `[permissions] grants` 中显式授权以下有效标签：
-  - `fs.read`（文件树枚举/探测：`asset.files`、文件类 `asset.inspect`）；
-  - `fs.write`（受控输出写盘：`app.screenshot`、`scene.save`，硬禁止覆写 `project.toml`/`AGENTS.md`/`scripts/`/`assets/`）；
-  - `engine.control`（改变主循环/窗口/时间/渲染全局配置：`app.pause/resume/step/quit/set_window`、`time.set_*`、`render.set_*`）；
-  - `world.admin`（跨脚本全局破坏/覆写：`world.clear`、`world.set_resource`、`scene.restore`）；
-  - `input.inject`（合成输入伪造与 UI 激活：`input.key/mouse_*/release_all`、`ui.click`）；
-  - `net`、`process`（预留给 M6+ 外部能力）。
+- 脚本准入三档与逐能力矩阵见 [ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md) §4（A 免标签只读 / B 标签准入 / C 控制面独占；由 `danger`+`permission` 唯一推导）；现行有效标签六个：`fs.read`（含 `asset.load`/`scene.spawn`）、`fs.write`（输出域隔离）、`engine.control`（含 `log.clear`、取消他人操作）、`world.admin`（含 `world.despawn`）、`input.inject`、`audio.write`；`net`/`process` 预留。授权按脚本分桶判定；`"*"` 为冻结快照，不自动扩张；逐能力矩阵的唯一推导源是 ADR-0007 §4，其中 `world.spawn/set/remove/reparent` 的归属授权条款（B′）与项目授权确认待决策，见 ADR-0007 复议记录；
+- **v1 威胁模型**：脚本为半可信代码，安全保证只来自准入+路径域+配额三道引擎侧门禁（ADR-0007 §1）；Rpc/Cli/Host 可信边界为本机同用户进程，MCP `eval` 暴露面须明示。
 - **引擎侧会话配额**：同时受 `[limits]`（实体上限、运行时资产数量与像素/网格字节预算）约束，防止脚本通过引擎侧原生分配绕过 `memory_mb` 上限。
 
 ## 8. Bridge 与重入规则
@@ -204,7 +207,7 @@ Phase 7: Render & Verified Readback（渲染与可信读回，Render）
 
 无法在单帧内完成的操作（`app.screenshot`、`app.step`、`asset.load`、`scene.spawn`）被建模为一等异步能力（`execution: async`）：
 
-1. **双阶段契约**：注册表同时声明 `accepted_result` Schema（含会话内唯一 `op_id`）与 `final_result` Schema；
+1. **双阶段契约**：注册表同时声明 `accepted` Schema（受理信封）与 `result` Schema（终态结果），字段名见 ADR-0002 冻结表；
 2. **写/步进单 Pending 串行 + 旁路**：
    - 状态变更与步进类跨帧操作仍维持**同一时刻最多一个活跃写 Pending**，RPC 后续请求按 FIFO 排队，确保顺序确定性；
    - **只读诊断与取消旁路**：`system.ping`、`app.info`、`app.stats`、`log.tail`、`log.errors`、`operation.status`、`operation.cancel` 在 Phase 1 立即响应，不被阻塞队列饿死；
@@ -213,7 +216,9 @@ Phase 7: Render & Verified Readback（渲染与可信读回，Render）
 5. **超时与部分副作用**：截图、资产与场景加载默认 30 秒超时；`app.step` 采用 30 秒无进展超时（每完成一个模拟步刷新期限）。超时或 `operation.cancel` 中止时不伪称回滚，明确报告已完成步数与已知副作用；迟到回调按 `op_id`/`world_rev` 丢弃，不得误完成后续操作；
 6. **通知与内部操作**：无 `id` 通知与退出截图的错误记入诊断日志与运行报告，成功结果可通过文件或事件观察。
 
-任何新增异步能力都必须显式声明：`accepted_result`、`final_result`、完成条件、失败条件、超时、取消行为与副作用原子性。
+**单步三计数状态机**（`app.step` 的 `Step` Pending）：受理时 `requested_frames = N`、`completed_frames = 0`、`inflight_step = 0`。每个步进帧进入 Phase 4 时置 `inflight_step = 1`，Phase 6 结算时置回 0 并使 `completed_frames` 加 1；`completed_frames == requested_frames` 时 Pending 完成。任一计数在 30 秒内没有变化即超时；取消或超时按当时的三计数报告，不回滚。
+
+任何新增异步能力都必须显式声明：`accepted`、`result`、完成条件、失败条件、超时、取消行为与副作用原子性。
 
 ## 10. Bevy 复用边界
 
@@ -249,13 +254,14 @@ Phase 7: Render & Verified Readback（渲染与可信读回，Render）
 
 ## 12. 架构决策定稿状态（2026-12-16 评审后）
 
-以下原“待评审决策”已由 [ADR-0001](adr/0001-bevy-as-runtime-base.md)–[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md) 正式冻结为目标架构方向（代码中与新版设计存在差距的部分按 [architecture-review-followup.md](architecture-review-followup.md) 分阶段对齐）：
+以下原“待评审决策”已由 [ADR-0001](adr/0001-bevy-as-runtime-base.md)–[ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md) 定为目标架构方向（冻结指方向冻结，含义见 [roadmap.md](roadmap.md) §7.2；代码中与新版设计存在差距的部分按 [architecture-review-followup.md](architecture-review-followup.md) 分阶段对齐）：
 
 1. **单 Pending 与旁路模型**：保持写/步进跨帧操作单 Pending 串行；增设只读诊断与 `operation.cancel` 控制旁路，并隔离脚本侧非控制加载；
 2. **七阶段主干管线**：以 [ADR-0005](adr/0005-agent-verification.md) 七阶段调度取代原 `First` 单阶段挤包模型，收敛为唯一主干，不做双轨；
 3. **上下文拆分与 Unwind 保证**：逻辑拆分 `Session` 为五个正交子模块，bridge 在 VM 回调期剥离 `ScriptHub` 访问，所有资源取出/守卫强绑定 RAII；
 4. **集中式 `requires` 门禁与显式隐藏集**：由注册表统一拦截 `window`/`render`/`assets`/`audio` 前提；以显式 `INTERNAL_COMPONENTS` 替代 `pureengine::` 前缀隐藏；
-5. **RPC 信任边界**：v1 仅本地 stdio（可信操作者），脚本侧执行严格的六标签权限矩阵、路径域隔离（禁止覆写 `project.toml`/`scripts/`）与会话配额。
+5. **RPC 信任边界**：v1 仅本地 stdio（可信操作者），脚本侧执行严格的六标签权限矩阵、路径域隔离（禁止覆写 `project.toml`、`AGENTS.md`、`scripts/`、`tests/`、`assets/`）与会话配额。
+6. **默认拒绝与按脚本授权**（[ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md)）：脚本能力准入分 A/B/C 三档，未授权的写能力默认拒绝。B′ 归属授权条款与项目授权确认待决策，见 ADR-0007 复议记录。
 
 ## 13. 关键决策的理由、代价与推翻信号（索引）
 
@@ -267,7 +273,7 @@ Phase 7: Render & Verified Readback（渲染与可信读回，Render）
 | 4. 运行模式 | T-06 | 三种环境（窗口/GPU验证/无GPU）都需要同一契约 |
 | 5. 七阶段管线 | T-07 / T-11 / T-24 | 控制/时间/输入事件/模拟/传播/稳定点/读回形成单向闭环 |
 | 6. 上下文与拆分 | T-08 / T-09 | 类型级隔离 `ScriptHub` 重入，RAII 保证异常安全 |
-| 7. Origin 与权限 | T-36 / T-37 | 控制面独占脚本管理，六标签 + 路径域隔离 + 会话配额防提权 |
+| 7. Origin 与权限 | T-36 / T-37；ADR-0007 复议记录 | 控制面独占脚本管理，六标签 + 路径域隔离 + 会话配额防提权 |
 | 9. Pending 与旁路 | T-10 | 写操作保持确定性串行，诊断/取消走控制旁路且统一异步事件 |
 
 若你认为其中任何一条的前提已经变化，请先在台账对应条目下记录新事实，再按 [evolution.md](evolution.md) 的流程发起讨论。

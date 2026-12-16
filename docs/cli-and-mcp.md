@@ -85,7 +85,7 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 | `pure types [--out FILE]` | 生成 TS 声明和 Lua 注解 | 代码生成 |
 | `pure mcp` | 启动 MCP Server | stdio 服务 |
 
-命令参数的最终形态在 CLI 实现阶段冻结。本表是设计目标，不表示当前二进制已经支持这些命令。
+各命令均已注册，验证范围见 [status.md](status.md) 现行表；参数来源与输出模式的明细见第 8 节。
 
 ### 3.2 `pure run`
 
@@ -144,7 +144,7 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 
 ### 4.1 工具策略与控制面工具
 
-为避免把 80+ Capability 全部展开为独立 MCP 工具造成上下文膨胀，采用两层工具面加上清晰标注的**项目控制面工具**：
+为避免把全部 Capability 展开为独立 MCP 工具造成上下文膨胀（数量以 `pure caps` 输出为准），采用两层工具面加上清晰标注的**项目控制面工具**：
 
 **元工具（Data Plane，始终提供）**
 
@@ -159,6 +159,16 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 `screenshot`、`query`、`eval`（Data Plane 专工具）的 `inputSchema` 字节级复用对应 Capability 参数 Schema；`run`、`check`（及会话生命周期重置）明确标注为 **Project Control Plane 工具**，不冒充世界能力。
 
 ### 4.2 会话与生命周期
+
+**迁移矩阵（Step5 冻结，属 L2）**：
+
+| 旧调用 | 新默认行为 | 迁移路径 |
+|---|---|---|
+| `pure mcp`（旧：无状态单次，需 `--session` 才持久） | 持久暂停会话 | 旧脚本默认在新默认下等价于旧 `--session`；过渡期首连打印一行 stderr 提示并在 `initialize` 结果中回 `session_mode:"persistent"` |
+| `pure mcp --session` | 持久暂停会话（同默认） | 兼容接受，弃用警告，下一里程碑移除 |
+| `pure mcp --oneshot`（新增） | 无状态单次（旧默认） | 显式旗标，不打印过渡提示 |
+
+弃用窗口：`--session` 保留两个里程碑后移除；无状态会话不得静默丢世界——客户端未声明模式时一律按持久处理，需要单次必须显式 `--oneshot`。`run` 工具参数冻结：`{frames?: u32, screenshot_path?: string}`，语义为「在当前持久会话推进 N 帧（默认 1）并可选截图」，不再另起进程；与 `pure run` 进程模型同名异义在此显式区分，文档标注 `[MCP run ≠ CLI run]`。
 
 目标默认行为（待代码从当前 `--session` 旗标切换为默认）：
 
@@ -230,14 +240,27 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 | `--json` | 单个 JSON 对象（能力结果或 `{ok, ...}` 包装以命令为准） | 仅错误摘要 | 同上 |
 | `--rpc`/MCP | 纯协议行 | 诊断 | 进程退出码取 `app.quit` 或内部错误码映射 |
 
-`pure caps/describe/schema/guide` 在 `--json` 下直接输出注册表 JSON，不附加人读前缀。
+`pure caps/describe/schema/guide` 在 `--json` 下直接输出注册表 JSON，不附加人读前缀。`pure caps` 不启动引擎渲染，仅以 `no_render` 类型注册表自省（Step5 定版，消解悬置二选一）。
+
+**退出码映射表（Step5 冻结）**：
+
+| 退出码 | 含义 | 触发 |
+|---|---|---|
+| 0 | 成功 | 能力/运行正常完成 |
+| 2 | 用法错误 | flag 解析失败、未知 flag、缺参、位置参数与 `--params` 冲突（见下） |
+| 1 | 通用运行失败 | 脚本未解决致命错误、帧上限未结算退出、渲染/资产不可恢复错误 |
+| `app.quit` 码 | 会话主动退出 | `pure run --rpc` 与 MCP 会话以 `app.quit(code)` 的 code（0..=255）作进程退出码，先发响应再退出 |
+
+错误码→退出码：`INVALID_PARAMS/UNKNOWN_CAPABILITY/NOT_FOUND/STALE_ENTITY/PERMISSION_DENIED/UNSUPPORTED/QUOTA_EXCEEDED` 在一次性 `call` 下映射 1 并输出完整错误 JSON；`INTERNAL/RENDER/IO/TIMEOUT` 映射 1 并在 stderr 给诊断摘要。`--json` 包装逐命令冻结：`call/run/eval/test` 输出 `{ok: bool, result?, error?}`（无结果成功省略 `result`），自省四命令直出注册表 JSON 不包装。
+
+**`pure describe <name>` 解析优先级（冻结）**：name 含 `.` → `system.describe`（能力）；不含 `.` → 先按能力裸名解析（`suggest` 唯一命中时），无命中或多义时回落 `registry.describe`（类型名）；皆失败回 `UNKNOWN_CAPABILITY` 并附两类候选。positional 与 `--params` 同给时以 `--params` 为准并警告（不静默覆盖）。
 
 ### 8.3 `pure run` 的信号与收尾
 
 1. 收到 SIGINT/SIGTERM（非 Windows）时置内部退出请求，走一帧收尾后退出，不强杀；
-2. 禁止在窗口模式无帧上限且无 RPC 时默认无限运行？（保持与 Bevy 一致：用户显式运行才无限，文档提示 Ctrl+C 退出）；
+2. 窗口模式下没有帧上限也没有 RPC 时默认无限运行（与 Bevy 一致：用户显式启动才运行，文档提示用 Ctrl+C 退出）；
 3. 退出前等待：当前 Pending（至其超时或帧上限结算）、截图落盘、RPC 响应冲刷；
-4. 帧上限に達且未结算时打印警告并以 1 退出（避免 CI 假绿）。
+4. 帧上限已到且未结算时打印警告并以 1 退出（避免 CI 假绿）。
 
 ### 8.4 MCP 工具冻结表（建议，评审确认）
 

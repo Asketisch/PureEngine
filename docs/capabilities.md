@@ -2,7 +2,7 @@
 
 ## 1. 核心模型
 
-PureEngine 的全部**引擎数据面（Engine Data Plane）**可操作能力都表达为 Capability。项目静态检查、初始化、代码生成及进程启停（`pure init/check/test/types/run`）属于 **Project Control Plane**，不强行塞入世界注册表（见 [ADR-0002](adr/0002-single-capability-registry.md)）。
+PureEngine 的**世界数据面**可操作能力都表达为 Capability。平面术语三分（Project Control / Engine Runtime Control / World Data Plane）与信任边界见 [ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md) §2–§3；项目静态检查、初始化、代码生成及进程启停属于 Project Control，不强行塞入世界注册表（见 [ADR-0002](adr/0002-single-capability-registry.md)）。
 
 Capability 是 `pure_spec` 中的机器可读契约，而不是某个前端私有的函数：
 
@@ -13,8 +13,8 @@ group.name
   ├─ description      完整说明（Markdown）
   ├─ execution        sync | async（异步能力声明双阶段契约，取代裸 Value）
   ├─ params Schema    JSON Schema；无参数时为 None
-  ├─ result Schema    同步结果 Schema（或 async 的 final_result Schema）
-  ├─ accepted Schema  async 能力同步受理占位 Schema（含 op_id，新增设计目标）
+  ├─ result Schema    同步结果 Schema（async 时为终态结果）
+  ├─ accepted Schema  async 能力受理信封 Schema（{op_id, capability, status}，见 ADR-0002 冻结表）
   ├─ examples         标题 + 参数示例
   ├─ errors           除通用错误外可能返回的错误码
   ├─ danger           只读 / 可变 / 破坏性 / 外部影响
@@ -46,6 +46,7 @@ EngineCtx::call_as(origin, name, params)
         │
         ├─ 解析 Capability
         ├─ 若 origin 为 Script，检查 permission
+        ├─ requires 集中门禁（不满足返回 UNSUPPORTED）
         ├─ 替换当前 Origin 并记录统计
         ├─ Registry::call
         │     ├─ serde_path_to_error 解码参数
@@ -85,6 +86,7 @@ EngineCtx::call_as(origin, name, params)
 | `UNSUPPORTED` | 当前模式、构建或平台不支持 | 改用 headless/windowed 或启用相应宿主 |
 | `SCRIPT_ERROR` | 脚本编译或运行错误，details 含语言、行列、源码行 | 修复脚本或查看 `script.errors` |
 | `TIMEOUT` | 操作超过时间预算 | 检查资产、渲染或脚本是否卡住 |
+| `QUOTA_EXCEEDED` | 超出 `[limits]` 会话配额或单次调用载荷上限，details 含 `limit/used/requested/resource` | 先释放（`asset.release` 或 despawn）再重试，或调整 `project.toml` 的 `[limits]` |
 | `IO` | 文件系统错误，details 含路径 | 检查路径、权限和项目根 |
 | `RENDER` | GPU/渲染失败 | 查看日志与 `render.info` |
 | `INTERNAL` | 引擎缺陷，通常来自被捕获的 panic | 使用触发参数提 issue |
@@ -126,10 +128,19 @@ EngineCtx::call_as(origin, name, params)
 
 ## 5. `requires` 语义与集中门禁
 
-`requires` 声明运行前提，规范枚举为：`window`、`render`、`assets`、`audio`。
+`requires` 声明运行前提，规范枚举（集合语义，2026-12-16 Step3 冻结）：`window`、`render`、`assets`、`audio`。单值模型不足以表达组合前提（如需渲染且需资产的能力），线表示为数组，缺省空集。谓词逐值冻结为**资源存在性**（而非模式名）：
 
-- **目标设计（[ADR-0002](adr/0002-single-capability-registry.md) 修订，待代码对齐）**：注册表调用入口在解码参数后、进入 handler 前统一校验 `requires` 与当前运行时能力，不满足时直接返回结构化 `UNSUPPORTED`（附缺失前提名与建议模式），确保三种运行模式在所有前端的拒绝语义完全一致，handler 不再分散重复判断。
-- **当前代码基线提醒**：现阶段注册表主要存储 `requires` 元数据，多数模式拦截仍位于各 handler 内部（以 [status.md](status.md) 与 [capability-spec.md](technical/capability-spec.md) 为准），后续迁移须为每个 `requires` 能力补齐三模式对比回归测试。
+| 值 | 谓词（全部满足才放行） | windowed | headless | no_render |
+|---|---|---|---|---|
+| `window` | 主窗口资源存在且可查 | 通过 | 拒绝 `UNSUPPORTED` | 拒绝 |
+| `render` | 渲染目标/读回路径存在（截图能力另需 GPU 读回） | 通过 | 通过 | 拒绝 |
+| `assets` | `AssetServer` 资源存在（文件资产路径生效） | 通过 | 通过 | 拒绝 |
+| `audio` | 音频设备与 sink 构建路径存在 | 通过 | 通过（无设备时拒绝） | 拒绝 |
+
+- 程序化资产（`asset.create_*`、运行时键）**不**挂 `assets`：其谓词为进程内 `RuntimeAssets` 存在，三模式均可；「资产」一词在契约层只指文件资产服务器，程序化资产称「运行时资产」以消歧；
+- `render.set_*` 政策统一：写资源型 setter（`set_clear_color`/`set_msaa`）三模式均成功（no_render 只写资源、不产生画面）；`set_ambient` 因依赖环境光资源构建，no_render 返回 `UNSUPPORTED` 并在能力表显式标注，不再靠 `renders()` 泛谓词猜测；
+- **集中门禁（[ADR-0002](adr/0002-single-capability-registry.md) 修订，待代码对齐）**：注册表在权限检查之后、参数解码之前按上表统一校验（各检查层的先后以 ADR-0002 冻结表的全序为准），不满足返回 `UNSUPPORTED`（details：`{missing:[...], suggested_modes:[...]}`），handler 不再分散判断。失败优先级见 protocols §6。
+- **当前代码基线提醒**：现阶段多数模式拦截仍位于各 handler（`check_path` 以 `renders()` 守文件能力即属此类，以 [status.md](status.md) 为准），后续迁移须为每个 `requires` 能力补齐三模式对比回归测试（testing §8）。
 
 ## 6. 能力分组（目标清单与当前状态）
 
@@ -172,20 +183,22 @@ EngineCtx::call_as(origin, name, params)
 
 | Capability | 说明 | 状态 |
 |---|---|---|
-| `world.spawn` | 用组件映射创建实体，支持父级与名称简写 | 已注册 |
+| `world.spawn` | 用组件映射创建实体，支持父级与名称简写 | 已注册（目标档位 B′） |
 | `world.get` | 读取一个或全部可见组件 | 已注册 |
-| `world.set` | 以补丁语义写入组件 | 已注册 |
-| `world.remove` | 删除组件；预先校验必需组件依赖，原子失败 | 已注册（目标补全原子预检） |
+| `world.set` | 以补丁语义写入组件 | 已注册（目标档位 B′） |
+| `world.remove` | 删除组件；预先校验必需组件依赖，原子失败 | 已注册（目标档位 B′；原子预检仅设计/规划 [目标态→followup 第一阶段]） |
 | `world.query` | 按 `with`/`without` 查询并批量返回组件 | 已注册 |
 | `world.count` | 按组件过滤计数 | 已注册 |
 | `world.entities` | 列出实体、名称、父子关系和组件名 | 已注册 |
-| `world.despawn` | 删除实体，可递归删除后代 | 已注册 |
-| `world.reparent` | 挂载或分离实体 | 已注册 |
-| `world.clear` | 清理 Agent 创建的实体，可保留例外（需 `world.admin`） | 已注册（权限待对齐） |
+| `world.despawn` | 删除实体，可递归删除后代 | 已注册（目标权限 `world.admin`） |
+| `world.reparent` | 挂载或分离实体 | 已注册（目标档位 B′） |
+| `world.clear` | 清理 Agent 创建的实体，可保留例外（需 `world.admin`） | 已注册 [已注册·语义待对齐] |
 | `world.get_resource` | 读取全局资源 | 已注册 |
-| `world.set_resource` | 补丁式修改全局资源（需 `world.admin`） | 已注册（权限待对齐） |
-| `world.batch` | 单事务批量 spawn/set/despawn（减少跨边界往返） | 规划（A-09） |
-| `world.observe` | 在稳定点采集世界数据与可选同修订截图 | 规划（ADR-0005） |
+| `world.set_resource` | 补丁式修改全局资源（需 `world.admin`） | 已注册 [已注册·语义待对齐] |
+| `world.batch` | 单事务批量 spawn/set/despawn（减少跨边界往返） | 仅设计/规划 [目标态→followup 第三阶段] |
+| `world.observe` | 在稳定点采集世界数据与可选同修订截图 | 仅设计/规划 [目标态→followup 第二阶段] |
+
+目标档位 B′ 指 `world.spawn/set/remove/reparent` 免标签，但 ADR-0007 §4 的现行条款限定它们只能操作脚本自己创建的实体。该限制与「Agent 搭建世界、脚本驱动世界」的冲突待决策，见 [ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md) 复议记录 R1；逐能力矩阵以 ADR-0007 §4 为唯一推导源。
 
 ### 6.5 `time`、`log`、`render`
 
@@ -195,14 +208,14 @@ EngineCtx::call_as(origin, name, params)
 | `log` | `tail`、`errors`、`write`、`clear` | 已注册 |
 | `render` | `info`、`set_clear_color`、`set_msaa`、`set_ambient` | 已注册 |
 
-README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.errors`。评审时应确认是否将其保留在公开契约中。
+`log.errors` 为正式能力（等同 `tail(limit=200, min_level=warn)` 预设，进入 Phase 1 控制旁路名单）。`log.clear` 的目标权限为 `engine.control`。**别名定级（Step5 冻结）**：`log.errors` 与 `registry.resources` 保留为正式注册项（有独立 Schema 与旁路/发现价值），不降级为参数预设；新增别名须证明有独立发现或旁路诉求，否则以参数预设实现。分组预算：单组能力数>20 或新增组须在准入清单回答「为何不进通用层」并记入 ADR-0006 三层归属（`collision` 属第二层单查询组、`ui` 属第三层预制组、`operation` 属 Engine Runtime Control 泵域组）。
 
 ### 6.6 `asset`
 
 | Capability | 说明 | 状态 |
 |---|---|---|
 | `asset.files` | 列出资产根目录文件，支持扩展名/文本过滤与分页 | 已注册 |
-| `asset.load` | 发起文件资产加载，等待递归依赖完成 | 已注册 |
+| `asset.load` | 发起文件资产加载，等待递归依赖完成 | 已注册（目标权限 `fs.read`） |
 | `asset.status` | 查询文件资产或运行时资产状态 | 已注册 |
 | `asset.list` | 列出运行时资产键 | 已注册 |
 | `asset.inspect` | 判断引用是文件还是运行时资产，并报告类型/存在性 | 已注册 |
@@ -220,10 +233,10 @@ README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.er
 |---|---|---|
 | `scene.snapshot` | 把实体与组件序列化为 JSON 快照 | 已注册 |
 | `scene.restore` | 将快照恢复为新实体并返回 ID 映射 | 已注册 |
-| `scene.spawn` | 加载 glTF 场景或 Bevy WorldAsset 场景 | 已注册 |
+| `scene.spawn` | 加载 glTF 场景或 Bevy WorldAsset 场景 | 已注册（目标权限 `fs.read`） |
 | `scene.save` | 把快照写入 JSON 文件 | 已注册 |
 
-快照不是跨版本稳定存档格式。`format` 与 `version` 字段用于识别输入，但 v1 不承诺长期兼容；需要兼容策略时另加 ADR。
+快照是 Agent 迭代用的可读格式、非长期存档。版本兼容矩阵、恢复两阶段时序、`warnings` 字段见 protocols §3（Step4 冻结）。
 
 ### 6.8 `input`
 
@@ -241,7 +254,7 @@ README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.er
 
 ### 6.9 `audio`、`script` 与 `operation`
 
-- `audio`：提供播放、停止、暂停、恢复、音量和列表；
+- `audio`：提供播放、停止、暂停、恢复、音量和列表；写操作的目标权限为 `audio.write`，`audio.list` 为只读；
 - `script`：`load`/`unload`/`reload`/`eval`/`clear_errors` 收敛为控制面独占（不开放给 `Origin::Script`），`list`/`events`/`errors` 对只读观察开放；
 - `operation`（规划新增，[ADR-0005](adr/0005-agent-verification.md)）：`operation.status` 与 `operation.cancel` 走 Phase 1 控制旁路，不被单 Pending 阻塞队列饥饿，允许查询与中止挂起中的异步操作。
 
@@ -271,7 +284,7 @@ README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.er
 2. 参数与结果的类型、默认值和未知字段策略是什么？
 3. 是否跨帧？若是，Pending 的完成、失败和超时条件是什么？
 4. 是否改变状态？危险等级是什么？
-5. 脚本是否允许？若不允许，权限标签是什么？
+5. 脚本准入属 A/B/C 哪一档（[ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md) §4）？为何不进通用层？B/C 档的标签能否由 `danger` 唯一推导？
 6. 在三种运行模式下分别是什么行为？
 7. 失败时返回哪种错误码，`details` 是否足够行动？
 8. 是否至少有一个通过 Schema 的示例？示例参数是否能在测试模式中真实执行？

@@ -79,27 +79,40 @@ max_runtime_asset_bytes = 268435456 # 程序化资产字节总预算（默认 25
 
 本节仅在 windowed 模式真正创建窗口。headless/no_render 不应因窗口配置缺失而失败，但仍应校验数值范围。
 
-### 3.3 `[permissions]`（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md) 修订）
+### 3.3 `[permissions]`（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md) 修订；信任细则见 [ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md)）
 
-`grants` 是字符串数组。有效权限标签：
+`grants` 是字符串数组（默认桶）。**现行有效标签 6 个**，预留标签 2 个（v1 无实现能力）：
 
 | 标签 | 允许的能力类别 |
 |---|---|
-| `fs.read` | 项目文件系统目录枚举与元数据探测（`asset.files`、文件类 `asset.inspect`）；不放宽路径根边界 |
+| `fs.read` | 项目文件系统目录枚举与元数据探测、文件资产加载（`asset.files`、文件类 `asset.inspect`、`asset.load`、`scene.spawn`）；不放宽路径根边界 |
 | `fs.write` | 截图、保存场景（`app.screenshot`、`scene.save`），仅限受控输出域，硬禁止覆写 `project.toml`/`scripts/`/`assets/` |
-| `engine.control` | 暂停、恢复、单步、退出、改窗口、修改时间策略与渲染设置（`app.*` 控制、`time.set_*`、`render.set_*`、`operation.cancel`） |
-| `world.admin` | 跨脚本全局破坏性清理与全局资源/场景覆盖（`world.clear`、`world.set_resource`、`scene.restore`） |
+| `engine.control` | 暂停、恢复、单步、退出、改窗口、修改时间策略与渲染设置、清日志、取消他人操作（`app.*` 控制、`time.set_*`、`render.set_*`、`log.clear`、`operation.cancel` 他人档） |
+| `world.admin` | 跨脚本全局破坏性清理与全局资源/场景覆盖（`world.clear`、`world.despawn`、`world.set_resource`、`scene.restore`；`world.spawn/set/remove/reparent` 操作他人归属实体亦须此标签，见 ADR-0007 §4 过渡条款） |
 | `input.inject` | 合成输入伪造与程序激活 UI（`input.key/mouse_*/release_all`、`ui.click`） |
-| `net` | 网络访问（v1 尚无具体能力） |
-| `process` | 子进程（v1 尚无具体能力） |
+| `audio.write` | 音频播放控制（`audio.play/stop/pause/resume/set_volume`） |
+| `net`（预留） | 网络访问（v1 尚无具体能力） |
+| `process`（预留） | 子进程（v1 尚无具体能力） |
 
-> 注：原 `script` 权限标签因与 `vm_busy` 互锁不可达已废除；`script.load/unload/reload/eval/clear_errors` 严格归属控制面（`Host`/`Rpc`/`Cli` 独占），脚本一律禁止调用。
+> 注：原 `script` 标签因与 `vm_busy` 互锁不可达已废除；`script.load/unload/reload/eval/clear_errors` 严格归属 Engine Runtime Control（仅 `Host`/`Rpc`/`Cli`），脚本一律禁止调用。准入三档（A 免标签只读 / B 标签准入 / C 控制面独占）与 `danger` 映射见 ADR-0007 §4。
 
-`*` 匹配全部可授予脚本的标签，仅用于本地模板或明确受信任的项目；`pure check` 应给出警告提示风险（且 `"*"` 同样不得突破输出路径域黑名单与控制面独占限制）。
+按脚本分桶（目标态，待代码对齐）：
+
+```toml
+[permissions]
+grants = []                      # 默认桶（未单独列出的脚本）
+
+[permissions.scripts."scripts/main.lua"]
+grants = ["fs.write"]            # 该脚本专用桶，替换默认桶（非叠加）
+```
+
+桶键为入口脚本项目相对路径；依赖模块不单独授权。判定见 ADR-0007 §5。
+
+`*` 为快照语义：展开为冻结的现行有效六标签 `{fs.read, fs.write, engine.control, world.admin, input.inject, audio.write}`，**不含**预留 `net`/`process`，新增标签默认不被存量 `"*"` 获得；且不得突破控制面独占、路径域黑名单与配额三限（与标签正交）。`pure check` 对 `"*"` 给出风险警告。
 
 注意：脚本权限判断发生在 Capability 调用层。宿主沙箱本身不应成为唯一防线；即便宿主被绕过，引擎入口仍应检查权限。
 
-### 3.7 `[limits]`（新增会话资源配额）
+### 3.4 `[limits]`（新增会话资源配额）
 
 防止脚本通过在 Rust 侧反复调用 `world.spawn` 或 `asset.create_texture` 绕过 VM `memory_mb` 上限：
 
@@ -111,7 +124,20 @@ max_runtime_asset_bytes = 268435456 # 程序化资产字节总预算（默认 25
 
 所有配额字段在解析与检查期校验必须为正整数，不允许 `0` 或超界截断。
 
-### 3.4 `[scripts]`
+**计数对象化（Step4 冻结）**：配额不是三项孤数，总表如下，超限统一回 `QUOTA_EXCEEDED`（protocols §6）并在 details 给剩余量与建议动作（先 `asset.release` 还是先 despawn），禁止以 `INVALID_STATE` 混同：
+
+| 资源 | 计数口径 | 上限字段 |
+|---|---|---|
+| 存活实体 | agent 视图实体数，含 `scene.spawn` 子树与脚本创建实体；资源/引擎内部实体不计 | `max_entities` |
+| 运行时资产数 | 未释放 `runtime:` 键总数（全 kind） | `max_runtime_assets` |
+| 运行时字节 | 保守上界估算：纹理 `w*h*4*(4/3)`（含 mipmap 1+1/3）、网格 `(顶点数*32 + 索引数*4)`、材质按纹理引用递归计一次；同一句柄多引用只计一次 | `max_runtime_asset_bytes` |
+| 脚本组件字节 | 单实体 `ScriptComponents` JSON 序列化长度，spawn/set 前预检 | 计入 `max_runtime_asset_bytes` 同一预算池 |
+| 单调用载荷 | 单次 Capability 参数 JSON ≤ 16 MiB，超限 `QUOTA_EXCEEDED{resource:"payload"}` | 固定上限，非配置项 |
+| 整会话 VM 内存 | 各 VM `memory_mb` 之和另受进程级天花板约束（默认 1 GiB，保护见 ADR-0007 威胁模型）；超限新建 VM 拒绝 | 固定天花板 |
+
+`asset.release` 与配额**同批落地**：配额先行而无回收出口时，热重载反复创建运行时资产必然撞墙自伤，故 followup 第一阶段须把 release 与配额计费同提交、同验收（验收含「超限拒绝→release→重试成功」闭环）。
+
+### 3.5 `[scripts]`
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
@@ -119,11 +145,12 @@ max_runtime_asset_bytes = 268435456 # 程序化资产字节总预算（默认 25
 | `timeout_ms` | 1000 | 单次回调预算；不是脚本总运行时间 |
 | `memory_mb` | 64 | 每 VM 内存上限；具体计量由宿主实现定义 |
 | `watch` | true | 是否轮询文件变化并热重载 |
+| `clean_on_reload` | false | true 时热重载切换前回收旧 VM 独占归属的实体与未共享运行时资产（引用计数>1 不删；脚本在 `unload` 钩子内自理则本项可关） |
 | `max_errors` | 50 | `script.errors` / 会话错误保留数量 |
 
 入口脚本 ID 使用项目相对路径并统一 `/`。重复入口应被检查逻辑报告。
 
-### 3.5 `[time]`
+### 3.6 `[time]`
 
 | 字段 | 默认 | 说明 |
 |---|---:|---|
@@ -133,7 +160,7 @@ max_runtime_asset_bytes = 268435456 # 程序化资产字节总预算（默认 25
 
 字段值必须为有限数。`0`、`负数`、NaN、Infinity 的处理应在解析或检查阶段明确拒绝/修正，并用测试固定，不能依赖 Bevy 后续行为。
 
-### 3.6 `[render]`
+### 3.7 `[render]`
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
@@ -148,13 +175,14 @@ max_runtime_asset_bytes = 268435456 # 程序化资产字节总预算（默认 25
 
 - **脚本域（只读）**：相对项目根的 `scripts/` 与 `tests/`；
 - **资产域（只读）**：相对 `<project.root>/assets/`；
-- **输出域（`fs.write` 唯一可写范围）**：
-  - 截图默认路径：`<project.root>/.pure/screenshots/frame-<NNNNNN>.png`；
-  - 场景保存默认/允许路径：`<project.root>/.pure/saves/`（或显式允许的输出子目录，无项目时以 CWD 受控子目录为基准）。
+- **输出域（`fs.write` 唯一可写范围，固定两域，Step3 冻结二选一之收敛项）**：
+  - 截图：`<project.root>/.pure/screenshots/`，默认路径 `frame-<NNNNNN>.png`；
+  - 场景保存：`<project.root>/.pure/saves/`；
+  - 无项目根时以当前工作目录下的 `.pure/screenshots/`、`.pure/saves/` 为基准（目录名冻结为 `.pure`，与项目内一致）。「显式配置的输出子目录」承诺删除——当前无配置字段承接，日后如需扩展须新增 `[limits]` 旁字段并走 L2，不得以散文「等」字重开域口子。
 
 ### 4.2 拒绝规则与防提权黑名单
 
-以下情况统一在 `canonicalize` 后拒绝并由 `pure check` / 运行时报错：
+允许清单模型为唯一模型（黑名单是其自然推论，不再并列两套话术）。校验时序冻结（防 TOCTOU）：① 相对路径规范化并拒绝绝对路径/`..` 段；② 对**已存在的父目录**执行 `canonicalize` 并校验前缀包含于目标域（父目录不存在时先拒绝，由调用方建目录后再重试，禁止先建后查）；③ 叶文件名单独校验（无路径分隔符、无 `..`）；④ 建目录后复查父目录前缀再写入。符号链接规则单点定义：解析后目标必须落于同一域内，跨域符号链接一律拒绝；测试目录内部符号链接仅当目标仍在项目根内且用途为测试脚本读取时允许，写操作不适用此特例。以下情况拒绝并由 `pure check` / 运行时报错：
 
 - 绝对路径出现在本应相对的字段；
 - 任何包含 `..` 或经符号链接解析后逃逸出对应路径域的路径；

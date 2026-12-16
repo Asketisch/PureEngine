@@ -40,7 +40,7 @@
 ```text
 client                    engine(frame)
   |  req A (step)            |
-  |------------------------->| serve → Pending(Step, op_id=1)
+  |------------------------->| serve → Pending(Step, op_id=op-<sid>-1)
   |  req B (system.ping)     |   控制旁路：Phase 1 立即响应（不排队）
   |<-------------------------| reply B
   |  req C (world.query)     |   常规业务：queued in FIFO inbox
@@ -51,8 +51,9 @@ client                    engine(frame)
 
 双阶段契约规范（[ADR-0002](../adr/0002-single-capability-registry.md)、[ADR-0005](../adr/0005-agent-verification.md)）：
 
-- 异步能力同时拥有 `accepted_result` Schema（必含 `op_id`）与 `final_result` Schema，不再退化为裸 `Value`；
-- RPC/MCP 通道对写/步进 Pending 等待终态响应；脚本与直连调用获得 `accepted_result`（含 `op_id`），并在 Phase 6 接收统一 `operation_completed`（及领域专用事件）或通过控制旁路 `operation.status`/`operation.cancel` 观测与中止；
+- 异步能力在契约中声明 `accepted` Schema（受理信封）与 `result` Schema（终态结果），字段名以 [ADR-0002 冻结表](../adr/0002-single-capability-registry.md#线协议冻结表2026-12-16-增补step2) 为准，不再退化为裸 `Value`；
+- 统一信封 `{op_id, capability, status}`，`status ∈ accepted|running|succeeded|failed|timed_out|cancelled`；`op_id` 格式 `op-<session_id>-<seq>`。受理占位 `status:"pending"` 已废弃。终态结果内嵌信封 `result` 并回带同一 `op_id`；
+- RPC/MCP 通道对写/步进 Pending 等待终态响应；脚本与直连调用获得受理信封，并在 Phase 6 接收统一 `operation_completed`（及领域专用事件）或通过控制旁路 `operation.status`/`operation.cancel` 观测与中止（可见范围见 ADR-0007 §4）；通知调用 async 能力只登记 `op_id` 并投递终态事件，不回协议行；
 - `system.ping`、`app.info`、`app.stats`、`log.tail`/`log.errors`、`operation.status`、`operation.cancel` 在 Phase 1 走控制面旁路立即处理，不等待阻塞队列。
 
 ## 2. Schema 文档（`system.schema` 输出）
@@ -60,6 +61,7 @@ client                    engine(frame)
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": 1,
   "title": "PureEngine capability registry",
   "capabilities": [ CapabilitySpec… ],
   "groups": { "world": ["world.clear", "world.count", …] },
@@ -73,10 +75,11 @@ client                    engine(frame)
 
 见 [capability-spec.md](capability-spec.md) 第 10 节。补充约束（含 [ADR-0003](../adr/0003-reflection-json-and-script-components.md) 修订目标）：
 
-- `format` 写出 `pureengine.snapshot`，`version` 写出 1；恢复应显式校验 `format` 与主版本兼容性；
+- `format` 写出 `pureengine.snapshot`，`version` 写出 1。**兼容矩阵（Step4 冻结）**：同主版本（v1 快照由 v1 引擎恢复）全支持；`format` 不符或主版本更高 → `UNSUPPORTED`（details `{reason:"snapshot_version", found:<n>}`）；主版本更低（未来 v2 出现时）须经显式迁移器，无迁移器即 `UNSUPPORTED`。v1 阶段不承诺跨大版本兼容，但矩阵本身是规范，禁止以「不承诺」代替判定表；
 - `entities` 按生成顺序排列，恢复分两遍处理，因此父行可以出现在子行之后；**参与层级关系的空实体必须保留导出**；
-- 实体 ID 是快照内临时键，不具跨恢复稳定性；恢复第二遍不仅重映射 `parent`，还应通过反射遍历并**重映射组件字段内的所有 `Entity` 引用**；
-- 句柄值沿用 codec 输出（路径或 `runtime:` 键，禁止 `$asset` 占位）。运行时键跨进程恢复必然失效，导出结果应附带显式警告提示；
+- 实体 ID 是快照内临时键，不具跨恢复稳定性。**恢复时序消解**（与 codec 阶段 A 的衔接）：第一遍只建实体骨架并登记旧→新映射，组件内 `Entity` 字段在第一遍**不按活世界校验**（快照内键以占位符进入 `ResolvedValue`）；第二遍按映射回填并重写所有组件字段内的 `Entity` 引用，无法映射的外部引用在此步明确报错（`INVALID_PARAMS`，details.path 指向该字段）。外部活世界实体引用仅允许经显式参数白名单传入，禁止靠「同号活实体偶然命中」；
+- 句柄值沿用 codec 输出（路径或 `runtime:` 键，禁止 `$asset` 占位）。运行时键跨进程恢复必然失效：快照顶层增 `warnings: string[]` 字段（无警告时省略），导出含运行时键时写入如 `"runtime handle runtime:mesh/1 is process-local and will not survive restore"`；恢复遇运行时键且资产缺失 → 整批失败并回 `NOT_FOUND`（details.path 指向该行字段），禁止静默以空句柄代替；
+- 资源不入快照为格式局限，须在结果中以 `warnings` 明示（如 `"resources are not included in snapshot"`），恢复后依赖资源的场景（如 `ClearColor`）由调用方另行写入，禁止静默失真；
 - 文件落盘为格式化 JSON（2 空格缩进），结尾不强制换行，写盘路径受输出域 `path_guard` 约束。
 
 ## 4. `project.toml` 线格式
@@ -125,7 +128,11 @@ client                    engine(frame)
 }
 ```
 
-`details.path` 的拼写规则：用 `.` 连接字段名，数组下标用 `[i]`。例如 `snapshot.entities[2].components.Transform.translation`。
+`details.path` 的拼写规则：用 `.` 连接字段名，数组下标用 `[i]`；含泛型/前缀的组件名整段放入单引号段。例如 `snapshot.entities[2].components.Transform.translation`、`components.'MeshMaterial3d<StandardMaterial>'.color`、`components.'script:State'.phase`。
+
+新增错误码（[ADR-0002 冻结表](../adr/0002-single-capability-registry.md#线协议冻结表2026-12-16-增补step2)）：`QUOTA_EXCEEDED`（details `{limit, used, requested, resource}`，`resource ∈ entities|runtime_assets|runtime_bytes|payload`）。句柄不可命名统一回 `INVALID_STATE` + `details.reason="unnameable_handle"`。
+
+失败优先级（全序，第一个命中的层决定错误码）：协议解码 → 权限（ADR-0007）→ `requires` 门禁 → 参数路径 → 实体存活 → 配额 → handler 内部。协议错误不带 `error.data`，能力错误必带完整错误体，以此区分同码层次（-32601/-32602）。
 
 常见 details 键：
 
@@ -134,9 +141,11 @@ client                    engine(frame)
 | `path` | 参数错误、反射错误、场景恢复逐行错误 |
 | `schema` | 注册表参数解码失败 |
 | `fields` | 未知结构体字段 |
-| `suggestions` / `candidates` | 未知能力/类型名、歧义短名 |
+| `suggestions` | 未知能力/类型名、歧义短名（唯一键名；废弃 `candidates` 别名，见 ADR-0002 冻结表） |
 | `kind` / `value` | `not_found` 类错误 |
 | `permission` | 权限拒绝 |
 | `current` | `STALE_ENTITY` 且索引已被复用 |
 | `language/event/fatal/line/column/source_line` | `SCRIPT_ERROR` |
 | `os_error` | `IO` 错误 |
+| `limit/used/requested/resource` | `QUOTA_EXCEEDED` |
+| `reason` | 句柄不可命名等细分原因（当前仅 `unnameable_handle`） |

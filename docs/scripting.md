@@ -77,7 +77,7 @@ trait ScriptHost {
 
 - Rust 组件；
 - 脚本组件；
-- 项目文件（需 `fs.write`）。
+- 场景快照文件（`scene.save`，需 `fs.write`，只能写入 `.pure/saves/`）。通用的存档数据读写能力尚无设计，见 roadmap §8。
 
 文档与模板必须明确这一点，避免用户把关键状态只放在 VM 闭包里。
 
@@ -97,8 +97,9 @@ trait ScriptHost {
     - `entity:despawn(recursive?)` → 调用 `world.despawn({ entity: id, recursive })`；
     - 保留实体 ID 字段 `entity.entity`（或 `entity.id`）；`world.query` 返回行中的 `entity` 字段与 `.d.ts` 类型声明保持一致；
   - 所有便利方法共用完全相同的 `EngineError` 抛出与权限检查路径，不得新增注册表之外的私有行为。
-- **Lua 空表 `{}` 歧义消解规则（修订补充，待代码对齐）**：
-  - Lua 中 `{}` 无法区分 JSON `{}` 与 `[]`。转换器依据目标 Capability 的 `params` Schema（或显式辅助标记 `engine.array({})` / `engine.object({})`）决定编码形态：当目标字段 Schema 为 `array` 时把空表编码为 `[]`，为 `object` 时编码为 `{}`；在无明确 Schema 落脚点（如任意脚本组件根值）时默认编码为 `{}`，需要空数组时使用 `engine.array({})`。
+- **Lua 空表 `{}` 歧义消解规则（Step5 冻结修订，待代码对齐）**：
+  - Lua 中 `{}` 无法区分 JSON `{}` 与 `[]`，且 `components: BTreeMap<String, Value>` 在 Capability params Schema 层恒为不透明 `Value`，字段级消解**不能**依赖 params Schema。改为依赖 `registry.describe` 的字段级类型表：转换器按目标组件字段的 `accepts`/结构化类型（array/object/scalar）决定编码；无字段落脚点（脚本组件根值等任意值位置）默认 `{}`，需要空数组须用显式标记 `engine.array({})` / `engine.object({})`（线表示：标记表 `{__pure_array: {}}` / `{__pure_object: {}}`，转换器在进入引擎前剥离，禁止到达 Capability 层）。
+  - 冻结期：标记表键名入库，`world.spawn` 示例中空数组字段必须以标记或非空示例演示，模板不得以裸 `{}` 暗示数组。
 
 Lua 入口：
 
@@ -131,7 +132,7 @@ import { engine, type Entity } from "pureengine";
 
 ### 6.2 Bevy 消息事件
 
-输入与窗口相关消息按**活跃脚本订阅集合（`SubscribedEvents`）按需 Tap** 为 JSON，并可按消息类型名订阅（仅支持可反射的 9 类消息，参见 D-07 与 `events::tapped!`）：
+输入与窗口相关消息按**活跃脚本订阅集合（`SubscribedEvents`）按需 Tap** 为 JSON，并可按消息类型名订阅（仅支持可反射的 9 类消息，参见 D-07 与 `events::tapped!`）。**订阅快照与总序（Step5 冻结）**：Tap 为广播复制（多 reader 并存，不消费消息的唯一所有权，普通系统 reader 互不争抢）；`SubscribedEvents` 在每帧 Phase 3 开始时冻结快照，脚本在 Phase 4 `update` 内新增订阅自下一帧生效（同帧 Tap 已完成不可追溯）；原始消息与派生便捷事件按消息到达序投递（同一消息的原始在前、派生紧随），异步终态事件（Phase 6）在本帧输入事件之后，总序为 `输入(Phase3) < update(Phase4) < 终态(Phase6) < 截图读回(Phase7)`；同一事件按订阅注册序投递、单脚本异常不跳过其余（既有）。热重载重订阅自切换帧的快照生效。
 
 - `KeyboardInput`
 - `KeyboardFocusLost`
@@ -190,7 +191,19 @@ import { engine, type Entity } from "pureengine";
 需要明确的边界与异步结算规则：
 
 - TS `enum`、参数属性、命名空间等需转译语法应以 oxc 能力为准，不能承诺完整 `tsc` 语义；
-- **Promise / 微任务帧边界结算（目标规范）**：每次事件回调末尾在回调退出前执行一次受当前超时预算约束的微任务排空（`drain_jobs`），允许回调内部基于已解析 Promise 的链式处理；但**严禁未决 Promise / 定时器跨帧悬浮**或在桥接上下文失效后修改世界。所有跨帧发动机操作（`asset.load`、`scene.spawn`、`app.screenshot`）一律通过 `operation_completed` / 领域事件回报终态，或在 JS 宿主层以绑定到 `op_id` 事件的轻量回调语义驱动。
+- **Promise / 微任务帧边界结算（Step5 冻结，二选一取事件回调模型）**：跨帧发动机操作（`asset.load`、`scene.spawn`、`app.screenshot`、`app.step`）在 JS 绑定层**不**返回跨帧 Promise，而是同步返回受理信封（含 `op_id`），终态经 Phase 6 `operation_completed`/领域事件以回调形式投递（绑定层提供 `engine.on_op(op_id, cb)` 薄封装）。每次事件回调末尾执行一次受超时预算约束的 `drain_jobs` 排空已就绪微任务；未决 Promise/定时器不得跨帧悬浮，帧边界未决者以 `SCRIPT_ERROR` 诊断丢弃并计数（模板中明示禁止 `await` 跨帧等待）。
+  - 理由：Promise 桥接需在桥接上下文失效后仍能续跑修改世界，与帧独占模型冲突；事件回调把续跑点收敛到 Phase 6 稳定点，确定性可审计。备选 Promise 模型记为否决项，除非未来重设计 bridge 生命周期。
+
+> **复议记录（2026-12-16 第二轮架构自省）**。状态：**待决策**；本节规则未改动。
+>
+> - **指向决策**：本节的事件回调模型；roadmap Step5。
+> - **新事实**：否决 Promise 模型的理由依赖一个前提——续体会在帧边界之外、桥接上下文失效之后运行。QuickJS 的微任务只在宿主调用 `drain_jobs` 时执行；宿主可以在 Phase 6 投递 `operation_completed` 的同一个上下文里先解决 Promise，再排空微任务，续体就与事件回调运行在同一个有效的桥接上下文中。
+> - **待验证的假设**：按这种方式排空的续体，其中的世界写能落在 Phase 6 稳定点，且超时预算对续体同样生效。
+> - **备选对比**：维持事件回调模型（现状，对习惯 `async/await` 的开发者不自然）；Promise 续体在 Phase 6 排空（建议先做实验）；两者并存（契约面翻倍，不建议）。
+> - **最小实验**：在 JS 宿主为一个跨帧能力（`asset.load`）增加返回 Promise 的实验性绑定，终态在 Phase 6 解决。验收标准：`await` 之后的续体能调用 `world.spawn`，100 次重放结果一致，超时中断对续体生效。
+> - **失败即停**：续体中的世界写无法落在 Phase 6 稳定点，或超时中断无法覆盖续体。
+> - **影响面**：JS/TS 绑定、`.d.ts` 生成、模板示例。实验结论出来之前，事件回调模型保持不变。
+> - **回滚**：实验性绑定只存在于特性分支，不合入即回到现状。
 
 ## 9. 超时、内存与错误
 
@@ -218,18 +231,31 @@ import { engine, type Entity } from "pureengine";
 1. **节流与覆盖范围**：在 Phase 6 脚本非活跃边界每 250ms 节流检查；检查集合覆盖状态为 **`Loaded` 与 `Error` 两类脚本**（保证代码改错进入 `Error` 态后，修改源码保存可自动重新触发加载与恢复，仅在内容哈希变化时重试，避免无变化时每帧死循环报同一错误）；
 2. **依赖模块图追踪**：`ScriptHost` 每次加载/解析 `require`/`import` 时收集所有项目内模块路径并上报 `ScriptHub::watched_files(id)`，入口脚本或其任一静态依赖模块内容发生变化均触发该入口脚本重载；
 3. **原子候选验证与世界归属回收（规划演进）**：
-   - **安全编译切换**：候选源码先在独立临时上下文完成解析/编译/顶层定义；编译或加载失败时保持旧 VM 继续运行并记录错误，不摧毁尚能运转的旧脚本实例；
-   - **归属与卸载清理**：经脚本调用创建的实体与 `runtime:` 资产可选标记 `ScriptOwned(script_id)`（或由脚本在 `unload` 钩子主动清理）；当策略为 `clean_on_reload` 时，在旧 VM 调用 `unload` 后自动回收其独占归属的实体与未共享运行时资产，再向新 VM 投递 `reload`（或带 `reload: true` 的 `init`），防止每改一次代码场景实体翻倍复制；
+   - **安全编译切换（Step5 冻结候选隔离）**：候选源码先在独立临时上下文完成解析/编译；顶层执行在**候选沙箱**中进行，候选顶层调用 `engine.world.spawn` 等世界写操作时只写候选暂存集（不落真实世界），验证通过切换时再按序应用，失败则整集丢弃——顶层即副作用，故「先校验后切换」必须含世界写隔离，旧 VM 在切换前继续运行；
+   - **事务边界三条**：① 候选失败零副作用——旧 VM、其错误折叠视图与订阅集合均不置位、不清除；② 归属引用计数——`ScriptOwned` 为引用计数标记，两脚本共建实体计数>1 时任一侧重载不删，仅计数归零且 `clean_on_reload=true` 时回收；③ `unload` 钩子抛错不阻断切换（记诊断后继续），钩子受短超时保护；
+   - **归属与卸载清理**：经脚本调用创建的实体与 `runtime:` 资产标记 `ScriptOwned(script_id)`（或由脚本在 `unload` 钩子主动清理）；`[scripts].clean_on_reload`（project-format §3.5 落点）为 true 时，在旧 VM 调用 `unload` 后按引用计数回收独占归属，再向新 VM 投递 `reload`，防止每改一次代码场景实体翻倍复制；
 4. **路径安全与半写保护**：读取与重载统一经项目根路径检查（拒绝符号链接逃逸）；读文件失败或空文件写一半时跳过并保留旧实例与告警。
+
+> **复议记录（2026-12-16 第二轮架构自省）：候选暂存集的实体身份问题**。状态：**待决策**；本节规则未改动。
+>
+> - **指向决策**：第 3 条的「安全编译切换」。
+> - **新事实**：候选代码在顶层调用 `world.spawn` 时，写入的是暂存集，拿到的实体 ID 属于暂存集。切换时按序应用到真实世界后，真实 ID 与暂存 ID 不同，候选闭包中保存的引用随即失效。现行文本没有定义暂存 ID 到真实 ID 的映射。
+> - **被证伪的假设**：「顶层副作用可以先暂存、再原样重放」。顶层代码保存的返回值同样是一种副作用。
+> - **备选对比**：
+>   - 维持暂存集并补充 ID 映射：需要预分配实体 ID，或在重放后改写闭包，两者都没有现成机制。
+>   - 候选直接在真实世界执行，失败时按归属回滚（建议）：候选创建的实体与运行时资产都带 `ScriptOwned` 标记，候选失败就按标记回收，不再引入暂存集；这与第 3 条已有的归属回收共用一套状态。
+> - **最小实验**：在 Lua 示例上构造「顶层先 `spawn`、随后抛错」的候选脚本，分别按两种方案热重载，检查旧 VM 的实体是否保留、世界中是否残留候选创建的实体。
+> - **失败即停**：按归属回滚无法覆盖候选在顶层经其他能力造成的副作用（如 `log.write`、运行时资产），且这些副作用会影响后续运行。
+> - **影响面**：`ScriptHub` 的重载流程、`ScriptOwned` 的标记范围、`clean_on_reload` 的语义。
+> - **回滚**：只涉及重载流程的实现，没有契约变化。
 
 ## 11. 权限与 Capability 调用（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md) 修订）
 
 脚本调用 Capability 时，Origin 为 Script，引擎在调用层检查来源准入与权限标签：
 
-- 无标签能力默认允许；
-- 有标签能力（`fs.read`、`fs.write`、`engine.control`、`world.admin`、`input.inject`、`net`、`process`）必须在 `project.toml` 授权；
-- **`script.*` 控制面独占**：`script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors` 属于控制面操作，禁止由 `Origin::Script` 发起（已废除不可达的 `script` 权限标签）；
-- 脚本身份应包含语言与脚本 ID，便于日志、归属追踪与统计定位；
+- 默认拒绝（[ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md)）：仅 A 档只读能力免标签开放；B 档须经 `project.toml` 按脚本分桶授权（现行有效六标签：`fs.read/fs.write/engine.control/world.admin/input.inject/audio.write`；`net`/`process` 预留）；
+- **`script.*` Engine Runtime Control 独占**：`script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors` 禁止由 `Origin::Script` 发起（已废除不可达的 `script` 标签）；`eval` 来源固定为 `eval:<language>`，不接受调用方自填 ID；
+- 脚本身份（语言+脚本 ID）由加载器签发，既用于日志/归属追踪，也用于 §11 分桶授权判定；
 - 脚本同时受 `[limits]` 会话实体/运行时资产配额与输出路径域硬保护约束，不得绕过 `memory_mb` 或覆写 `project.toml`/`scripts/`。
 
 ## 12. 脚本 API 示例（目标形态）
@@ -357,7 +383,7 @@ absent ──────────► loaded ──────────�
 | 模块系统 | ESM 静态解析；加载器只允许项目相对路径与 `pureengine` 虚拟模块；`import` 失败为加载错误（fatal） |
 | TS 处理链 | `oxc` Parser（source_type 按扩展名）→ Transformer（仅类型剥离相关变换）→ Scoping → Codegen → QuickJS 执行 |
 | 类型检查 | 运行时不做完整检查；`pure check` 只做“可解析且可剥离”报告。生成的 `.d.ts` 由注册表产生，编辑器端类型错误不阻止运行 |
-| 异步 | `Promise`/微任务在帧边界结算：事件回调内启动的异步工作若在帧后修改世界，视为越界（实现期以“回调期间同步执行、帧后不自动续跑”为准，并在模板中警示） |
+| 异步 | 事件回调模型（Step5 冻结）：跨帧操作同步回受理信封、终态经 Phase 6 事件回调；回调末尾 `drain_jobs` 排空已就绪微任务，未决者帧边界丢弃并报 `SCRIPT_ERROR`；禁止 `await` 跨帧续跑 |
 | 中断 | `set_interrupt_handler` 按单调时钟判定超时；超限错误归为该回调的运行时错误 |
 | 内存 | QuickJS runtime 级别上限（按 VM/上下文设定，评审冻结） |
 | 对象桥 | JS 对象 ↔ JSON 以结构化克隆语义转换；函数、类实例、循环引用在进入引擎前必须显式转普通对象，否则 `SCRIPT_ERROR` |

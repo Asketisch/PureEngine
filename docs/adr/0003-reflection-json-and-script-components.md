@@ -18,9 +18,9 @@ Agent 通过 JSON 操作世界。若每个组件都手写序列化，覆盖范�
 ## 决策（已接受并修订）
 
 1. **按需注册与反射读写**：已注册 `ReflectComponent` 的公开 Rust 类型通过两阶段编解码统一读写；若某合法组件尚未分配 `ComponentId` 且未被运行模式黑名单禁止，引擎在写入分类时按需注册，不再依赖手工白名单兜底。
-2. **统一补丁与 RFC 7396 集合语义（修订冻结）**：
+2. **统一补丁与集合整体替换语义（MergePatch-PureEngine，修订冻结）**：
    - `Struct` 与 `Map` 采用递归补丁（新建以默认值为底，更新以现值为底）；
-   - **`List` 与 `Set` 统一采用整体替换（RFC 7396 语义）**，禁止按数组下标跨元素部分合并；定长 `Array` 允许长度精确校验后的元素级补丁。
+   - **`List` 与 `Set` 统一采用整体替换（MergePatch-PureEngine 语义，代数见 reflect-json §13.1.1；俗称 RFC 7396 但不等于标准）**，禁止按数组下标跨元素部分合并；定长 `Array` 按索引逐项补丁：输入可以短于目标长度（多出的尾项保持原值），超过目标长度则报错（以 [reflect-json.md](../reflect-json.md) §13.1 为准）。
 3. **类型化中间表示 `ResolvedValue`（修订新增）**：
    - Phase A（`resolve_refs`）与 Phase B（`apply`）之间以类型化的 `ResolvedValue` AST 传递已校验实体与句柄索引，禁止向普通 JSON 树注入 `"$entity"`/`"$handle"` 字符串哨兵键。
 4. **脚本组件与命名空间隔离（修订冻结）**：

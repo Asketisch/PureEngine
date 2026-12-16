@@ -8,8 +8,9 @@
 | [0002](0002-single-capability-registry.md) | 所有前端共用同一 Capability 注册表 | 已接受（2026-12-16 修订：Control/Data 分层、异步双契约与集中 `requires`） |
 | [0003](0003-reflection-json-and-script-components.md) | 反射 JSON 与脚本组件作为统一数据模型 | 已接受（2026-12-16 修订：冻结数组语义、AST 替换哨兵、命名空间隔离与快照规则） |
 | [0004](0004-pending-and-deterministic-stepping.md) | 跨帧操作采用单 Pending 与确定性单步 | 已被 [ADR-0005](0005-agent-verification.md) 修订取代（保留串行基线，演进至七阶段管线与控制旁路） |
-| [0005](0005-agent-verification.md) | 统一七阶段受控管线、会话修订与异步闭环 | 已接受（设计定稿，待原型与代码对齐） |
-| [0006](0006-security-boundaries-and-extension-layers.md) | 安全权限边界、资源配额与 M6 能力三层扩展 | 已接受（设计定稿，待代码对齐） |
+| [0005](0005-agent-verification.md) | 统一七阶段受控管线、会话修订与异步闭环 | 已接受（方向；细节待第零阶段原型确认，待代码对齐；确定性的操作定义待决策，见文末复议记录） |
+| [0006](0006-security-boundaries-and-extension-layers.md) | 安全权限边界、资源配额与 M6 能力三层扩展 | 已接受（设计定稿，待代码对齐；§1 权限矩阵已由 ADR-0007 修订） |
+| [0007](0007-trust-boundaries-and-script-authorization.md) | 信任边界、默认拒绝与按脚本授权 | 已接受（设计定稿 2026-12-16，L2，待代码对齐；B′ 归属授权条款与项目授权确认待决策，见文末复议记录） |
 
 ## 编写规范
 

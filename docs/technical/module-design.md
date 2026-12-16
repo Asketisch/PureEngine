@@ -12,10 +12,10 @@
 
 | 类型/函数 | 说明 |
 |---|---|
-| `Danger` | `ReadOnly`（默认）/ `Mutating`（注册默认）/ `Destructive` / `External`，`snake_case` 序列化 |
+| `Danger` | `Mutating`（注册默认，线语义唯一）/ `ReadOnly` / `Destructive` / `External`，`snake_case` 序列化 |
 | `Stability` | `Stable`（默认）/ `Experimental` |
 | `Example { title, params, description? }` | 文档示例；`description` 为空时不序列化 |
-| `CapabilitySpec` | 完整契约：name、group、summary、description、execution（sync/async）、params?、accepted?、result、examples、errors、danger、stability、contract_tier、permission?（含 control_plane_only）、requires?、behavior?、positional? |
+| `CapabilitySpec` | 完整契约：name、group、summary、description、execution（sync/async）、params?、accepted?、result、examples、errors、danger、stability、contract_tier（core/reflect）、permission?（含 control_plane_only）、requires?（集合，见下）、behavior?（闭合值域见冻结表）、positional?。字段命名/缺省/信封唯一定义见 [ADR-0002 冻结表](../adr/0002-single-capability-registry.md#线协议冻结表2026-12-16-增补step2) |
 | `Registry<C>` | `BTreeMap<String, Entry<C>>`，迭代顺序按能力名排序 |
 | `Handler<C>` | `Arc<dyn Fn(&mut C, Value) -> Result<Value, EngineError> + Send + Sync>` |
 | `TypedHandler<C,P,R>` | `fn(&mut C, P) -> Result<R, EngineError>`，函数指针（无捕获） |
@@ -81,17 +81,17 @@
 
 ### 2.2 `type_index.rs`
 
-**职责**：在 `TypeRegistry` 之上提供短名/全路径/大小写不敏感解析与类型分类，并用 `TypeIndexRes` 缓存（注册表条目数变化时重建）。
+**职责**：在 `TypeRegistry` 之上提供短名/全路径/大小写不敏感解析与类型分类，并用 `TypeIndexRes` 缓存（注册表版本令牌变化时重建，见 [reflect-json.md](../reflect-json.md) §2.3；代码基线按条目总数重建）。
 
 关键算法：
 
 - `short_name()`：取最后一段标识符；泛型参数逐段递归缩短（长于 24 字符且非泛型时取标识符）；
 - 分类优先级：Resource > Message > Component > Type（见 ADR-0003 与 reflect-json 文档第 2.1 节）；
-- `resolve`：先精确路径，再精确短名，再大小写不敏感短名；多候选 → `NOT_FOUND` + `details.candidates`；
+- `resolve`：先精确路径，再精确短名，再大小写不敏感短名；多候选 → `NOT_FOUND` + `details.suggestions`（完整路径列表；键名统一见 protocols §6）；
 - `suggest`：Jaro-Winkler，含子串 +0.05，上限 1.0，阈值 0.6；
 - `similarity`：与全部短名的最大相似度（用于区分拼写错误与脚本组件）。
 
-**已知限制**：缓存以条目总数为失效键；类型热替换且总数不变时可能陈旧。
+**已知限制**：代码基线以条目总数为失效键，类型热替换且总数不变时可能陈旧；改用版本令牌属于第一阶段对齐项。
 
 ### 2.3 `reflect_json.rs`（Codec）
 
@@ -123,7 +123,7 @@
 - 结构体：对象逐字段；未知字段错误带候选字段列表与相近拼写建议（`best_match`）；
 - 单字段元组结构体：直接落到内层；
 - 多字段元组结构体/元组：数组，长度必须精确；
-- **列表（List，RFC 7396 修订目标）**：将目标列表整体替换为输入数组各项（逐项按默认+补丁新建），**不再执行跨索引部分合并与截尾**；
+- **列表（List，MergePatch-PureEngine 整体替换，修订目标）**：将目标列表整体替换为输入数组各项（逐项按默认+补丁新建），**不再执行跨索引部分合并与截尾**；
 - 数组（定长 Array）：长度不得超过目标，逐索引补丁；
 - Map/Set：Map 逐项合并，Set 整体替换内容；
 - 枚举：`"Variant"` 或单键对象 `{"Variant": payload}`，单元/结构体/元组变体分别处理；
@@ -298,7 +298,7 @@ PreStartup:            load_project_scripts（含依赖模块路径登记）
 
 ### 3.5 Origin、权限与异常安全（ctx.rs）
 
-`call_as` 流程：解析规格 → `requires` 前提集中校验 → 检查 `control_plane_only` 与脚本权限标签 → RAII 守卫替换 `session.origin` → 以副本调用 handler → 自动恢复 origin → 记录统计。
+`call_as` 流程：解析规格 → 检查 `control_plane_only` 与脚本权限标签 → `requires` 前提集中校验 → 参数解码 → RAII 守卫替换 `session.origin` → 以副本调用 handler → 自动恢复 origin → 记录统计。各检查层的先后以 [ADR-0002](../adr/0002-single-capability-registry.md) 冻结表的全序为准。
 
 `with_vm`/`in_vm`：RAII 守卫置位 `vm_busy`，并使 bridge 在回调期发布不含 `*mut ScriptHub` 的脚本视图，从类型层杜绝 `script.*` 嵌套重入与别名冲突。
 
@@ -410,7 +410,7 @@ PreStartup:            load_project_scripts（含依赖模块路径登记）
 | 注册表类型擦除与 Schema 生成 | T-03 / T-04 | 任何“绕过注册表”的例外先登记 |
 | 结构化错误 | T-05 | 以错误样本调整 hint/details，而不是加日志 |
 | 三种模式构建 | T-06 | 模式行为差异应收敛到 `requires` 与显式检查 |
-| 两段式帧控制 | T-07 | 顺序变化必须有确定性回归用例 |
+| 帧管线（代码基线为两段式，目标为七阶段） | T-07 | 顺序变化必须有确定性回归用例 |
 | EngineCtx/bridge | T-08 / T-09 | 出现内存安全信号立即复审，不带病扩功能 |
 | RPC Pending | T-10 | 先量等待时长，再谈并行 |
 | 确定性单步 | T-11 | 阈值与步数语义见 capability-spec |

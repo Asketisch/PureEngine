@@ -1,0 +1,91 @@
+# PureEngine V1 GPU 证据
+# 日期: 2026-12-16 | 机器: macOS arm64 (Darwin 27.2.0, Apple M5 Pro) | rustc 1.100.0
+# commit: ad1411d（运行时工作区含未提交的文档改动，代码与该提交相同）
+# 命令: cargo test -p pureengine --test frame_loop -- --ignored --test-threads=1
+# 结果: 2 passed; 0 failed（headless_renders_2d_and_screenshots / headless_renders_3d_and_screenshots）
+# 说明: 已去除 ANSI 转义序列；仅保留测试运行段，省略此前的编译输出。
+
+   Compiling pureengine v0.1.0 (/Users/admin/Code/CNB/PureEngine/crates/pureengine)
+    Finished `test` profile [optimized + debuginfo] target(s) in 36.31s
+     Running tests/frame_loop.rs (target/debug/build/pureengine/73ae1d5e2931c497/out/frame_loop-73ae1d5e2931c497)
+
+running 2 tests
+test headless_renders_2d_and_screenshots ... 2026-12-16T06:58:20.095564Z  INFO bevy_diagnostic::system_information_diagnostics_plugin::internal: SystemInfo { os: "macOS 27.2.1", kernel: "27.2.0", cpu: "Apple M5 Pro", core_count: "18", memory: "24.0 GiB" }
+2026-12-16T06:58:20.096272Z  WARN bevy_asset::io::source: Skip creating file watcher because path "/Users/admin/Code/CNB/PureEngine/crates/pureengine/assets" does not exist.
+2026-12-16T06:58:20.096275Z  WARN bevy_asset::io::source: AssetSourceId::Default does not have an AssetWatcher configured. Consider adding an "assets" directory.
+2026-12-16T06:58:20.119795Z  INFO bevy_render::renderer: AdapterInfo { name: "Apple M5 Pro", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+2026-12-16T06:58:20.232425Z  INFO bevy_pbr::cluster: GPU clustering is supported on this device.
+2026-12-16T06:58:20.232452Z  INFO bevy_render::batching::gpu_preprocessing: GPU preprocessing is fully supported on this device.
+2026-12-16T06:58:20.234744Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.281901Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.362639Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.365648Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.368416Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.371401Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.373837Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.376431Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.378894Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.382051Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.384658Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.387038Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.388768Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.390686Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.392787Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.394794Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.396352Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.397862Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.399499Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.401749Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.403751Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.405377Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.406813Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.408243Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.409800Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.412411Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.412611Z  INFO pureengine::screenshot: screenshot captured for /var/folders/bt/ch3q4fl50214zty5vx5xlkcm0000gn/T/pureengine-headless-2d/shot2d.png
+2026-12-16T06:58:20.414266Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.415954Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.417385Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.419250Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+ok
+test headless_renders_3d_and_screenshots ... 2026-12-16T06:58:20.482501Z ERROR bevy_log: Could not set global logger and tracing subscriber as they are already set. Consider disabling LogPlugin.
+2026-12-16T06:58:20.482630Z  INFO bevy_diagnostic::system_information_diagnostics_plugin::internal: SystemInfo { os: "macOS 27.2.1", kernel: "27.2.0", cpu: "Apple M5 Pro", core_count: "18", memory: "24.0 GiB" }
+2026-12-16T06:58:20.482796Z  INFO bevy_app::terminal_ctrl_c_handler: Skipping installing `Ctrl+C` handler as one was already installed. Please call `TerminalCtrlCHandlerPlugin::gracefully_exit` in your own `Ctrl+C` handler if you want Bevy to gracefully exit on `Ctrl+C`.
+2026-12-16T06:58:20.482817Z  WARN bevy_asset::io::source: Skip creating file watcher because path "/Users/admin/Code/CNB/PureEngine/crates/pureengine/assets" does not exist.
+2026-12-16T06:58:20.482820Z  WARN bevy_asset::io::source: AssetSourceId::Default does not have an AssetWatcher configured. Consider adding an "assets" directory.
+2026-12-16T06:58:20.483103Z  INFO bevy_render::renderer: AdapterInfo { name: "Apple M5 Pro", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+2026-12-16T06:58:20.506528Z  INFO bevy_pbr::cluster: GPU clustering is supported on this device.
+2026-12-16T06:58:20.508143Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.543781Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.634988Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.638709Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.641493Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.644126Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.646591Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.649093Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.651554Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.654183Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.656598Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.659294Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.661752Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.664038Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.666428Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.668990Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.671409Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.673682Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.676168Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.678663Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.680954Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.683292Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.685766Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.688304Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.690600Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.693801Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.694050Z  INFO pureengine::screenshot: screenshot captured for /var/folders/bt/ch3q4fl50214zty5vx5xlkcm0000gn/T/pureengine-headless-3d/shot3d.png
+2026-12-16T06:58:20.696863Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.699240Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.701690Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+2026-12-16T06:58:20.704467Z  INFO pureengine::engine: apply_camera_defaults: cameras=1 target=true
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.68s

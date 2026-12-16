@@ -1,6 +1,6 @@
-# 实施计划与验收清单
+# 实施计划与验收清单（归档附录，非现行规划）
 
-本文保留 2026-12-15 的历史恢复计划。当前状态以 [status.md](../status.md) 为准，后续架构工作见 [架构演进工作项](../architecture-review-followup.md)。
+> 本文件已完成使命（D-01…D-10 全部关闭），降为历史归档。现行规划见 [roadmap.md](../roadmap.md)，当前状态见 [status.md](../status.md)，代码对齐见 [architecture-review-followup.md](../architecture-review-followup.md)。下文 §1 基线表已过期，仅作历史保留。
 
 ## 1. 当前基线（2026-12-15 盘点）
 

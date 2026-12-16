@@ -1,6 +1,6 @@
 # Capability 全量规格
 
-本文档逐项定义全部 80 个 Capability（含 `audio`、`script`、`collision`、`ui` 组）。字段表直接对应源码参数/结果类型。
+本文档逐项定义全部已注册的 Capability，含 `audio`、`script`、`collision`、`ui` 组（数量以 `pure caps` 输出为准）。字段表直接对应源码参数/结果类型。
 
 ## 0. 通用约定
 
@@ -8,11 +8,11 @@
 |---|---|
 | 未知字段 | 自定义参数结构使用 `deny_unknown_fields`；标量错误经注册表解码为 `INVALID_PARAMS` 并附路径 |
 | 无参数能力 | `()` 参数，接受 `null/{}/[]` |
-| 异步结果 | `execution: async` 能力同时声明 `accepted_result`（含 `op_id`）与 `final_result` Schema；RPC/MCP 默认等待终态，直连/脚本返回受理占位并在 Phase 6 接收 `operation_completed`（见第 9 节） |
-| 权限 | 仅 `Origin::Script` 检查 `permission` 与 `control_plane_only`；Host/Rpc/Cli 不查。无标签 = 脚本默认可用 |
+| 异步结果 | `execution: async` 能力同时声明 `accepted`（受理信封，含 `op_id`）与 `result`（终态结果）Schema，字段名见 ADR-0002 冻结表；RPC/MCP 默认等待终态，直连/脚本返回受理信封并在 Phase 6 接收 `operation_completed`（见第 9 节） |
+| 权限 | 仅 `Origin::Script` 检查 `permission` 与 `control_plane_only`；Host/Rpc/Cli 不查。脚本准入按 [ADR-0007](../adr/0007-trust-boundaries-and-script-authorization.md) §4 分三档：A 档只读能力免标签；B 档须授权；C 档为控制面独占。无标签的写能力以 ADR-0007 矩阵中标注「免标签」的条目为限 |
 | 危险等级 | 注册表默认 `Mutating`；未显式设置者均为 Mutating |
 | 实体引用 | 字符串 `"4v0"`/`"4"` 或数字索引，见 [reflect-json.md](../reflect-json.md) |
-| 模式门禁 | `requires` 由注册表集中拦截（`window`/`render`/`assets`/`audio`）；不满足返回统一 `UNSUPPORTED` |
+| 模式门禁 | `requires` 由注册表集中拦截（`window`/`render`/`assets`/`audio`），检查发生在参数解码之前；不满足返回统一 `UNSUPPORTED` |
 
 ---
 
@@ -45,11 +45,11 @@
 | `app.stats` | — | `Stats` | `fps` 为墙钟 EMA（α=0.1，由 `script_update` 维护）；`delta_secs` 为上一帧游戏 delta；`entities` 为存活实体总数（含资源实体与内部实体） |
 | `app.pause` | — | `Paused` | 置 `paused=true`，不改变待步数；权限 `engine.control`；下一帧起时间策略为 0 |
 | `app.resume` | — | `Paused{false,0}` | 清零步数与 stepping 标记；若存在 `Pending::Step`，其下轮 advance 将直接完成（此时被调平的最终结果为正常 `time.info`） |
-| `app.step` | `frames: u32=1`（钳制 1..10000）、`dt?: number`（正的非零可表示时间步，上限 10 秒并写入固定时间步） | 受理占位 `{op_id, status:"pending", frames}`；终态为 `time.info` + `(session_id, sim_step, world_rev)` | 先检查无活跃 Pending（否则 `INVALID_STATE`）；置暂停、累加步数、登记 `Pending::Step`；在 Phase 6（脚本 `update`、受控 Rust 系统与 `TransformPropagate` 后）结算，30 秒无进展超时（见第 9 节）；权限 `engine.control` |
+| `app.step` | `frames: u32=1`（钳制 1..10000）、`dt?: number`（正的非零可表示时间步，上限 10 秒并写入固定时间步） | 受理占位 `{op_id, status:"accepted", capability:"app.step", frames}`；终态为 `time.info` + `(session_id, sim_step, world_rev)` | 先检查无活跃 Pending（否则 `INVALID_STATE`）；置暂停、累加步数、登记 `Pending::Step`；在 Phase 6（脚本 `update`、受控 Rust 系统与 `TransformPropagate` 后）结算，30 秒无进展超时（见第 9 节）；权限 `engine.control` |
 | `app.quit` | `code: i32=0`（入口校验 `0..=255`，越界报 `INVALID_PARAMS`） | `{quitting:true, code}` | 置 `actions.quit`，帧末由 `run_control` 发 `AppExit` 消息；`Destructive` + `engine.control`（D-05 已校验闭环） |
 | `app.window` | — | `WindowInfo` | `requires: window`；无主窗口 → `UNSUPPORTED` |
 | `app.set_window` | `title?、width?: u32(min 1)、height?: u32(min 1)、visible?`，均可缺省 | 更新后 `WindowInfo` | 宽高独立：只给其一时另一维保持现值，使用逻辑尺寸 `f32` 回读；`requires: window`；权限 `engine.control`（目标修订，待代码对齐） |
-| `app.screenshot` | `path?: string`（受控输出路径）、`ascii: bool=true`，见第 9 节 | 受理占位 `{op_id, status:"pending", path}`；终态 `ScreenshotInfo`（含 `session_id`/`world_rev`） | 权限 `fs.write`（禁写 `project.toml`/`scripts/`）；`requires: render`；见 [ADR-0005](../adr/0005-agent-verification.md) |
+| `app.screenshot` | `path?: string`（受控输出路径）、`ascii: bool=true`，见第 9 节 | 受理占位 `{op_id, status:"accepted", capability:<cap>, path}`；终态 `ScreenshotInfo`（含 `session_id`/`world_rev`） | 权限 `fs.write`（禁写 `project.toml`/`scripts/`）；`requires: render`；见 [ADR-0005](../adr/0005-agent-verification.md) |
 
 `ScreenshotParams` 细节：不给 `path` 时为 `<project>/.pure/screenshots/frame-<NNNNNN>.png`；`ascii=false` 时最终结果省略 `ascii/colors`。
 
@@ -87,7 +87,9 @@
 
 ### 4.2 逐项
 
-#### `world.spawn`（Mutating；默认权限无）
+> 目标档位 B′ 指 `world.spawn/set/remove/reparent` 免标签，但 [ADR-0007](../adr/0007-trust-boundaries-and-script-authorization.md) §4 的现行条款限定它们只能操作脚本自己创建的实体。该限制与主工作流的冲突待决策，见 ADR-0007 复议记录 R1。
+
+#### `world.spawn`（Mutating；目标档位 B′，见 ADR-0007 §4）
 
 参数 `SpawnParams`：
 
@@ -99,11 +101,11 @@
 
 流程：解析 parent → 全量分类 → 全量 `build`（失败不建任何实体）→ spawn → `write_all`（Rust）→ `write_scripts`（脚本）→ 插入 `Name` 与 `ChildOf`。后置插入失败（理论上不可能，实体刚建）为 panic。结果为完整 `EntityRow`（Bevy 必需组件如 `Transform`/`Visibility` 会出现在 `components` 中）。
 
-#### `world.despawn`（Destructive）
+#### `world.despawn`（Destructive；目标权限 `world.admin`）
 
 参数：`entity`（必填）、`recursive: bool=true`。递归时先深搜收集子树再逆序销毁，返回 `Despawned{despawned: 实际销毁数}`；非递归只销毁目标（其子实体由 Bevy 关系解除而成为孤儿，具体语义需在恢复期验证）。实体不存在 → 解析阶段即 `STALE_ENTITY`。
 
-#### `world.reparent`（Mutating）
+#### `world.reparent`（Mutating；目标档位 B′）
 
 参数：`entity`、`parent?`（null/缺省 = 分离）。挂已有 `ChildOf` 或移除该组件，返回更新后的 `EntityRow`。父子环不做校验（Bevy 关系层负责）。
 
@@ -119,11 +121,11 @@
 
 参数：`entity`、`components: string[]=[]`、`all: bool=false`。空列表时取全部可见组件名（`all=true` 时含隐藏项）；结果 `EntityData { entity, components: 规范名→值, missing[]（按请求顺序）}`。组件名校验失败整体报错。
 
-#### `world.set`（Mutating）
+#### `world.set`（Mutating；目标档位 B′）
 
 参数：`entity`、`components`（必填映射）。流程：全量分类 → 全量 `prepare`（现值为底的补丁；无现值时默认值+补丁）→ 统一写入 → 脚本组件写入。结果 `Changed { entity, changed[]（规范名，保请求顺序）}`。空 `components` 合法，结果 changed 为空。
 
-#### `world.remove`（Mutating）
+#### `world.remove`（Mutating；目标档位 B′）
 
 参数：`entity`、`components: string[]`（可为空）。目标设计（[ADR-0003](../adr/0003-reflection-json-and-script-components.md) 修订，待代码对齐）：删除前先预检目标实体剩余组件集与 Bevy `required` 关系图，若违背必需依赖则整体失败（原子移除），与 `world.spawn`/`world.set` 语义一致；脚本项删后加入结果（支持 `script:<Name>` 前缀）。结果 `Removed { entity, removed[], missing[] }`，缺失不视为错误。
 > 当前代码基线：现阶段 `world.remove` 按项顺序执行，属于待补全原子预检的已知差异。
@@ -144,13 +146,15 @@
 
 参数：`name`、`value`。流程与 `world.set` 相同（现值补丁），写后从世界读回合并后全量值并返回（D-04 已闭环）。权限要求 `world.admin`（待代码对齐）。
 
-#### `world.batch`（规划新增，Mutating，[A-09]）
+#### `world.batch`（规划新增，Mutating；属第三阶段）
 
 参数：`ops: BatchOp[]`（单次请求上限由会话配额限制，支持 `spawn`/`set`/`remove`/`despawn`/`reparent` 及本批前序产生实体占位引用 `$0`/`$1`）。全量校验、构建与必需关系预检通过后在同一帧事务内应用，任一项失败整体回滚并附 `details.path = "ops[i]..."`。
 
+**事务五元组（Step5 冻结，进第三阶段前定版）**：① 原子性——全量预检通过才应用，任一项失败零副作用（`behavior.atomicity=all`）；② 错误定位——`details.path="ops[i].…"` + `details.op_index=i`，首个失败项即返回，不做部分应用；③ 幂等——不支持（`retryable=false`，重放须整批重发，靠占位引用 `$i` 保证批内因果）；④ 占槽——批为一笔写操作，占单 Pending 槽的同一帧执行点（Phase 1 派发、同步完成，不跨帧挂起）；⑤ 上限——条数与载荷共受 `[limits]` 实体配额与 16MiB 载荷上限约束，超限 `QUOTA_EXCEEDED{resource:"payload"|"entities"}`。脚本组件项按 reflect-json §13.1.1 的粒度承诺（Rust 原子、脚本尽力）随批。
+
 #### `world.observe`（规划新增，ReadOnly，[ADR-0005](../adr/0005-agent-verification.md)）
 
-参数：`query` 或 `entities[]`、`components[]`、`screenshot_path?`、`expected_session_id?`、`expected_world_rev?`。在 Phase 6 稳定点采集世界状态与（可选）同 `world_rev` 离屏截图，返回 `(session_id, sim_step, world_rev)` 与观察数据；世界修订校验不匹配时拒绝。
+参数：`query` 或 `entities[]`、`components[]`、`screenshot_path?`、`expected_session_id?`、`expected_world_rev?`。在 Phase 6 稳定点采集世界状态与（可选）同 `world_rev` 离屏截图，返回 `(session_id, sim_step, world_rev)` 与观察数据；世界修订校验不匹配时拒绝。定位冻结（Step5）：独立只读能力，执行点恒为 Phase 6 稳定点（区别于 Phase 1 即时读上个稳定点的普通查询）；WorldData 查询类能力在能力表逐项标注执行点档位。
 
 ---
 
@@ -193,7 +197,7 @@
 
 ### 8.1 路径校验（`check_path`，所有文件型能力共用）
 
-按序：`renders()==false` → `UNSUPPORTED`；空/纯空白 → `INVALID_PARAMS(path)`；绝对路径或含 `..` 段 → `INVALID_PARAMS(path)`；扩展名不在所有者表 → `INVALID_PARAMS` 并列出可用扩展名。返回所有者短名。
+按序（与 capabilities §5 门禁谓词对齐）：文件能力先经集中 `requires: assets` 门禁（`AssetServer` 不存在 → `UNSUPPORTED`，details `{missing:["assets"]}`，不再以 `renders()` 泛谓词代守）；空/纯空白 → `INVALID_PARAMS(path)`；绝对路径或含 `..` 段 → `INVALID_PARAMS(path)`；`path_guard` 域校验（project-format §4 时序）；扩展名不在所有者表 → `INVALID_PARAMS` 并列出可用扩展名。返回所有者短名。
 
 ### 8.2 逐项
 
@@ -228,14 +232,14 @@
 
 ## 9. 跨帧（Pending）能力与控制旁路汇总（[ADR-0005](../adr/0005-agent-verification.md) 修订）
 
-| 能力 | 触发 | 受理占位（`accepted_result`） | 终态结果（`final_result`） | 超时与取消 |
+| 能力 | 触发 | 受理信封（`accepted`） | 终态结果（`result`，内嵌于信封） | 超时与取消 |
 |---|---|---|---|---|
-| `app.step` | 步数>0 推进，在 Phase 6 稳定点结算 | `{op_id, status:"pending", frames}` | `time.info` 全字段 + `(session_id, sim_step, world_rev)` | 30 秒无进展超时（每步刷新）；可取消，报告已完成步数 |
-| `app.screenshot` | Phase 7 渲染读回绑定提交帧 `(session_id, world_rev)` | `{op_id, status:"pending", path}` | `ScreenshotInfo`（含 `session_id`/`world_rev`） | 30 秒 `TIMEOUT`；迟到回调按 `op_id` 丢弃 |
-| `asset.load` | 递归加载状态 Loaded（脚本端不抢占 RPC 槽位） | `{op_id, status:"pending", path}` | `{op_id, path, loaded, asset_type}` | 30 秒 `TIMEOUT`；终态发 `operation_completed`/`asset_loaded` |
-| `scene.spawn` | 加载后在帧安全点生成根实体 | `{op_id, status:"pending", path}` | `{op_id, entity, path}` | 30 秒 `TIMEOUT`；终态发 `operation_completed`/`scene_spawned` |
+| `app.step` | 步数>0 推进，在 Phase 6 稳定点结算 | `{op_id, status:"accepted", capability:"app.step", frames}` | `time.info` 全字段 + `(session_id, sim_step, world_rev)` | 30 秒无进展超时（每步刷新）；可取消，报告已完成步数 |
+| `app.screenshot` | Phase 7 渲染读回绑定提交帧 `(session_id, world_rev)` | `{op_id, status:"accepted", capability:<cap>, path}` | `ScreenshotInfo`（含 `session_id`/`world_rev`） | 30 秒 `TIMEOUT`；迟到回调按 `op_id` 丢弃 |
+| `asset.load` | 递归加载状态 Loaded（脚本端不抢占 RPC 槽位） | `{op_id, status:"accepted", capability:<cap>, path}` | `{op_id, path, loaded, asset_type}` | 30 秒 `TIMEOUT`；终态发 `operation_completed`/`asset_loaded` |
+| `scene.spawn` | 加载后在帧安全点生成根实体 | `{op_id, status:"accepted", capability:<cap>, path}` | `{op_id, entity, path}` | 30 秒 `TIMEOUT`；终态发 `operation_completed`/`scene_spawned` |
 
-- **双前端闭环**：RPC/MCP 默认等待终态；脚本与直连调用收到 `{op_id, status:"pending", ...}` 并在终态触发 `operation_completed`（含 `op_id`、`status`、`result`/`error`）及细分事件，或通过 `operation.status({op_id})` 轮询；
+- **双前端闭环**：RPC/MCP 默认等待终态；脚本与直连调用收到 `{op_id, status:"accepted", capability, ...}` 并在终态触发 `operation_completed`（含 `op_id`、`status`、`result`/`error`）及细分事件，或通过 `operation.status({op_id})` 轮询；
 - **控制面旁路（规划新增，不入阻塞队列）**：
   - `operation.status`（ReadOnly）：查询指定 `op_id` 或当前活跃 Pending 状态（`accepted`/`running`/`succeeded`/`failed`/`timed_out`/`cancelled`）；
   - `operation.cancel`（Mutating，可归属 `engine.control`）：中止当前阻塞操作（或指定 `op_id`），记录已知部分副作用并立即释放队列；
@@ -282,8 +286,8 @@
 |---|---|---|---|
 | `scene.snapshot` | `root?`、`components: string[]=[]` | `Snapshot` | ReadOnly |
 | `scene.restore` | `snapshot: Value`、`parent?` | `Restored` | Mutating；目标权限 `world.admin`（涉及跨脚本场景批量注入） |
-| `scene.spawn` | `path`、`transform?`、`parent?` | 占位 `{op_id, status:"pending", path}`；终态 `{op_id, entity, path}` | 先验路径类型须为 Gltf/WorldAsset，否则 `INVALID_PARAMS`；互斥检查后登记 Pending；生成根实体后应用 Transform 补丁与父级；`requires: assets` |
-| `scene.save` | `path`、`root?` | `{path, entities}` | 先快照再格式化写盘；**路径安全目标规范**：仅允许写入项目输出域（`.pure/saves/` 等受控子目录），硬拒绝覆写 `project.toml`/`AGENTS.md`/`scripts/`/`assets/`，自动建父目录；权限 `fs.write` |
+| `scene.spawn` | `path`、`transform?`、`parent?` | 占位 `{op_id, status:"accepted", capability:<cap>, path}`；终态 `{op_id, entity, path}` | 先验路径类型须为 Gltf/WorldAsset，否则 `INVALID_PARAMS`；互斥检查后登记 Pending；生成根实体后应用 Transform 补丁与父级；`requires: assets` |
+| `scene.save` | `path`、`root?` | `{path, entities}` | 先快照再格式化写盘；**路径安全目标规范**：仅允许写入项目输出域（`.pure/saves/` 输出域，见 project-format §4 固定两域），硬拒绝覆写 `project.toml`/`AGENTS.md`/`scripts/`/`assets/`，自动建父目录；权限 `fs.write` |
 
 ---
 
@@ -305,7 +309,7 @@
 
 ## 12. `audio`
 
-`audio.play` 接受资产 `path` 和可选 `entity`、`loop`、`volume`、`speed`、`paused`、`name`，返回实体和播放状态。`audio.stop`、`pause`、`resume`、`set_volume` 操作指定实体，`audio.list` 返回播放器列表。音量钳制 0..4，速度钳制 0.1..8。均声明 `requires: audio`（无渲染/无音频设备返回 `UNSUPPORTED`），sink 尚未创建时控制操作返回 `INVALID_STATE`。
+`audio.play` 接受资产 `path` 和可选 `entity`、`loop`、`volume`、`speed`、`paused`、`name`，返回实体和播放状态。`audio.stop`、`pause`、`resume`、`set_volume` 操作指定实体，`audio.list` 返回播放器列表。音量钳制 0..4，速度钳制 0.1..8。均声明 `requires: audio`（无渲染/无音频设备返回 `UNSUPPORTED`），sink 尚未创建时控制操作返回 `INVALID_STATE`。写操作（`play`/`stop`/`pause`/`resume`/`set_volume`）的目标权限为 `audio.write`，`audio.list` 为只读。
 
 ## 13. `script`（控制面与只读分离）
 
@@ -321,18 +325,20 @@
 
 ---
 
-## 14. 速查附录：目标权限、前提门禁与危险等级（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) 对齐）
+## 14. 速查附录：目标权限、前提门禁与危险等级（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) 与 [ADR-0007](../adr/0007-trust-boundaries-and-script-authorization.md) 对齐）
 
-> 注：表中标 `（目标收敛）` 的权限细分与 `requires` 集中门禁为 2026-12-16 架构自省定稿规范，代码落地前以 [status.md](../status.md) 为当前实现边界。
+> 注：表中标 `（目标收敛）` 的权限细分与 `requires` 集中门禁为 2026-12-16 架构自省定稿规范，代码落地前以 [status.md](../status.md) 为当前实现边界。逐能力矩阵的唯一推导源是 ADR-0007 §4；本表是它的人工转录，第一阶段落地「逐能力契约测试」后应改为由注册表生成。
 
 | 类别 | 能力 |
 |---|---|
 | `ControlPlaneOnly`（禁止 `Origin::Script`） | `script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors`（取代原死标签 `script`） |
-| 权限 `engine.control` | `app.pause`、`app.resume`、`app.step`、`app.quit`、`app.set_window`（目标收敛）、`time.set_scale`、`time.set_max_delta`、`time.set_fixed_delta`（目标收敛）、`render.set_msaa`、`render.set_clear_color`、`render.set_ambient`（目标收敛）、`operation.cancel`（规划） |
-| 权限 `world.admin`（目标收敛） | `world.clear`、`world.set_resource`、`scene.restore` |
+| 权限 `engine.control` | `app.pause`、`app.resume`、`app.step`、`app.quit`、`app.set_window`（目标收敛）、`time.set_scale`、`time.set_max_delta`、`time.set_fixed_delta`（目标收敛）、`render.set_msaa`、`render.set_clear_color`、`render.set_ambient`（目标收敛）、`log.clear`（目标收敛）、`operation.cancel`（规划；取消他人的操作时才需要） |
+| 权限 `world.admin`（目标收敛） | `world.clear`、`world.despawn`、`world.set_resource`、`scene.restore` |
 | 权限 `input.inject`（目标收敛） | `input.key`、`input.mouse_move`、`input.mouse_button`、`input.mouse_wheel`、`input.release_all`、`ui.click` |
-| 权限 `fs.read`（目标收敛） | `asset.files`、文件类 `asset.inspect` |
+| 权限 `fs.read`（目标收敛） | `asset.files`、文件类 `asset.inspect`、`asset.load`、`scene.spawn` |
 | 权限 `fs.write` | `app.screenshot`、`scene.save`（均受输出域隔离保护） |
+| 权限 `audio.write`（目标收敛） | `audio.play`、`audio.stop`、`audio.pause`、`audio.resume`、`audio.set_volume` |
+| B′ 免标签（目标收敛；归属限制待决策） | `world.spawn`、`world.set`、`world.remove`、`world.reparent`。现行条款限定它们只能操作脚本自己创建的实体，见 ADR-0007 复议记录 R1 |
 | `requires: window` | `app.window`、`app.set_window` |
 | `requires: render`（集中补充） | `app.screenshot`、`render.set_ambient` |
 | `requires: assets`（集中补充） | `asset.files`、`asset.load`、`asset.inspect`（文件类）、`scene.spawn` |
@@ -341,4 +347,4 @@
 | `Destructive` | `app.quit`、`world.despawn`、`world.clear` |
 | `ReadOnly` | 三组系统/注册表查询、world 读类（含规划 `world.observe`）、`time.info`、`log.tail`/`log.errors`、`render.info`、`asset.files`/`status`/`list`/`inspect`、`scene.snapshot`、`input.state`/`key_codes`、`audio.list`、`script.list`/`errors`/`events`、`collision.overlap_2d`、`operation.status`（规划） |
 
-其余未标注者：危险等级为注册默认 `Mutating`，无权限标签（脚本默认可用）。
+其余未标注者：危险等级为注册默认 `Mutating`；按 ADR-0007 §4，它们属于免标签的 B 档项（`asset.create_*` 受 `[limits]` 配额约束，`ui.label`/`ui.button` 创建脚本自己的实体）或 A 档只读项。具体档位以 ADR-0007 §4 为准。

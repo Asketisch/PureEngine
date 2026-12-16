@@ -24,22 +24,17 @@ PureEngine 的测试必须覆盖三件经常被混淆的事：
 | CLI 端到端 | `init → check → run/call/eval`、退出码、stdout 协议纯净性 | 视命令 | 否 |
 | windowed 冒烟测试 | 窗口创建、输入事件、退出 | 是 | 是 |
 
-## 3. 当前证据（2026-12-15 工作区）
+## 3. 当前证据（现行口径）
 
-> 本节记录盘点时的真实状态。恢复开发后应重新运行并更新日期与命令输出，不得沿用旧结果冒充当前通过。
+> 唯一现行证据表见 [status.md](status.md)「当前快照」；本节只给分档规则，不再复述计数（计数以生成命令输出为准）。
 
-| 检查对象 | 结果 | 证据/备注 |
-|---|---|---|
-| `cargo test -p pure_spec --lib` | 通过，11 个测试 | 注册表、错误和 RPC 消息测试通过 |
-| `cargo check --workspace --all-targets` | 通过 | 全工作区编译通过（2026-12-15 复核） |
-| `pureengine` 单元测试 | 通过，41 个测试 | `cargo test -p pureengine --lib`（含契约+行为测试） |
-| Capability 行为测试 | 通过 | `TestCtx` 已被契约/行为/Lua/JS 测试实际使用 |
-| Lua/JS 宿主 | 通过（6+10，含内存上限正反例与 JS 热重载） | Lua/JS 各自测试通过 |
-| CLI | 通过，8 个测试 | 含 d.ts 字段精度与 tsc 正反例 |
-| 无头 2D/3D 集成 | 通过（no_render 2 个）；GPU headless 2 个 `--ignored` | 2026-12-15 审计机无 GPU：`Unable to find a GPU`（环境限制，未复验像素断言）；此前 GPU 机记录为通过 |
-| 截图真实渲染 | 已验证（GPU 机记录） | 本机无 GPU 未复验，见上一行 |
+| 档位 | 环境 | 通过含义 | 里程碑徽章用法 |
+|---|---|---|---|
+| V0 | 无 GPU、托管 CI 可复现 | 逻辑/契约/行为证据 | M0–M5 非 GPU 项 |
+| V1 | GPU 本地/自托管具名机器 | 渲染/截图读回证据（须注日期+commit，日志入 `docs/evidence/logs/`） | M1 截图项、Phase 7 读回项 |
+| V2 | Windows 实机/runner | 平台运行时证据 | M5 Windows 项（里程碑级，非每 push 门禁下限） |
 
-全工作区测试：pure_spec 12 + pureengine 41（含 frame_loop 2 通过/2 ignored）+ lua 6 + js 10 + cli 8 = 79 通过（2026-12-15 复核，原始日志见 `.zhuye/evidence/full-matrix.log`）。
+无限定词的 ✅ 仅当对应门禁全勾且证据为 V0；V1/V2 项须带档位后缀（如 `✅[V1 GPU本地, 2026-12-16]`）。历史上 `MeshMaterial3d` 注册缺口即在环境缺口中漏检，V1 不得以 V0 绿灯冒充。
 
 ## 4. 里程碑验收门槛
 
@@ -57,7 +52,7 @@ PureEngine 的测试必须覆盖三件经常被混淆的事：
 - [x] `cargo test`（工作区）通过；
 - [x] `system.capabilities` 能列出全部已注册能力；
 - [x] 所有能力示例通过参数 Schema；
-- [ ] headless 测试能渲染 2D 与 3D 场景，并验证截图尺寸与主色；
+- [x] headless 测试能渲染 2D 与 3D 场景，并验证截图尺寸与主色；`✅[V1 GPU本地, 2026-12-16]`（托管 CI 无 GPU，不计 V0）
 - [x] 确定性测试：暂停后 `app.step` 推进的帧数、`update` 次数和 delta 符合预期；
 - [x] `no_render` 测试能完成 spawn/query/set/remove 和错误路径；
 - [x] RPC 测试能完成“暂停 → 单步 → 截图”并保持顺序。
@@ -87,7 +82,7 @@ PureEngine 的测试必须覆盖三件经常被混淆的事：
 ### M5：示例、文档与 CI
 
 - [x] 2D/3D × Lua/JS/TS 示例可运行；
-- [x] macOS/Linux/Windows CI 执行 fmt、clippy、test；
+- [ ] macOS/Linux/Windows CI 执行 fmt、clippy、test（最近一次托管运行 49519332168 中 macOS、Windows 作业通过，Ubuntu 作业在构建阶段失败；现行代码尚未推送，见 status 现行表 CI 行）；
 - [x] 文档中的已验证示例与仓库示例一致；
 - [x] `AGENTS.md` 与 `system.guide` 不互相矛盾。
 
@@ -133,20 +128,24 @@ PureEngine 的测试必须覆盖三件经常被混淆的事：
 |---|---|
 | `entity_id` | 编码往返、裸索引、精确代数过期、索引越界、负数/格式错误 |
 | `type_index` | 短名 vs 全路径 vs 大小写不敏感、歧义候选、Resource/Message 优先分类、未知建议、缓存重建 |
-| `reflect_json` | 按第 13 节矩阵：结构体补丁、未知字段（含建议）、元组/列表/数组/Map/Set、枚举三形态、Option、新类型、向量对象合并、四元数三形态、颜色四形态、句柄路径/运行时键/类型不匹配、默认值缺失、描述卡片 |
+| `reflect_json` | 按 [reflect-json.md](reflect-json.md) §13 矩阵：结构体补丁、未知字段（含建议）、元组/列表/数组/Map/Set、枚举三形态、Option、新类型、向量对象合并、四元数三形态、颜色四形态、句柄路径/运行时键/类型不匹配、默认值缺失、描述卡片 |
 | `caps/components` | 资源冒充组件、未注册类型、拼写阈值边界、脚本组件合并/替换/删除、必需关系阻断、prepare 不修改原值 |
 | `world` | spawn 原子性（中途失败不留实体）、set 补丁保留未写字段、query 过滤与分页、stale 引用、资源缺失、clear 例外 |
 | `time`/`app` | 暂停后 update 不投递、单步帧 delta 与次数、resume 清步、quit 截断校验、帧上限与退出截图时序、窗口缺失 |
-| `rpc` | 别名映射、通知无响应、Pending 串行与超时、错误响应结构、tclf 解析错误不中断会话 |
+| `rpc` | 别名映射、通知无响应、Pending 串行与超时、错误响应结构、协议解析错误不中断会话 |
 | `screenshot` | headless 尺寸/主色、windowed 主窗口截图、no_render 拒绝、路径建目录失败、ascii=false 省略字段 |
 | `asset`/`scene` | 路径逃逸拒绝、未知扩展名、`runtime:` 类型错配、快照往返（含父子和乱序父行）、场景类型门槛 |
-| `input` | 键码构建（含非字符键的 logical 当前缺陷）、按下/释放同步、滚轮单位、release_all |
+| `input` | 键码构建（含非字符键的 `logical_key` 推导）、按下/释放同步、滚轮单位、release_all |
 | `script`（Hub） | 语言选择、未知扩展名、无宿主、迟到 init、错误折叠/淘汰、热重载节流与内容比对 |
 | `project` | 未知字段拒绝、定位行号、模板往返、脚本条目检查、权限标签检查 |
+| `path_guard`（随 followup 第一阶段） | 输出域允许/黑名单、符号链接逃逸、父目录不存在时序、覆写 `project.toml`/`scripts/` 必拒 |
+| `requires` 集中拦截（随 followup 第一阶段） | 三模式 × 每 requires 能力拒绝码一致、无模式误报 |
+| 异步信封/`operation.*`（随 followup 第二阶段） | accepted→终态状态机、旁路即时响应、迟到回调丢弃、自助取消与配额拒绝 |
+| `world_rev` 绑定（随 followup 第二阶段，V1） | 修订号判定源、截图同修订、100 帧确定性（GPU 证据） |
 | Lua/JS 宿主（M2） | VM 隔离、超时中断、内存上限、沙箱逃逸尝试（列举被拒路径）、错误行列 |
 | CLI/MCP（M3/M4） | 用法错误 exit 2、JSON 单对象输出、EOF 收尾、MCP 工具 Schema 与能力参数一致 |
 
-## 9. 测试运行命令（评审冻结）
+## 9. 测试运行命令（唯一定义点，他处只引用本节）
 
 ```bash
 cargo test -p pure_spec --lib
@@ -157,10 +156,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-GPU/窗口相关测试以 `#[ignore]` 隔离并在 CI 中单开任务；本地 M1 验收须显式运行并保存输出到任务记录。
+GPU/窗口相关测试以 `#[ignore]` 隔离并在 CI 中单开任务；本地 M1 验收须显式运行并保存输出到 `docs/evidence/logs/`（V1 证据）。窗口冒烟层定位为手工检查单（非门禁），负责人与清单见里程碑验收记录。
 
 ## 10. 2026-12-16 补强验证
 
-`cargo fmt --check`、`cargo check --offline --workspace --all-targets`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 和 `cargo test --offline --workspace` 通过。非 GPU 测试 109 项通过，2 项截图测试默认忽略。`cargo test --offline --workspace --test frame_loop -- --ignored --test-threads=1` 的两项 GPU 测试通过。六套示例与六套新建项目的 `pure check`、`pure test` 均通过，TS 示例及测试文件通过 `tsc --strict`。
+`cargo fmt --check`、`cargo check --offline --workspace --all-targets`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 和 `cargo test --offline --workspace` 通过。非 GPU 测试计数以命令输出为准（见 status 现行表）。`cargo test --offline --workspace --test frame_loop -- --ignored --test-threads=1` 的两项 GPU 测试通过 `[V1]`，日志为 `docs/evidence/logs/gpu-headless-2026-12-16.log`。六套示例与六套新建项目的 `pure check`、`pure test` 均通过，TS 示例及测试文件通过 `tsc --strict`。
 
-窗口截图和 MCP 离屏截图已实测。真实窗口键鼠点击与 Windows 实机尚未验证。
+窗口截图和 MCP 离屏截图已实测。真实窗口键鼠点击与 Windows 实机尚未验证（V2 未达成）。

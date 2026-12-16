@@ -19,23 +19,26 @@
 - **控制面独占的脚本管理（移除死标签 `script`）**：`script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors` 严格限定为 `Origin::Host | Rpc | Cli` 控制面能力，脚本来源调用一律拒绝（不再保留永远无法触发的 `script` 权限标签）。只读查询 `script.list` 与 `script.events` 维持开放；
 - **重划 6 类有效脚本权限标签（最小授权）**：
 
+> 下表是本 ADR 定稿时的矩阵。逐能力的现行目标矩阵以 [ADR-0007](0007-trust-boundaries-and-script-authorization.md) §4 为唯一推导源；下表标注「ADR-0007 修订」的行以 ADR-0007 为准。
+
 | 标签 | 覆盖能力 | 说明 |
 |---|---|---|
-| `fs.read` | `asset.files`、文件类 `asset.inspect` | 枚举项目文件系统树与元数据（常规 `asset.load` 按需加载显式路径仍默认可用） |
+| `fs.read` | `asset.files`、文件类 `asset.inspect` | 枚举项目文件系统树与元数据。**ADR-0007 修订**：`asset.load`、`scene.spawn` 也须 `fs.read` |
 | `fs.write` | `app.screenshot`、`scene.save` | 仅允许写入受控输出域（见第 2 节） |
-| `engine.control` | `app.pause/resume/step/quit/set_window`、`time.set_scale/set_max_delta/set_fixed_delta`、`render.set_msaa/set_clear_color/set_ambient` | 改变引擎主循环、窗口、全局时间或渲染配置 |
-| `world.admin` | `world.clear`、`world.set_resource`、`scene.restore` | 跨脚本全局破坏性清理、直接覆写全局资源或批量场景覆盖 |
+| `engine.control` | `app.pause/resume/step/quit/set_window`、`time.set_scale/set_max_delta/set_fixed_delta`、`render.set_msaa/set_clear_color/set_ambient` | 改变引擎主循环、窗口、全局时间或渲染配置。**ADR-0007 修订**：另含 `log.clear` |
+| `world.admin` | `world.clear`、`world.set_resource`、`scene.restore` | 跨脚本全局破坏性清理、直接覆写全局资源或批量场景覆盖。**ADR-0007 修订**：另含 `world.despawn` |
 | `input.inject` | `input.key/mouse_move/mouse_button/mouse_wheel/release_all`、`ui.click` | 合成输入注入与模拟 UI 激活（`input.state`/`input.key_codes` 维持只读开放） |
+| `audio.write` | （ADR-0007 新增）`audio.play/stop/pause/resume/set_volume` | 音频播放控制 |
 | `net` / `process` | 预留给 M6+ 网络与子进程能力 | v1 尚无实现能力 |
 
-> 注：内置示例与 `pure init` 模板按实际所需在 `project.toml` 显式声明最小 grants（常规玩法脚本通常无需任何权限即可使用 `world.spawn/set/get/query`、`asset.load/create_*`、`audio.*`、`collision.overlap_2d`）。
+> 注：内置示例与 `pure init` 模板按实际所需在 `project.toml` 显式声明最小 grants。**ADR-0007 修订**：默认授权（`grants = []`）的脚本可以使用免标签的只读能力、`world.spawn/set/get/query`、`asset.create_*`、`ui.label/button` 与 `collision.overlap_2d`；`asset.load`、`scene.spawn`、`audio.*` 写操作与 `world.despawn` 需要对应标签。
 
 ### 2. 统一路径域安全与防提权隔离
 
 - 所有文件路径校验收敛到引擎核心单一路径安全服务（`path_guard`），按**路径域**强制隔离：
   - **脚本域**：只读，相对项目根下的 `scripts/` 与 `tests/`（遵循受控模块解析）；
   - **资产域**：只读，相对项目 `<root>/assets/`；
-  - **输出域（`fs.write` 唯一可写范围）**：仅允许写入 `<root>/.pure/screenshots/`、`<root>/.pure/saves/` 或显式配置的输出子目录；
+  - **输出域（`fs.write` 唯一可写范围）**：仅允许写入 `<root>/.pure/screenshots/`、`<root>/.pure/saves/`（Step3 冻结为固定两域，不再提供可配置的输出子目录，见 [project-format.md](../project-format.md) §4.1）；
 - **硬保护黑名单**：无论是否授予 `fs.write` 或 `"*"`，任何 Capability 的写文件操作一律硬拒绝覆写 `project.toml`、`AGENTS.md`、`scripts/`、`tests/`、`assets/`，彻底切断 `fs.write → 热重载` 提权链；
 - 统一在 `canonicalize` 后验证前缀包含关系，拒绝绝对路径、`..` 与逃逸出域的符号链接。
 
@@ -45,7 +48,7 @@
   - `max_entities`（默认 10,000）
   - `max_runtime_assets`（默认 1,024）
   - `max_runtime_asset_bytes`（默认 256 MiB，按纹理像素/网格顶点字节估算记账）
-- 新增 `asset.release` 能力（接受 `runtime:` 键），允许主动回收不再引用的程序化资产；超额时返回带结构化 `details` 的 `INVALID_STATE` / `INVALID_PARAMS`，防止单脚本耗尽宿主进程内存。
+- 新增 `asset.release` 能力（接受 `runtime:` 键），允许主动回收不再引用的程序化资产；超额时返回 `QUOTA_EXCEEDED`（details 含 `limit/used/requested/resource`；错误码以 [ADR-0002](0002-single-capability-registry.md) 冻结表与 protocols §6 为准），防止单脚本耗尽宿主进程内存。
 
 ### 4. M6 能力三层扩展宪章与组件可见性规则
 
