@@ -93,7 +93,7 @@ PureEngine 的目标只有一个：**让一个 Agent（或一个只想用命令�
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**一帧发生了什么**（`First` 调度，位于 Bevy 自己的时间更新之前）：
+**一帧发生了什么**（当前基线为控制与 `script_update` 分列在 Bevy 时间系统前后；[ADR-0005](docs/adr/0005-agent-verification.md) 已定稿七阶段受控主干管线作为代码演进目标）：
 
 ```text
 EventTaps     输入 / 资产消息 → 事件队列
@@ -101,10 +101,11 @@ engine_stage  把 Session 与 ScriptHub 从 World 中取出，构造 EngineCtx
   run_control   时间策略、暂停 / 单步、帧数上限、退出
   init          向所有脚本投递一次 init
   events        事件队列 → engine.on(...) 处理函数
-  update        向所有脚本投递 update（暂停时不投递）
-  reload        热重载改动过的脚本（每 250ms 轮询一次 mtime）
+  reload        轮询并热重载改动过的脚本（每 250ms 节流）
   rpc           按序应答 JSON-RPC 请求，完成挂起中的请求
 把 Session 与 ScriptHub 放回 World
+Bevy TimeSystems 推进时间
+script_update 向脚本投递本帧 update（暂停且非单步时不投递）
 ```
 
 ---
@@ -126,8 +127,8 @@ CapabilitySpec {
     result:  JSON Schema,            // 返回值
     examples: [ { title, params } ], // 示例，测试套件会用 Schema 逐一校验
     danger: ReadOnly | Mutating | Destructive | External,
-    permission: Option<"fs.write" | "script" | …>,  // 脚本调用所需的授权
-    requires: Option<"window" | "audio" | …>,        // 运行前提，不满足返回 UNSUPPORTED
+    permission: Option<"fs.write" | "engine.control" | "world.admin" | …>,  // 脚本调用所需的授权（或控制面独占）
+    requires: Option<"window" | "render" | "assets" | "audio">,            // 运行前提，不满足返回 UNSUPPORTED
 }
 ```
 
@@ -164,7 +165,7 @@ registry
 | `Option<T>` | `T` 或 `null` | `T` 或 `null` |
 | 枚举 | `"Variant"` 或 `{"Variant": ...}` | 同左 |
 | 资产句柄 | 资产路径字符串，或 `runtime:mesh/1` 这类运行时键 | 同左 |
-| 结构体 | 对象；**缺省字段取默认值**（每次写入都是对默认值的补丁） | 完整对象 |
+| 结构体 | 对象；新建以默认值为底，更新以现值为底，仅覆盖给出的字段 | 完整对象 |
 
 实体 ID 带代数：实体被销毁后索引会被复用，旧 ID 会得到 `STALE_ENTITY` 并附上现在占据该索引的实体，而不会悄悄操作到别人。
 
@@ -203,9 +204,9 @@ Lua / TS 里的 `Velocity`、`Health` 背后没有 Rust 类型。约定是：**�
 
 错误码：`INVALID_PARAMS`、`UNKNOWN_CAPABILITY`、`NOT_FOUND`、`STALE_ENTITY`、`INVALID_STATE`、`PERMISSION_DENIED`、`UNSUPPORTED`、`SCRIPT_ERROR`（带语言、文件、行列、源码行）、`TIMEOUT`、`IO`、`RENDER`、`INTERNAL`。参数错误经过 `serde_path_to_error` 带上字段路径；名称拼错用 `strsim` 给出建议。
 
-### 4.8 权限模型
+### 4.8 权限模型与路径域（[ADR-0006](docs/adr/0006-security-boundaries-and-extension-layers.md) 修订）
 
-脚本默认只能调用**未打标签**的能力（世界、资产加载、场景、输入、音频、日志、时间等）。「逃生口」能力带标签，必须在 `project.toml` 显式授权：`fs.read`、`fs.write`、`net`、`process`、`script`（运行时加载 / 执行脚本）、`engine.control`（退出、暂停、单步、改窗口）。CLI 与 RPC 是可信操作者，不受此限制。
+脚本默认只能调用**未打标签**的常规玩法能力。涉及逃生口或全局影响的标签必须在 `project.toml` 显式授权：`fs.read`、`fs.write`（禁写 `project.toml`/`scripts/`）、`engine.control`（运行控制/窗口/时间/渲染）、`world.admin`（`world.clear`/`set_resource`/`scene.restore`）、`input.inject`（输入注入/`ui.click`）、`net`、`process`。`script.*` 生命周期变更能力属于**控制面独占**，仅限本地 `Host`/`Rpc`/`Cli` 调用。CLI 与 RPC 是可信操作者，不受脚本权限标签限制。
 
 ---
 
@@ -368,8 +369,8 @@ resizable = true
 vsync = true
 
 [permissions]
-# 授予脚本的标签；未打标签的能力始终可用。
-# 可用：fs.read, fs.write, net, process, script, engine.control
+# 授予脚本的标签；未打标签的能力默认可用（script.* 生命周期变更由控制面独占）。
+# 可用：fs.read, fs.write, engine.control, world.admin, input.inject, net, process
 grants = []
 
 [scripts]
@@ -566,7 +567,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
 3. **组件缺省字段取默认值**（补丁语义），而非要求写全。
 4. **脚本定义的组件以 JSON 存储**，与内置组件同一套语法；性能敏感的组件仍用 Rust 定义。
 5. **每个脚本文件一个独立 VM**；热重载会重置该脚本的局部状态。
-6. **文档语言**：README 面向人用中文，`AGENTS.md` 面向模型用英文。
+6. **文档语言**：README 与设计文档（`docs/`）及仓库内 `AGENTS.md` 均以中文为主，标识符与字符串以代码和契约风格为准。
 7. **命令行名为 `pure`**，crate 前缀为 `pureengine`。
 8. **许可证** MIT OR Apache-2.0。
 

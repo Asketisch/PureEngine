@@ -2,13 +2,13 @@
 
 本目录是 PureEngine 的详细设计与实现状态说明。根目录 [README.md](../README.md) 负责介绍愿景、总体规划和里程碑；本目录负责定义各子系统“应该如何工作”、当前代码到了哪一步，以及下一步的验收标准。
 
-在设计评审通过之前，不继续扩写引擎代码。评审时应优先确认下列高影响决策：
+以上核心架构决策已于 2026-12-16 完成交叉自省与定稿（详见 [adr/](adr/README.md)）：
 
-1. 是否接受直接以 Bevy 0.20.1 为运行时底座，并以 `pureengine` 作为隔离层；
-2. 是否接受“能力注册表”作为 CLI、JSON-RPC、MCP 和脚本 API 的唯一契约来源；
-3. 是否接受反射 JSON + 脚本组件的通用数据模型；
-4. 是否接受每文件独立 VM、挂起请求（Pending）和确定性单步的运行时模型；
-5. 是否接受 `project.toml`、权限标签和路径边界规则。
+1. 直接以 Bevy 0.20.1 为运行时底座，并以 `pureengine` 作为隔离层（[ADR-0001](adr/0001-bevy-as-runtime-base.md)）；
+2. “能力注册表”作为 Engine Data Plane 唯一契约，Project Control Plane 显式分离，异步能力具双阶段 Schema 与集中 `requires`（[ADR-0002](adr/0002-single-capability-registry.md)）；
+3. 反射 JSON + 脚本组件统一数据模型，冻结列表整体替换、`ResolvedValue`、按需注册与命名空间隔离（[ADR-0003](adr/0003-reflection-json-and-script-components.md)）；
+4. 统一七阶段受控帧管线、写/步进单 Pending + 只读控制旁路 + 统一异步闭环（[ADR-0005](adr/0005-agent-verification.md) 取代 [ADR-0004](adr/0004-pending-and-deterministic-stepping.md)）；
+5. `project.toml` 六标签权限、输出路径域防提权黑名单、`[limits]` 会话配额与 M6 三层扩展规范（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md)）。
 
 ## 文档索引
 
@@ -23,12 +23,15 @@
 | [testing.md](testing.md) | 测试分层、当前验证结果、里程碑验收门槛 | 所有贡献者 |
 | [status.md](status.md) | 当前工作区快照：已验证、已编码未验证、缺失与阻塞项 | 所有贡献者 |
 | [technical/module-design.md](technical/module-design.md) | 逐模块技术方案：算法、不变量、失败模式、测试点 | 实现者、评审者 |
-| [technical/capability-spec.md](technical/capability-spec.md) | 76 个 Capability 的逐项规格（含 audio/script 两组） | 实现者、Agent 集成者 |
+| [technical/capability-spec.md](technical/capability-spec.md) | 80 个已注册 Capability 与规划扩充能力的逐项规格 | 实现者、Agent 集成者 |
 | [technical/protocols.md](technical/protocols.md) | JSON-RPC、Schema 文档、场景快照、错误与事件的线格式 | 工具链开发者 |
-| [technical/implementation-plan.md](technical/implementation-plan.md) | 从当前不可编译状态恢复到可验证状态的分阶段计划与门槛 | 实现者、评审者 |
+| [technical/implementation-plan.md](technical/implementation-plan.md) | 2026-12-15 历史恢复计划与已关闭不一致清单（D-01…D-10） | 实现者、评审者 |
 | [tradeoffs.md](tradeoffs.md) | 38 项关键设计的取舍台账：为什么这样选、好处、弊端、备选对比、适用边界、推翻信号 | 所有贡献者、评审者 |
 | [evolution.md](evolution.md) | 如何讨论、实验、修订和推翻既有设计；变更分级与复审触发器 | 所有贡献者 |
-| [adr/](adr/README.md) | 关键架构决策记录 | 评审者、长期维护者 |
+| [architecture-review-followup.md](architecture-review-followup.md) | 2026-12-16 架构自省定稿后的代码对齐路线图与验收门槛 | 评审者、实现者 |
+| [adr/](adr/README.md) | 关键架构决策记录（ADR-0001…0006） | 评审者、长期维护者 |
+
+受控模拟、统一七阶段帧管线与异步闭环已定稿于 [ADR-0005](adr/0005-agent-verification.md)，安全边界与 M6 扩展规范已定稿于 [ADR-0006](adr/0006-security-boundaries-and-extension-layers.md)；当前仓库代码实况与未对齐差距仍以 [status.md](status.md) 为准。
 
 ## 状态用语
 
