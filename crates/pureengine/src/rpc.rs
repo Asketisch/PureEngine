@@ -39,6 +39,7 @@ use crate::{
 pub enum Pending {
     Screenshot {
         id: Option<RequestId>,
+        op_id: String,
         path: PathBuf,
         ascii: bool,
         started: Instant,
@@ -46,10 +47,15 @@ pub enum Pending {
         for_exit: bool,
     },
     /// `app.step`: done once the requested frames have run.
-    Step { id: Option<RequestId> },
+    Step {
+        id: Option<RequestId>,
+        op_id: String,
+        started: Instant,
+    },
     /// `asset.load`: waiting for the asset and everything it depends on.
     Load {
         id: Option<RequestId>,
+        op_id: String,
         path: String,
         asset_type: String,
         handle: UntypedHandle,
@@ -58,6 +64,7 @@ pub enum Pending {
     /// `scene.spawn`: waiting for a glTF / `.scn.ron` scene, then spawning it.
     Scene {
         id: Option<RequestId>,
+        op_id: String,
         path: String,
         handle: Handle<WorldAsset>,
         transform: Option<Value>,
@@ -67,10 +74,20 @@ pub enum Pending {
 }
 
 impl Pending {
+    /// The operation id carried by the accepted envelope (`op-<session_id>-<seq>`).
+    pub fn op_id(&self) -> &str {
+        match self {
+            Self::Screenshot { op_id, .. }
+            | Self::Step { op_id, .. }
+            | Self::Load { op_id, .. }
+            | Self::Scene { op_id, .. } => op_id,
+        }
+    }
+
     pub fn id(&self) -> Option<&RequestId> {
         match self {
             Self::Screenshot { id, .. }
-            | Self::Step { id }
+            | Self::Step { id, .. }
             | Self::Load { id, .. }
             | Self::Scene { id, .. } => id.as_ref(),
         }
@@ -112,14 +129,54 @@ pub fn pump(ctx: &mut EngineCtx) {
         .unwrap_or_default();
     ctx.session().wire_inbox.extend(incoming);
 
+    // Phase-1 bypass: read-only diagnostics and operation.* run even while pending.
+    let mut bypassed: Vec<pure_spec::rpc::Request> = Vec::new();
+    {
+        let mut keep = Vec::new();
+        for req in ctx.session().wire_inbox.drain(..) {
+            let is_bypass = matches!(&req, RpcInput::Request(r) if is_bypass_method(&r.method));
+            if is_bypass {
+                bypassed.push(match req {
+                    RpcInput::Request(r) => r,
+                    _ => unreachable!(),
+                });
+            } else {
+                keep.push(req);
+            }
+        }
+        ctx.session().wire_inbox.extend(keep);
+        for req in bypassed {
+            let id = req.id.clone();
+            let outcome = serve(ctx, &req);
+            if let Outcome::Done(result) = outcome
+                && !req.is_notification()
+            {
+                reply(ctx, id, result);
+            }
+            // A bypass that went pending (shouldn't: diagnostics are instant) is queued back.
+            if ctx.session().pending.is_some() {
+                ctx.session().wire_inbox.push_front(RpcInput::Request(req));
+                break;
+            }
+        }
+    }
     if let Some(pending) = ctx.session().pending.clone() {
+        let op_id = pending.op_id().to_string();
+        let capability = pending_capability(&pending);
         match advance(ctx, &pending) {
-            Progress::Done(value) => {
+            Progress::Done(mut value) => {
+                record_pending_wait(ctx, &pending);
                 ctx.session().pending = None;
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("op_id".to_string(), json!(op_id));
+                }
+                notify_terminal(ctx, &op_id, capability, Some(&value), None);
                 reply(ctx, pending.id().cloned(), Ok(value));
             }
             Progress::Failed(err) => {
+                record_pending_wait(ctx, &pending);
                 ctx.session().pending = None;
+                notify_terminal(ctx, &op_id, capability, None, Some(&err));
                 reply(ctx, pending.id().cloned(), Err(err));
             }
             Progress::Waiting => return,
@@ -224,6 +281,65 @@ fn serve(ctx: &mut EngineCtx, request: &Request) -> Outcome {
     Outcome::Done(result)
 }
 
+/// Terminal notification: only script/direct frontends get `operation_completed`
+/// (emitted as an engine event); RPC/CLI receive the terminal response itself and
+/// must not see extra lines on the wire (protocol order stays 1:1).
+fn notify_terminal(
+    ctx: &mut EngineCtx,
+    op_id: &str,
+    capability: &str,
+    result: Option<&Value>,
+    err: Option<&EngineError>,
+) {
+    if !ctx.session().pending_notify {
+        return;
+    }
+    ctx.session().pending_notify = false;
+    let mut payload = json!({
+        "op_id": op_id,
+        "capability": capability,
+        "status": if result.is_some() { "succeeded" } else { "failed" },
+    });
+    if let Some(v) = result {
+        payload["result"] = v.clone();
+    }
+    if let Some(e) = err {
+        payload["error"] = e.to_value();
+    }
+    let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, "operation_completed", payload));
+}
+
+pub fn is_bypass_method(method: &str) -> bool {
+    // Only operation.* bypass: strict request ordering is preserved for all
+    // other methods (parse errors and pings stay behind an earlier pending).
+    matches!(method, "operation.status" | "operation.cancel")
+}
+pub fn pending_capability(p: &Pending) -> &'static str {
+    match p {
+        Pending::Screenshot { .. } => "app.screenshot",
+        Pending::Step { .. } => "app.step",
+        Pending::Load { .. } => "asset.load",
+        Pending::Scene { .. } => "scene.spawn",
+    }
+}
+fn pending_started(p: &Pending) -> Instant {
+    match p {
+        Pending::Screenshot { started, .. }
+        | Pending::Load { started, .. }
+        | Pending::Scene { started, .. }
+        | Pending::Step { started, .. } => *started,
+    }
+}
+fn record_pending_wait(ctx: &mut EngineCtx, pending: &Pending) {
+    let ms = pending_started(pending).elapsed().as_millis() as u64;
+    let cap = pending_capability(pending);
+    let s = ctx.session();
+    s.stats.pending_wait_ms_total += ms;
+    *s.stats
+        .pending_by_capability
+        .entry(cap.to_string())
+        .or_default() += ms;
+}
 fn advance(ctx: &mut EngineCtx, pending: &Pending) -> Progress {
     match pending {
         Pending::Screenshot {
@@ -260,7 +376,9 @@ fn advance(ctx: &mut EngineCtx, pending: &Pending) -> Progress {
             if *for_exit {
                 ctx.session().exit_screenshot_done = true;
             }
-            match screenshot::complete(capture.image, path, *ascii) {
+            let cap_sid = capture.session_id.clone();
+            let cap_rev = capture.world_rev;
+            match screenshot::complete_rev(capture.image, path, *ascii, cap_sid, cap_rev) {
                 Ok(value) => {
                     let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, "screenshot", value.clone()));
                     Progress::Done(value)

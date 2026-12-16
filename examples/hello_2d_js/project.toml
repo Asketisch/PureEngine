@@ -13,7 +13,7 @@ resizable = true
 vsync = true
 
 [permissions]
-grants = []
+grants = ["input.inject"]
 
 [scripts]
 entries = []

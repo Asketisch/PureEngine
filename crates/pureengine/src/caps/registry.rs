@@ -288,7 +288,9 @@ pub fn category(type_path: &str) -> &'static str {
 
 /// Types that are implementation detail: left out of listings and of `world.get` unless
 /// `all: true` is passed.
-pub const HIDDEN: &[&str] = &[
+pub const INTERNAL_COMPONENTS: &[&str] = &[
+    "EngineOwned",
+    "ScriptOwned",
     "VisibilityClass",
     "InheritedVisibility",
     "ViewVisibility",
@@ -313,8 +315,9 @@ pub const HIDDEN: &[&str] = &[
 ];
 
 pub fn is_hidden(name: &str) -> bool {
-    HIDDEN.contains(&name)
+    INTERNAL_COMPONENTS.contains(&name)
 }
+pub use INTERNAL_COMPONENTS as HIDDEN;
 
 fn summary_for(entry: &TypeEntry) -> String {
     featured(&entry.name)
@@ -331,10 +334,7 @@ fn components(ctx: &mut EngineCtx, params: ComponentsParams) -> Result<Component
         .filter(|entry| params.kind.accepts(entry.kind))
         .filter(|entry| !params.featured || featured(&entry.name).is_some())
         // Implementation detail only shows up when it is searched for by name.
-        .filter(|entry| {
-            needle.is_some()
-                || (!is_hidden(&entry.name) && !entry.type_path.starts_with("pureengine::"))
-        })
+        .filter(|entry| needle.is_some() || !is_hidden(&entry.name))
         .filter(|entry| {
             needle.as_ref().is_none_or(|n| {
                 entry.name.to_ascii_lowercase().contains(n)

@@ -8,6 +8,7 @@ use pure_spec::{json, registry::Danger};
 use crate::{
     ctx::EngineCtx,
     log_buffer::{LogEntry, LogLevel},
+    project::permission,
 };
 
 use super::{OkResult, Result, ok};
@@ -106,5 +107,6 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
 
     registry
         .capability::<(), Cleared>("log.clear", "Empty the log buffer")
+        .permission(permission::ENGINE_CONTROL)
         .handler(clear);
 }

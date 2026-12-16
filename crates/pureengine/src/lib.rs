@@ -25,6 +25,7 @@ pub mod engine;
 pub mod entity_id;
 pub mod events;
 pub mod log_buffer;
+pub mod path_guard;
 pub mod project;
 pub mod reflect_json;
 pub mod rpc;

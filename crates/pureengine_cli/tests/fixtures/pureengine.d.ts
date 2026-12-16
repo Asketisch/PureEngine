@@ -12,6 +12,7 @@ interface Engine {
   audio: EngineGroup_audio;
   collision: EngineGroup_collision;
   input: EngineGroup_input;
+  operation: EngineGroup_operation;
   registry: EngineGroup_registry;
   render: EngineGroup_render;
   scene: EngineGroup_scene;
@@ -29,7 +30,7 @@ interface Paused { paused: boolean; stepping: number; }
 interface QuitParams { code?: number; }
 interface ScreenshotParams { path?: string | null; ascii?: boolean; }
 interface SetWindowParams { title?: string | null; width?: number | null; height?: number | null; visible?: boolean | null; }
-interface Stats { frame: number; fps: number; delta_secs: number; paused: boolean; entities: number; capability_calls: number; capability_errors: number; scripts: number; script_errors: number; runtime_assets: number; log_entries: number; }
+interface Stats { frame: number; fps: number; delta_secs: number; paused: boolean; entities: number; capability_calls: number; capability_errors: number; scripts: number; script_errors: number; runtime_assets: number; log_entries: number; pending_wait_ms_total: number; pending_by_capability: Record<string, unknown>; world_rev: number; sim_step: number; session_id: string; }
 interface StepParams { frames?: number; dt?: number | null; }
 interface CreateMaterial2dParams { color?: string | [number, number, number] | [number, number, number, number]; texture?: string | null; }
 interface CreatedMaterial { ref: string; asset_type: string; }
@@ -43,6 +44,7 @@ interface InspectParams { ref: string; }
 interface RuntimeEntry { ref: string; asset_type: string; }
 interface ListResult { runtime: RuntimeEntry[]; count: number; }
 interface LoadParams { path: string; }
+interface ReleaseParams { ref: string; force?: boolean; }
 interface AssetState { ref: string; state: string; asset_type?: string | null; }
 interface StatusParams { assets?: string[]; }
 interface StatusResult { ready: boolean; assets: AssetState[]; }
@@ -66,6 +68,8 @@ interface Tail { entries: LogEntry[]; dropped: number; }
 type LogLevel = "trace" | "debug" | "info" | "warn" | "error";
 interface TailParams { limit?: number; min_level?: LogLevel | null; filter?: string | null; }
 interface WriteParams { level?: LogLevel | null; message: string; }
+interface CancelParams { op_id?: string | null; }
+interface OpStatus { status: string; capability?: string | null; op_id?: string | null; }
 type KindFilter = "component" | "resource" | "message" | "everything";
 interface TypeSummary { name: string; type_path: string; kind: string; category: string; summary: string; featured: boolean; fields: string[]; }
 interface ComponentsParams { search?: string | null; featured?: boolean; kind?: KindFilter; limit?: number; offset?: number; }
@@ -100,14 +104,14 @@ interface CallParams { capability: string; params?: unknown; }
 interface CapabilitySummary { name: string; group: string; summary: string; danger: Danger; stability: Stability; requires?: string | null; permission?: string | null; positional?: string | null; }
 type Danger = "read_only" | "mutating" | "destructive" | "external";
 type Stability = "stable" | "experimental";
-interface CapabilitySpec { name: string; group: string; summary: string; description: string; params?: unknown; result: unknown; examples?: Example[]; errors?: ErrorCode[]; danger: Danger; stability: Stability; permission?: string | null; requires?: string | null; positional?: string | null; }
+interface CapabilitySpec { name: string; group: string; summary: string; description: string; params?: unknown; result: unknown; examples?: Example[]; errors?: ErrorCode[]; danger: Danger; stability: Stability; permission?: string | null; control_plane_only?: boolean; requires?: string | null; positional?: string | null; }
 interface Example { title: string; params: unknown; description?: string | null; }
-type ErrorCode = "INVALID_PARAMS" | "UNKNOWN_CAPABILITY" | "NOT_FOUND" | "STALE_ENTITY" | "INVALID_STATE" | "PERMISSION_DENIED" | "UNSUPPORTED" | "SCRIPT_ERROR" | "TIMEOUT" | "IO" | "RENDER" | "INTERNAL";
+type ErrorCode = "INVALID_PARAMS" | "UNKNOWN_CAPABILITY" | "NOT_FOUND" | "STALE_ENTITY" | "INVALID_STATE" | "PERMISSION_DENIED" | "UNSUPPORTED" | "SCRIPT_ERROR" | "TIMEOUT" | "IO" | "RENDER" | "INTERNAL" | "QUOTA_EXCEEDED";
 interface CapabilitiesParams { group?: string | null; search?: string | null; verbose?: boolean; }
 interface CapabilitiesResult { count: number; groups: Record<string, unknown>; capabilities: CapabilitySummary[]; next_steps: string[]; details?: Record<string, unknown>; }
 interface DescribeResult { capability: CapabilitySpec; errors: Record<string, unknown>; related: string[]; }
 interface PingResult { pong: boolean; frame: number; engine: string; bevy: string; mode: string; }
-interface TimeInfo { frame: number; delta_secs: number; elapsed_secs: number; real_secs: number; fps: number; paused: boolean; stepping: boolean; steps_remaining: number; time_scale: number; max_delta: number; fixed_delta: number; }
+interface TimeInfo { frame: number; delta_secs: number; elapsed_secs: number; real_secs: number; fps: number; paused: boolean; stepping: boolean; steps_remaining: number; time_scale: number; max_delta: number; fixed_delta: number; session_id: string; sim_step: number; world_rev: number; }
 interface FixedDeltaParams { secs: number; }
 interface FixedDelta { fixed_delta: number; note: string; }
 interface MaxDelta { max_delta: number; }
@@ -117,6 +121,7 @@ interface ButtonParams { text: string; position: number[]; size: number[]; font_
 interface ButtonResult { entity: string; text_entity: string; }
 interface LabelParams { text: string; position: number[]; font_size?: number; color?: string | [number, number, number] | [number, number, number, number]; camera?: EntityRef | null; }
 interface LabelResult { entity: string; }
+interface BatchParams { ops: unknown[]; }
 interface ClearParams { except?: EntityRef[]; }
 interface Despawned { despawned: number; }
 interface CountParams { with?: string[]; without?: string[]; }
@@ -128,6 +133,7 @@ interface EntitiesResult { count: number; entities: EntityRow[]; }
 interface GetParams { entity: EntityRef; components?: string[]; all?: boolean; }
 interface EntityData { entity: string; components: Components; missing?: string[]; }
 interface ResourceData { name: string; value: unknown; }
+interface ObserveParams { entities?: EntityRef[]; components?: string[]; expected_world_rev?: number | null; expected_session_id?: string | null; }
 interface QueryRow { entity: string; name?: string | null; components: Components; }
 interface QueryParams { with?: string[]; without?: string[]; components?: string[]; name?: string | null; limit?: number; offset?: number; }
 interface QueryResult { count: number; matches: QueryRow[]; }
@@ -259,6 +265,7 @@ interface Components {
   "PointerPressState"?: PointerPressState;
   "Popover"?: Popover;
   "Projection"?: Projection;
+  "PureCollider2d"?: PureCollider2d;
   "RectLight"?: RectLight;
   "RelativeCursorPosition"?: RelativeCursorPosition;
   "RenderTarget"?: RenderTarget;
@@ -762,6 +769,10 @@ interface Popover {
   window_margin?: number;
 }
 type Projection = { "Perspective": unknown } | { "Orthographic": unknown } | { "Custom": unknown };
+interface PureCollider2d {
+  size?: unknown;
+  offset?: unknown;
+}
 interface RectLight {
   color?: string | [number, number, number] | [number, number, number, number];
   intensity?: number;
@@ -1074,6 +1085,7 @@ interface EngineGroup_asset {
   inspect(params: InspectParams): unknown; // What a reference is: a file (and whether it exists) or a runtime asset
   list(params?: Record<string, never>): ListResult; // Assets created at runtime with their `runtime:` keys
   load(params: LoadParams): unknown; // Load a file asset and wait until it and its dependencies are ready
+  release(params: ReleaseParams): unknown; // Release a runtime asset and reclaim quota
   status(params?: StatusParams): StatusResult; // Load state of asset paths or `runtime:` keys
 }
 interface EngineGroup_audio {
@@ -1101,6 +1113,10 @@ interface EngineGroup_log {
   errors(params?: Record<string, never>): Tail; // Read only warnings and errors
   tail(params?: TailParams): Tail; // Read recent engine and script log entries
   write(params: WriteParams): OkResult; // Add an entry to the log
+}
+interface EngineGroup_operation {
+  cancel(params?: CancelParams): unknown; // Cancel the pending operation
+  status(params?: CancelParams): OpStatus; // Status of the pending operation (control bypass)
 }
 interface EngineGroup_registry {
   components(params?: ComponentsParams): ComponentsResult; // List component/resource types with names, fields and summaries
@@ -1149,12 +1165,14 @@ interface EngineGroup_ui {
   label(params: LabelParams): LabelResult; // Create a screen-space text label
 }
 interface EngineGroup_world {
+  batch(params: BatchParams): unknown; // Apply spawn/set/remove/despawn/reparent ops as one batch ($i placeholders refer to earlier spawns)
   clear(params?: ClearParams): Despawned; // Delete every entity the agent created
   count(params?: CountParams): Counted; // Count entities matching a component filter
   despawn(params: DespawnParams): Despawned; // Delete an entity, optionally with all its descendants
   entities(params?: EntitiesParams): EntitiesResult; // List entities with name, parent, children and component names
   get(params: GetParams): EntityData; // Read components of one entity as JSON
   get_resource(params: DescribeTypeParams): ResourceData; // Read a global resource as JSON
+  observe(params?: ObserveParams): unknown; // Read entities+components at the current world revision (expected_world_rev/session_id checked)
   query(params?: QueryParams): QueryResult; // Find entities by the components they have
   remove(params: RemoveParams): Removed; // Remove components from an entity
   reparent(params: ReparentParams): EntityRow; // Attach an entity to another parent, or detach it

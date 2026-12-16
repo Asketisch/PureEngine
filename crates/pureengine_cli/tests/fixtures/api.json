@@ -1,0 +1,6046 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PureEngine capability registry",
+  "capabilities": [
+    {
+      "name": "app.info",
+      "group": "app",
+      "summary": "Engine, Bevy and project versions, frame, mode, window and renderer",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AppInfo",
+        "type": "object",
+        "properties": {
+          "engine": {
+            "type": "string"
+          },
+          "bevy": {
+            "type": "string"
+          },
+          "mode": {
+            "description": "`windowed`, `headless` or `no_render`.",
+            "type": "string"
+          },
+          "frame": {
+            "description": "Frames run so far.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "uptime_secs": {
+            "type": "number",
+            "format": "double"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "stepping": {
+            "description": "Frames still to advance while paused (`app.step`).",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProjectInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "languages": {
+            "description": "Script languages available in this build.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scripts": {
+            "description": "Number of loaded scripts.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "capabilities": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WindowInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "renderer": {
+            "description": "`null` until the renderer is up.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RendererInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "engine",
+          "bevy",
+          "mode",
+          "frame",
+          "uptime_secs",
+          "paused",
+          "stepping",
+          "languages",
+          "scripts",
+          "capabilities"
+        ],
+        "$defs": {
+          "ProjectInfo": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "root": {
+                "description": "Directory containing `project.toml`.",
+                "type": "string"
+              },
+              "entry": {
+                "type": "string"
+              },
+              "dimension": {
+                "description": "`\"2d\"` or `\"3d\"` as declared in the manifest.",
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "root",
+              "entry",
+              "dimension",
+              "version"
+            ]
+          },
+          "WindowInfo": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "width": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "height": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "resizable": {
+                "type": "boolean"
+              },
+              "visible": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "title",
+              "width",
+              "height",
+              "resizable",
+              "visible"
+            ]
+          },
+          "RendererInfo": {
+            "type": "object",
+            "properties": {
+              "adapter": {
+                "description": "GPU name, e.g. `Apple M2`.",
+                "type": "string"
+              },
+              "backend": {
+                "description": "`Metal`, `Vulkan`, `Gl`, ...",
+                "type": "string"
+              },
+              "device_type": {
+                "description": "`DiscreteGpu`, `IntegratedGpu`, `Cpu`, ...",
+                "type": "string"
+              }
+            },
+            "required": [
+              "adapter",
+              "backend",
+              "device_type"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "app.pause",
+      "group": "app",
+      "summary": "Freeze game time; rendering and RPC continue",
+      "description": "While paused, `update` is not delivered to scripts and nothing moves. Use `app.step` to advance frames one by one.",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Paused",
+        "type": "object",
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          },
+          "stepping": {
+            "description": "Frames still queued by `app.step`.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "paused",
+          "stepping"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "app.quit",
+      "group": "app",
+      "summary": "Exit the process at the end of this frame",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "QuitParams",
+        "type": "object",
+        "properties": {
+          "code": {
+            "description": "Process exit code (0..=255; out-of-range values are rejected, never truncated).",
+            "type": "integer",
+            "format": "int32",
+            "default": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "destructive",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "app.resume",
+      "group": "app",
+      "summary": "Resume game time after `app.pause` / `app.step`",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Paused",
+        "type": "object",
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          },
+          "stepping": {
+            "description": "Frames still queued by `app.step`.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "paused",
+          "stepping"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "app.screenshot",
+      "group": "app",
+      "summary": "Capture the frame to a PNG and get a text preview",
+      "description": "Two-stage: the immediate result is {status:pending, path}; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview and dominant colors). Direct in-process calls receive only the placeholder.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ScreenshotParams",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "Where to write the PNG. Default: `.pure/screenshots/<frame>.png` under the project.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "ascii": {
+            "description": "Include a text preview (`ascii` and `colors`) in the result.",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "with preview",
+          "params": {
+            "path": "shots/frame.png"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "fs.write",
+      "requires": "render"
+    },
+    {
+      "name": "app.set_window",
+      "group": "app",
+      "summary": "Change the window title, size or visibility",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SetWindowParams",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "visible": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "WindowInfo",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "resizable": {
+            "type": "boolean"
+          },
+          "visible": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "title",
+          "width",
+          "height",
+          "resizable",
+          "visible"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control",
+      "requires": "window"
+    },
+    {
+      "name": "app.stats",
+      "group": "app",
+      "summary": "Frame rate, entity count, capability call counters and script health",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Stats",
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "fps": {
+            "description": "Frames per second (wall-clock exponential moving average).",
+            "type": "number",
+            "format": "double"
+          },
+          "delta_secs": {
+            "description": "Game-time delta of the last frame, in seconds.",
+            "type": "number",
+            "format": "double"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "entities": {
+            "description": "Live entities.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "capability_calls": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "capability_errors": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "scripts": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "script_errors": {
+            "description": "Distinct script errors recorded this run.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "runtime_assets": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "log_entries": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "pending_wait_ms_total": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "pending_by_capability": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "world_rev": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "sim_step": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "session_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "frame",
+          "fps",
+          "delta_secs",
+          "paused",
+          "entities",
+          "capability_calls",
+          "capability_errors",
+          "scripts",
+          "script_errors",
+          "runtime_assets",
+          "log_entries",
+          "pending_wait_ms_total",
+          "pending_by_capability",
+          "world_rev",
+          "sim_step",
+          "session_id"
+        ]
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "app.step",
+      "group": "app",
+      "summary": "Advance N frames with a fixed delta while paused (deterministic)",
+      "description": "Pauses first if needed. The response arrives after the last frame with the result of `time.info`.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "StepParams",
+        "type": "object",
+        "properties": {
+          "frames": {
+            "description": "How many frames to advance with a fixed delta. The app holds (paused) afterwards.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "default": 1
+          },
+          "dt": {
+            "description": "Delta of each step in seconds (default: the project's `fixed_delta`). Also becomes\nthe fixed timestep.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "ten deterministic frames",
+          "params": {
+            "frames": 10
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "app.window",
+      "group": "app",
+      "summary": "Current window title, size and flags",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "WindowInfo",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "resizable": {
+            "type": "boolean"
+          },
+          "visible": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "title",
+          "width",
+          "height",
+          "resizable",
+          "visible"
+        ]
+      },
+      "danger": "read_only",
+      "stability": "stable",
+      "requires": "window"
+    },
+    {
+      "name": "asset.create_material_2d",
+      "group": "asset",
+      "summary": "Make a 2D material (color, optional texture)",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CreateMaterial2dParams",
+        "type": "object",
+        "properties": {
+          "color": {
+            "description": "Tint of the mesh or texture.",
+            "default": null
+          },
+          "texture": {
+            "description": "Texture (asset path or `runtime:` key) multiplied with the color.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CreatedMaterial",
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "asset_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "asset_type"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "asset.create_material_3d",
+      "group": "asset",
+      "summary": "Make a PBR material from `StandardMaterial` fields",
+      "description": "Fields are `StandardMaterial`'s own, passed FLAT (no wrapping `fields` object): `registry.describe { \"name\": \"StandardMaterial\" }` lists them; unknown fields are rejected with suggestions. The key goes into `MeshMaterial3d<StandardMaterial>`.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CreateMaterial3dParams",
+        "description": "The fields are `StandardMaterial`'s own: `base_color`, `emissive`, `metallic`,\n`roughness`, `unlit`, `alpha_mode`, `double_sided`, ... — `registry.describe` with that\nname lists them all.\n\nContract (D-09): parameters are a *flattened* `StandardMaterial` field map — there\nis no wrapping `fields` object, so a stray wrapper key surfaces as an unknown-field\nerror from the codec (with suggestions), not silently ignored. `deny_unknown_fields`\ncannot apply to a flattened map; unknown-field rejection happens in `build_typed`.",
+        "type": "object",
+        "additionalProperties": true
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CreatedMaterial",
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "asset_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "asset_type"
+        ]
+      },
+      "examples": [
+        {
+          "title": "matte red",
+          "params": {
+            "base_color": "#ff0000",
+            "perceptual_roughness": 0.9
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "asset.create_mesh",
+      "group": "asset",
+      "summary": "Make a primitive mesh and get its `runtime:` key",
+      "description": "Use the key as the `Mesh3d` / `Mesh2d` component. Scale and position come from `Transform`.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CreateMeshParams",
+        "type": "object",
+        "properties": {
+          "shape": {
+            "description": "`cube`, `plane`, `sphere`, `circle`, `ellipse`, `rectangle`, `regular_polygon`,\n`cylinder`, `cone`, `torus` or `capsule`.",
+            "type": "string"
+          },
+          "size": {
+            "description": "Edge of a cube, or side of a plane. Default 1.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          },
+          "radius": {
+            "description": "Radius of spheres, circles, cylinders, cones, capsules and polygons. Default 0.5.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          },
+          "half_width": {
+            "description": "Half-width of ellipses and rectangles. Default 0.5.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          },
+          "half_height": {
+            "description": "Half-height of ellipses and rectangles. Default 0.5.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          },
+          "height": {
+            "description": "Height of cylinders, cones and capsules. Default 1.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          },
+          "tube_radius": {
+            "description": "Tube radius of a torus. Default 0.25.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          },
+          "sides": {
+            "description": "Sides of a regular polygon. Default 32.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "default": 32
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "shape"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CreatedMesh",
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "shape": {
+            "type": "string"
+          },
+          "vertices": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "indices": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "ref",
+          "shape",
+          "vertices",
+          "indices"
+        ]
+      },
+      "examples": [
+        {
+          "title": "a unit cube",
+          "params": {
+            "shape": "cube"
+          }
+        },
+        {
+          "title": "a ball",
+          "params": {
+            "shape": "sphere",
+            "radius": 0.5
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "asset.create_texture",
+      "group": "asset",
+      "summary": "Make a solid-color texture and get its `runtime:` key",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CreateTextureParams",
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "color": {
+            "description": "Fill color. Default white; tint it with the sprite's or material's color.",
+            "default": "#ffffff"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "width",
+          "height"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "white 64x64",
+          "params": {
+            "width": 64,
+            "height": 64
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "asset.files",
+      "group": "asset",
+      "summary": "List asset files under the project's assets folder",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "FilesParams",
+        "type": "object",
+        "properties": {
+          "extension": {
+            "description": "Only files with this extension (`png`, `glb`, ...), without the dot.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "search": {
+            "description": "Only paths containing this text (case-insensitive).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "limit": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 500
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "FilesResult",
+        "type": "object",
+        "properties": {
+          "root": {
+            "description": "The folder the paths are relative to.",
+            "type": "string"
+          },
+          "count": {
+            "description": "Matches before `limit`/`offset`.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "files": {
+            "description": "Paths relative to the asset root, with `/` separators.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "root",
+          "count",
+          "files"
+        ]
+      },
+      "examples": [
+        {
+          "title": "textures",
+          "params": {
+            "extension": "png"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable",
+      "permission": "fs.read"
+    },
+    {
+      "name": "asset.inspect",
+      "group": "asset",
+      "summary": "What a reference is: a file (and whether it exists) or a runtime asset",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "InspectParams",
+        "type": "object",
+        "properties": {
+          "ref": {
+            "description": "Asset path or `runtime:` key.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ref"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "read_only",
+      "stability": "stable",
+      "permission": "fs.read",
+      "positional": "ref"
+    },
+    {
+      "name": "asset.list",
+      "group": "asset",
+      "summary": "Assets created at runtime with their `runtime:` keys",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ListResult",
+        "type": "object",
+        "properties": {
+          "runtime": {
+            "description": "Assets created in memory during this run.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RuntimeEntry"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "runtime",
+          "count"
+        ],
+        "$defs": {
+          "RuntimeEntry": {
+            "type": "object",
+            "properties": {
+              "ref": {
+                "type": "string"
+              },
+              "asset_type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref",
+              "asset_type"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "asset.load",
+      "group": "asset",
+      "summary": "Load a file asset and wait until it and its dependencies are ready",
+      "description": "Returns `{ \"path\", \"loaded\": true, \"asset_type\" }` when done, or `NOT_FOUND` when the loader failed (the loader's message is in `log.errors`).",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "LoadParams",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "Asset path relative to the project's `assets` folder, e.g. `sprites/player.png`.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "a sprite sheet",
+          "params": {
+            "path": "sprites/player.png"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "fs.read",
+      "requires": "assets"
+    },
+    {
+      "name": "asset.release",
+      "group": "asset",
+      "summary": "Release a runtime asset and reclaim quota",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ReleaseParams",
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "force": {
+            "description": "Accepted for spec compatibility; release only unregisters the runtime\nkey (live handles keep working until their assets are dropped).",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ref"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "drop a mesh",
+          "params": {
+            "ref": "runtime:mesh/1"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "asset.status",
+      "group": "asset",
+      "summary": "Load state of asset paths or `runtime:` keys",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "StatusParams",
+        "type": "object",
+        "properties": {
+          "assets": {
+            "description": "Asset paths or `runtime:` keys to look up. Empty: report the asset system itself.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "StatusResult",
+        "type": "object",
+        "properties": {
+          "ready": {
+            "description": "`ready` once nothing is loading anymore.",
+            "type": "boolean"
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/AssetState"
+            }
+          }
+        },
+        "required": [
+          "ready",
+          "assets"
+        ],
+        "$defs": {
+          "AssetState": {
+            "type": "object",
+            "properties": {
+              "ref": {
+                "type": "string"
+              },
+              "state": {
+                "description": "`loaded`, `loading`, `not_loaded`, `not_requested` (never asked for) or `failed`.",
+                "type": "string"
+              },
+              "asset_type": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "ref",
+              "state"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "audio.list",
+      "group": "audio",
+      "summary": "Sounds currently playing, paused or starting",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ListResult",
+        "type": "object",
+        "properties": {
+          "playing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Playing"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "playing",
+          "count"
+        ],
+        "$defs": {
+          "Playing": {
+            "type": "object",
+            "properties": {
+              "entity": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "description": "`playing`, `paused` or `starting`.",
+                "type": "string"
+              },
+              "volume": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "speed": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              }
+            },
+            "required": [
+              "entity",
+              "state"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable",
+      "requires": "audio"
+    },
+    {
+      "name": "audio.pause",
+      "group": "audio",
+      "summary": "Pause a playing sound",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EntityParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "audio.write",
+      "requires": "audio"
+    },
+    {
+      "name": "audio.play",
+      "group": "audio",
+      "summary": "Play a sound file on an entity",
+      "description": "Starts on a fresh entity by default, or on the given one. The result names the entity; `audio.list` shows playback state.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "PlayParams",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "Sound file relative to the assets folder (`.ogg`, `.wav`, `.mp3`, `.flac`, ...).",
+            "type": "string"
+          },
+          "entity": {
+            "description": "Entity to attach the player to. Default: a fresh entity.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loop": {
+            "description": "Loop the sound forever.",
+            "type": "boolean",
+            "default": false
+          },
+          "volume": {
+            "description": "Starting volume, linear (`1.0` is the clip's own level).",
+            "type": "number",
+            "format": "double",
+            "default": 1.0
+          },
+          "speed": {
+            "description": "Playback speed.",
+            "type": "number",
+            "format": "double",
+            "default": 1.0
+          },
+          "paused": {
+            "description": "Start paused (prepare now, hear it later with `audio.resume`).",
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "description": "Name for the fresh entity when no `entity` is given.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "audio.write",
+      "requires": "audio"
+    },
+    {
+      "name": "audio.resume",
+      "group": "audio",
+      "summary": "Resume a paused sound",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EntityParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "audio.write",
+      "requires": "audio"
+    },
+    {
+      "name": "audio.set_volume",
+      "group": "audio",
+      "summary": "Set the volume of a playing sound",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SetVolumeParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "volume": {
+            "description": "Linear volume (`1.0` is the clip's own level).",
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity",
+          "volume"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "audio.write",
+      "requires": "audio"
+    },
+    {
+      "name": "audio.stop",
+      "group": "audio",
+      "summary": "Stop a sound and remove its player",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EntityParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "audio.write",
+      "requires": "audio"
+    },
+    {
+      "name": "collision.overlap_2d",
+      "group": "collision",
+      "summary": "Find overlapping 2D collider rectangles",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "OverlapParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "with": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "without": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "OverlapResult",
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "entities"
+        ]
+      },
+      "examples": [
+        {
+          "title": "find overlaps",
+          "params": {
+            "entity": "1v0"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "input.key",
+      "group": "input",
+      "summary": "Press or release a key",
+      "description": "Scripts get `key_down` / `key_up` as if a player typed it.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "KeyParams",
+        "type": "object",
+        "properties": {
+          "key": {
+            "description": "Key code such as `KeyW`, `Space`, `ShiftLeft`, `Escape`. `input.key_codes` lists them.",
+            "type": "string"
+          },
+          "down": {
+            "description": "`true` to press (default), `false` to release.",
+            "type": "boolean",
+            "default": true
+          },
+          "text": {
+            "description": "Text the key produces; derived from the key code for letters, digits and a few\npunctuation keys when left out.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "jump",
+          "params": {
+            "key": "Space"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "input.inject"
+    },
+    {
+      "name": "input.key_codes",
+      "group": "input",
+      "summary": "List the key codes `input.key` accepts",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "input.mouse_button",
+      "group": "input",
+      "summary": "Press or release a mouse button",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "MouseButtonParams",
+        "type": "object",
+        "properties": {
+          "button": {
+            "description": "`Left`, `Right`, `Middle`, `Back`, `Forward` or `Other(u8)`-style codes.",
+            "type": "string"
+          },
+          "down": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "button"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "click",
+          "params": {
+            "button": "Left"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "input.inject"
+    },
+    {
+      "name": "input.mouse_move",
+      "group": "input",
+      "summary": "Move the cursor",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "MouseMoveParams",
+        "type": "object",
+        "properties": {
+          "x": {
+            "description": "Cursor position in logical pixels, origin at the top-left.",
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          },
+          "delta": {
+            "description": "Motion since the last position; defaults to the distance to `[0, 0]`.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "x",
+          "y"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "input.inject"
+    },
+    {
+      "name": "input.mouse_wheel",
+      "group": "input",
+      "summary": "Scroll the mouse wheel",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "MouseWheelParams",
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number",
+            "format": "double",
+            "default": 0.0
+          },
+          "y": {
+            "type": "number",
+            "format": "double",
+            "default": 0.0
+          },
+          "unit": {
+            "description": "`Pixel` or `Line`.",
+            "type": "string",
+            "default": "Pixel"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "input.inject"
+    },
+    {
+      "name": "input.release_all",
+      "group": "input",
+      "summary": "Release every key and mouse button",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "OkResult",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "input.inject"
+    },
+    {
+      "name": "input.state",
+      "group": "input",
+      "summary": "Keys and mouse buttons currently held",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "InputState",
+        "type": "object",
+        "properties": {
+          "keys": {
+            "description": "Key codes currently held, e.g. `[\"KeyW\", \"ShiftLeft\"]`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mouse_buttons": {
+            "description": "Mouse buttons currently held.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mouse_motion": {
+            "description": "Mouse motion accumulated this frame, `[dx, dy]`.",
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "mouse_scroll": {
+            "description": "Scroll accumulated this frame, `[x, y]`.",
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "required": [
+          "keys",
+          "mouse_buttons",
+          "mouse_motion",
+          "mouse_scroll"
+        ]
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "log.clear",
+      "group": "log",
+      "summary": "Empty the log buffer",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Cleared",
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "removed"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "log.errors",
+      "group": "log",
+      "summary": "Read only warnings and errors",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Tail",
+        "type": "object",
+        "properties": {
+          "entries": {
+            "description": "Newest last.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LogEntry"
+            }
+          },
+          "dropped": {
+            "description": "Entries evicted from the ring since start.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "entries",
+          "dropped"
+        ],
+        "$defs": {
+          "LogEntry": {
+            "type": "object",
+            "properties": {
+              "t_ms": {
+                "description": "Milliseconds since the engine started.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "level": {
+                "description": "`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`.",
+                "type": "string"
+              },
+              "target": {
+                "description": "Module path of the caller (e.g. `bevy_render::renderer`).",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "origin": {
+                "description": "Origin when the record was written by a script: `\"lua:scripts/main.lua\"`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "t_ms",
+              "level",
+              "target",
+              "message"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "log.tail",
+      "group": "log",
+      "summary": "Read recent engine and script log entries",
+      "description": "Every `WARN` / `ERROR` the engine prints ends up here, together with script output.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "TailParams",
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 100
+          },
+          "min_level": {
+            "description": "Lowest level to return (default `info`).",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LogLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "filter": {
+            "description": "Only entries whose message contains this text (case-insensitive).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "$defs": {
+          "LogLevel": {
+            "type": "string",
+            "enum": [
+              "trace",
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Tail",
+        "type": "object",
+        "properties": {
+          "entries": {
+            "description": "Newest last.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LogEntry"
+            }
+          },
+          "dropped": {
+            "description": "Entries evicted from the ring since start.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "entries",
+          "dropped"
+        ],
+        "$defs": {
+          "LogEntry": {
+            "type": "object",
+            "properties": {
+              "t_ms": {
+                "description": "Milliseconds since the engine started.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "level": {
+                "description": "`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`.",
+                "type": "string"
+              },
+              "target": {
+                "description": "Module path of the caller (e.g. `bevy_render::renderer`).",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "origin": {
+                "description": "Origin when the record was written by a script: `\"lua:scripts/main.lua\"`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "t_ms",
+              "level",
+              "target",
+              "message"
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "warnings and errors only",
+          "params": {
+            "min_level": "warn"
+          }
+        },
+        {
+          "title": "search",
+          "params": {
+            "filter": "texture"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "log.write",
+      "group": "log",
+      "summary": "Add an entry to the log",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "WriteParams",
+        "type": "object",
+        "properties": {
+          "level": {
+            "description": "Level of the entry (default `info`).",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LogLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "message"
+        ],
+        "$defs": {
+          "LogLevel": {
+            "type": "string",
+            "enum": [
+              "trace",
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "OkResult",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "operation.cancel",
+      "group": "operation",
+      "summary": "Cancel the pending operation",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CancelParams",
+        "type": "object",
+        "properties": {
+          "op_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "operation.status",
+      "group": "operation",
+      "summary": "Status of the pending operation (control bypass)",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "StatusParams",
+        "type": "object",
+        "properties": {
+          "op_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "OpStatus",
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "capability": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "registry.components",
+      "group": "registry",
+      "summary": "List component/resource types with names, fields and summaries",
+      "description": "Components are named by Rust type. Pass `featured: true` for the ~30 types games use most; leave it out and search to find the rest.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ComponentsParams",
+        "type": "object",
+        "properties": {
+          "search": {
+            "description": "Only types whose name, path or doc comment contains this text.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "featured": {
+            "description": "`true`: only the hand-picked types games use most (the recommended starting point).",
+            "type": "boolean",
+            "default": false
+          },
+          "kind": {
+            "description": "`component` (default), `resource`, `message` or `everything`.",
+            "$ref": "#/$defs/KindFilter"
+          },
+          "limit": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "default": 120
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "$defs": {
+          "KindFilter": {
+            "description": "Which kinds of types to list.",
+            "type": "string",
+            "enum": [
+              "component",
+              "resource",
+              "message",
+              "everything"
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ComponentsResult",
+        "type": "object",
+        "properties": {
+          "total": {
+            "description": "Matches before `limit`/`offset`.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/TypeSummary"
+            }
+          },
+          "hint": {
+            "description": "Hint when nothing matched.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "total",
+          "types"
+        ],
+        "$defs": {
+          "TypeSummary": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "description": "Name to use in `components` maps, e.g. `Transform` or `MeshMaterial3d<StandardMaterial>`.",
+                "type": "string"
+              },
+              "type_path": {
+                "type": "string"
+              },
+              "kind": {
+                "description": "`component`, `resource`, `message` or `type`.",
+                "type": "string"
+              },
+              "category": {
+                "description": "Rough area: `2d`, `3d`, `camera`, `light`, `ui`, `text`, `audio`, `transform`, ...",
+                "type": "string"
+              },
+              "summary": {
+                "description": "First sentence of the type's doc comment, or the curated summary.",
+                "type": "string"
+              },
+              "featured": {
+                "type": "boolean"
+              },
+              "fields": {
+                "description": "Top-level field names.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "type_path",
+              "kind",
+              "category",
+              "summary",
+              "featured",
+              "fields"
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "the useful ones",
+          "params": {
+            "featured": true
+          }
+        },
+        {
+          "title": "search",
+          "params": {
+            "search": "light"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "registry.describe",
+      "group": "registry",
+      "summary": "Card for one type: fields, docs, accepted JSON forms and the default value",
+      "description": "The `default` shows the exact JSON shape the type accepts. `fields[].accepts` lists the shorthand forms (vectors as arrays, colors as strings, rotations in degrees).",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DescribeTypeParams",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Short name (`Sprite`), full type path, or generic form (`MeshMaterial3d<StandardMaterial>`).",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "sprite",
+          "params": {
+            "name": "Sprite"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable",
+      "positional": "name"
+    },
+    {
+      "name": "registry.resources",
+      "group": "registry",
+      "summary": "List resource types readable with `world.get_resource`",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ResourcesResult",
+        "type": "object",
+        "properties": {
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/TypeSummary"
+            }
+          }
+        },
+        "required": [
+          "resources"
+        ],
+        "$defs": {
+          "TypeSummary": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "description": "Name to use in `components` maps, e.g. `Transform` or `MeshMaterial3d<StandardMaterial>`.",
+                "type": "string"
+              },
+              "type_path": {
+                "type": "string"
+              },
+              "kind": {
+                "description": "`component`, `resource`, `message` or `type`.",
+                "type": "string"
+              },
+              "category": {
+                "description": "Rough area: `2d`, `3d`, `camera`, `light`, `ui`, `text`, `audio`, `transform`, ...",
+                "type": "string"
+              },
+              "summary": {
+                "description": "First sentence of the type's doc comment, or the curated summary.",
+                "type": "string"
+              },
+              "featured": {
+                "type": "boolean"
+              },
+              "fields": {
+                "description": "Top-level field names.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "type_path",
+              "kind",
+              "category",
+              "summary",
+              "featured",
+              "fields"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "render.info",
+      "group": "render",
+      "summary": "GPU, backend, resolution, MSAA and camera count",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "RenderInfo",
+        "type": "object",
+        "properties": {
+          "mode": {
+            "description": "`windowed`, `headless` or `no_render`.",
+            "type": "string"
+          },
+          "backend": {
+            "description": "`Metal`, `Vulkan`, `Gl`, ... or `null` without a renderer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "adapter": {
+            "description": "GPU name, e.g. `Apple M2`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "device_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "width": {
+            "description": "Off-screen resolution (headless) or the configured window size.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "msaa": {
+            "description": "`off`, `sample2`, `sample4` or `sample8`.",
+            "type": "string"
+          },
+          "cameras": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "mode",
+          "width",
+          "height",
+          "msaa",
+          "cameras"
+        ]
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "render.set_ambient",
+      "group": "render",
+      "summary": "Adjust the ambient light",
+      "description": "With no ambient light, surfaces facing away from every light are black. 3D scenes usually want a brightness of a few hundred.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AmbientParams",
+        "type": "object",
+        "properties": {
+          "color": {
+            "description": "Color of the light that reaches every surface.",
+            "default": null
+          },
+          "brightness": {
+            "description": "How strong it is (default in Bevy: 80.0 for 3D, 0.0 without it).",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "soft daylight",
+          "params": {
+            "color": "#ffffff",
+            "brightness": 300.0
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control",
+      "requires": "render"
+    },
+    {
+      "name": "render.set_clear_color",
+      "group": "render",
+      "summary": "Set the background color",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ColorParams",
+        "type": "object",
+        "properties": {
+          "color": {
+            "description": "`\"#rrggbb\"`, a CSS color name, or `[r, g, b, a]`."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "color"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "dark blue",
+          "params": {
+            "color": "#001133"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "render.set_msaa",
+      "group": "render",
+      "summary": "Set anti-aliasing for every camera",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "MsaaParams",
+        "type": "object",
+        "properties": {
+          "msaa": {
+            "description": "`off`, `sample2`, `sample4` or `sample8`.",
+            "$ref": "#/$defs/MsaaSetting"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "msaa"
+        ],
+        "$defs": {
+          "MsaaSetting": {
+            "type": "string",
+            "enum": [
+              "off",
+              "sample2",
+              "sample4",
+              "sample8"
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "scene.restore",
+      "group": "scene",
+      "summary": "Recreate entities from a snapshot",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "RestoreParams",
+        "type": "object",
+        "properties": {
+          "snapshot": {
+            "description": "The object returned by `scene.snapshot` (or loaded from a file `scene.save` wrote)."
+          },
+          "parent": {
+            "description": "Parent for the restored top-level entities.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "snapshot"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Restored",
+        "type": "object",
+        "properties": {
+          "restored": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "entities": {
+            "description": "Old entity id → new entity id.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "restored",
+          "entities"
+        ]
+      },
+      "examples": [
+        {
+          "title": "the result of an earlier `scene.snapshot`",
+          "params": {
+            "snapshot": {
+              "format": "pureengine.snapshot",
+              "version": 1,
+              "entities": [
+                {
+                  "entity": "1v0",
+                  "components": {
+                    "Sprite": {
+                      "color": "#00ff00"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "world.admin"
+    },
+    {
+      "name": "scene.save",
+      "group": "scene",
+      "summary": "Write a snapshot to a JSON file",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SaveParams",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "File to write. Relative paths are relative to the project directory.",
+            "type": "string"
+          },
+          "root": {
+            "description": "Only this entity and everything under it.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "fs.write"
+    },
+    {
+      "name": "scene.snapshot",
+      "group": "scene",
+      "summary": "Save entities and their components as JSON",
+      "description": "Entity ids in the snapshot are only meaningful for `scene.restore`, which maps them to fresh entities. Hierarchy is kept through each row's `parent`.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SnapshotParams",
+        "type": "object",
+        "properties": {
+          "root": {
+            "description": "Only this entity and everything under it. Default: the whole world.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "components": {
+            "description": "Only these components. Default: every component.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Snapshot",
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/SnapshotRow"
+            }
+          }
+        },
+        "required": [
+          "format",
+          "version",
+          "entities"
+        ],
+        "$defs": {
+          "SnapshotRow": {
+            "type": "object",
+            "properties": {
+              "entity": {
+                "description": "Entity id in the world the snapshot was taken from.",
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parent": {
+                "description": "Parent's id within the snapshot, for top-level entities under `root`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "components": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "entity",
+              "components"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "scene.spawn",
+      "group": "scene",
+      "summary": "Load a glTF or Bevy scene file and add it to the world",
+      "description": "Returns `{ \"entity\", \"path\" }` once loaded; the scene's contents appear under that entity.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SpawnSceneParams",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "Scene file relative to the assets folder: `.glb` / `.gltf` (first scene) or a Bevy\nscene (`.scn.ron`).",
+            "type": "string"
+          },
+          "transform": {
+            "description": "Patch for the scene root's `Transform`, e.g. `{ \"translation\": [0, 0, -5] }`.",
+            "default": null
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "a model",
+          "params": {
+            "path": "models/robot.glb",
+            "transform": {
+              "translation": [
+                0,
+                0,
+                -5
+              ]
+            }
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "fs.read",
+      "requires": "assets"
+    },
+    {
+      "name": "script.clear_errors",
+      "group": "script",
+      "summary": "Clear the recorded script errors",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Cleared",
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "removed"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
+      "name": "script.errors",
+      "group": "script",
+      "summary": "Folded script errors from this run",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ErrorsResult",
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ScriptError"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "errors",
+          "count"
+        ],
+        "$defs": {
+          "ScriptError": {
+            "description": "A failure inside a script, with enough context to fix it without re-running.",
+            "type": "object",
+            "properties": {
+              "script": {
+                "type": "string"
+              },
+              "language": {
+                "$ref": "#/$defs/Language"
+              },
+              "event": {
+                "description": "Event being delivered when it happened (`\"load\"`, `\"update\"`, ...).",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "line": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "column": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "source_line": {
+                "description": "The offending source line, when known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "frame": {
+                "description": "Engine frame number.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "count": {
+                "description": "How many times this same error has been seen (repeats are folded).",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "script",
+              "language",
+              "event",
+              "message",
+              "frame",
+              "count"
+            ]
+          },
+          "Language": {
+            "description": "Script languages PureEngine can host.",
+            "type": "string",
+            "enum": [
+              "lua",
+              "js",
+              "ts"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "script.eval",
+      "group": "script",
+      "summary": "Evaluate a snippet in a fresh, short-lived context",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EvalParams",
+        "type": "object",
+        "properties": {
+          "code": {
+            "description": "Code to evaluate.",
+            "type": "string"
+          },
+          "language": {
+            "description": "Language; inferred from `name`'s extension when omitted (default Lua).",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Language"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "name": {
+            "description": "Display name for errors, usually a path-like id.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "$defs": {
+          "Language": {
+            "description": "Script languages PureEngine can host.",
+            "type": "string",
+            "enum": [
+              "lua",
+              "js",
+              "ts"
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "lua arithmetic",
+          "params": {
+            "code": "return 1 + 2",
+            "language": "lua"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
+      "name": "script.events",
+      "group": "script",
+      "summary": "Every event a script can subscribe to, with example payloads",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EventsResult",
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": true
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "events",
+          "count"
+        ]
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "script.list",
+      "group": "script",
+      "summary": "Loaded scripts with language, status, hooks and load time",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ListResult",
+        "type": "object",
+        "properties": {
+          "scripts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ScriptInfo"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "scripts",
+          "count"
+        ],
+        "$defs": {
+          "ScriptInfo": {
+            "description": "What a host knows about one loaded script.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "Path relative to the project root (also the script's id).",
+                "type": "string"
+              },
+              "language": {
+                "$ref": "#/$defs/Language"
+              },
+              "status": {
+                "$ref": "#/$defs/ScriptStatus"
+              },
+              "hooks": {
+                "description": "Event names the script subscribed to with `engine.on(...)`.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "load_ms": {
+                "description": "Milliseconds spent loading (compile + top-level execution).",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "language",
+              "status",
+              "hooks",
+              "load_ms"
+            ]
+          },
+          "Language": {
+            "description": "Script languages PureEngine can host.",
+            "type": "string",
+            "enum": [
+              "lua",
+              "js",
+              "ts"
+            ]
+          },
+          "ScriptStatus": {
+            "type": "string",
+            "enum": [
+              "loaded",
+              "error"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "script.load",
+      "group": "script",
+      "summary": "Load a script file (or inline source) into its own VM",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "LoadParams",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "Script path relative to the project root (`.lua`, `.js`, `.ts`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "source": {
+            "description": "Source code to load directly; requires `id` so the language can be told from its extension.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "id": {
+            "description": "Script id for `source` loads, e.g. `scratch.lua`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ScriptInfo",
+        "description": "What a host knows about one loaded script.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Path relative to the project root (also the script's id).",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/$defs/Language"
+          },
+          "status": {
+            "$ref": "#/$defs/ScriptStatus"
+          },
+          "hooks": {
+            "description": "Event names the script subscribed to with `engine.on(...)`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "load_ms": {
+            "description": "Milliseconds spent loading (compile + top-level execution).",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "language",
+          "status",
+          "hooks",
+          "load_ms"
+        ],
+        "$defs": {
+          "Language": {
+            "description": "Script languages PureEngine can host.",
+            "type": "string",
+            "enum": [
+              "lua",
+              "js",
+              "ts"
+            ]
+          },
+          "ScriptStatus": {
+            "type": "string",
+            "enum": [
+              "loaded",
+              "error"
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "a file",
+          "params": {
+            "path": "scripts/main.lua"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
+      "name": "script.reload",
+      "group": "script",
+      "summary": "Re-read scripts from disk and reload the changed ones",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Reloaded",
+        "type": "object",
+        "properties": {
+          "reloaded": {
+            "description": "Scripts identified as changed and reloaded (or attempted).",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "unchanged": {
+            "description": "Scripts kept completely (no host reported a difference).",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "reloaded",
+          "unchanged"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
+      "name": "script.unload",
+      "group": "script",
+      "summary": "Unload a script; returns what was removed",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "UnloadParams",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ScriptInfo",
+        "description": "What a host knows about one loaded script.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Path relative to the project root (also the script's id).",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/$defs/Language"
+          },
+          "status": {
+            "$ref": "#/$defs/ScriptStatus"
+          },
+          "hooks": {
+            "description": "Event names the script subscribed to with `engine.on(...)`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "load_ms": {
+            "description": "Milliseconds spent loading (compile + top-level execution).",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "language",
+          "status",
+          "hooks",
+          "load_ms"
+        ],
+        "$defs": {
+          "Language": {
+            "description": "Script languages PureEngine can host.",
+            "type": "string",
+            "enum": [
+              "lua",
+              "js",
+              "ts"
+            ]
+          },
+          "ScriptStatus": {
+            "type": "string",
+            "enum": [
+              "loaded",
+              "error"
+            ]
+          }
+        }
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
+      "name": "system.call",
+      "group": "system",
+      "summary": "Call any capability by name (the generic entry point)",
+      "description": "Equivalent to calling the capability directly. Useful for front ends that expose a single tool.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CallParams",
+        "type": "object",
+        "properties": {
+          "capability": {
+            "description": "Capability to call.",
+            "type": "string"
+          },
+          "params": {
+            "description": "Its params.",
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "spawn through call",
+          "params": {
+            "capability": "system.ping"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "system.capabilities",
+      "group": "system",
+      "summary": "List capabilities, filterable by group or text",
+      "description": "The index of everything the engine can do. Start here.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CapabilitiesParams",
+        "type": "object",
+        "properties": {
+          "group": {
+            "description": "Only this group (e.g. `world`, `asset`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "search": {
+            "description": "Only capabilities whose name or summary contains this text.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "verbose": {
+            "description": "Include every capability's full description and params schema (large; prefer `system.describe`).",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CapabilitiesResult",
+        "type": "object",
+        "properties": {
+          "count": {
+            "description": "How many capabilities matched.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "groups": {
+            "description": "Group → capability names.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/CapabilitySummary"
+            }
+          },
+          "next_steps": {
+            "description": "Where to go next.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "details": {
+            "description": "Full specs by name (only when `verbose`).",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/CapabilitySpec"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "groups",
+          "capabilities",
+          "next_steps"
+        ],
+        "$defs": {
+          "CapabilitySummary": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "group": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "danger": {
+                "description": "`read_only`, `mutating`, `destructive` or `external`.",
+                "$ref": "#/$defs/Danger"
+              },
+              "stability": {
+                "description": "`stable` or `experimental`.",
+                "$ref": "#/$defs/Stability"
+              },
+              "requires": {
+                "description": "Precondition such as `window` or `audio`, when the call can be unsupported.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "permission": {
+                "description": "Permission a *script* needs to call it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "positional": {
+                "description": "Bare CLI argument maps to this params field, when there is one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "group",
+              "summary",
+              "danger",
+              "stability"
+            ]
+          },
+          "Danger": {
+            "description": "How much harm a capability can do. Front ends use it for confirmations and for\n`--dry-run` style previews.",
+            "oneOf": [
+              {
+                "description": "Observes state; changes nothing.",
+                "type": "string",
+                "const": "read_only"
+              },
+              {
+                "description": "Changes engine state (spawn, set, load...). Reversible by other capabilities.",
+                "type": "string",
+                "const": "mutating"
+              },
+              {
+                "description": "Destroys data (despawn, clear, overwrite files). Cannot be undone.",
+                "type": "string",
+                "const": "destructive"
+              },
+              {
+                "description": "Reaches outside the engine: network, child processes, writes outside the project.",
+                "type": "string",
+                "const": "external"
+              }
+            ]
+          },
+          "Stability": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stable"
+                ]
+              },
+              {
+                "description": "May change signature or behaviour in minor releases.",
+                "type": "string",
+                "const": "experimental"
+              }
+            ]
+          },
+          "CapabilitySpec": {
+            "description": "The machine-readable description of one capability.",
+            "type": "object",
+            "properties": {
+              "name": {
+                "description": "Dotted name, unique across the registry: `\"<group>.<name>\"`.",
+                "type": "string"
+              },
+              "group": {
+                "type": "string"
+              },
+              "summary": {
+                "description": "One line.",
+                "type": "string"
+              },
+              "description": {
+                "description": "Full explanation (markdown).",
+                "type": "string"
+              },
+              "params": {
+                "description": "JSON Schema of the params object, or `None` when the capability takes no params."
+              },
+              "result": {
+                "description": "JSON Schema of the result."
+              },
+              "examples": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Example"
+                }
+              },
+              "errors": {
+                "description": "Error codes this capability can return beyond the common ones.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/ErrorCode"
+                }
+              },
+              "danger": {
+                "$ref": "#/$defs/Danger"
+              },
+              "stability": {
+                "$ref": "#/$defs/Stability"
+              },
+              "permission": {
+                "description": "Permission a *script* needs to call it (`None` = always allowed).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "control_plane_only": {
+                "description": "Engine Runtime Control only: script origins are always rejected, granted or not.",
+                "type": "boolean"
+              },
+              "requires": {
+                "description": "Optional precondition: `\"window\"`, `\"audio\"`, ... Calls fail with `UNSUPPORTED`\nwhen it is not met.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "positional": {
+                "description": "Name of the params field a bare CLI argument maps to (`pure describe world.spawn`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "group",
+              "summary",
+              "description",
+              "result",
+              "danger",
+              "stability"
+            ]
+          },
+          "Example": {
+            "description": "A documented, schema-validated example call.",
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "params": true,
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "title",
+              "params"
+            ]
+          },
+          "ErrorCode": {
+            "description": "Stable, machine-readable error classes.",
+            "oneOf": [
+              {
+                "description": "The params do not match the capability's schema (`details.path` points at the field).",
+                "type": "string",
+                "const": "INVALID_PARAMS"
+              },
+              {
+                "description": "No capability has this name (`details.suggestions` lists close matches).",
+                "type": "string",
+                "const": "UNKNOWN_CAPABILITY"
+              },
+              {
+                "description": "A named thing (entity, component, asset, ...) does not exist (`details.kind`).",
+                "type": "string",
+                "const": "NOT_FOUND"
+              },
+              {
+                "description": "The entity id refers to a despawned entity (generation mismatch).",
+                "type": "string",
+                "const": "STALE_ENTITY"
+              },
+              {
+                "description": "The operation is valid but not right now (e.g. window-only call in headless mode).",
+                "type": "string",
+                "const": "INVALID_STATE"
+              },
+              {
+                "description": "The caller is not allowed to do this (`details.permission` names the grant).",
+                "type": "string",
+                "const": "PERMISSION_DENIED"
+              },
+              {
+                "description": "The operation is not supported on this platform / build / mode.",
+                "type": "string",
+                "const": "UNSUPPORTED"
+              },
+              {
+                "description": "A script failed to compile or threw at runtime.",
+                "type": "string",
+                "const": "SCRIPT_ERROR"
+              },
+              {
+                "description": "An operation exceeded its time budget.",
+                "type": "string",
+                "const": "TIMEOUT"
+              },
+              {
+                "description": "Filesystem / OS failure.",
+                "type": "string",
+                "const": "IO"
+              },
+              {
+                "description": "GPU / renderer failure.",
+                "type": "string",
+                "const": "RENDER"
+              },
+              {
+                "description": "Engine bug. The message contains the panic text — please report it.",
+                "type": "string",
+                "const": "INTERNAL"
+              },
+              {
+                "description": "A session quota (`[limits]`) would be exceeded (`details` `{limit, used, requested, resource}`).",
+                "type": "string",
+                "const": "QUOTA_EXCEEDED"
+              }
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "only the world group",
+          "params": {
+            "group": "world"
+          }
+        },
+        {
+          "title": "search by text",
+          "params": {
+            "search": "screenshot"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "system.describe",
+      "group": "system",
+      "summary": "Full contract of one capability: params, result, examples, errors",
+      "description": "Returns the JSON Schema of the params and the result, documented examples (all validated against the schema by the test suite) and the error codes to expect.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DescribeParams",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Capability name such as `world.spawn`. Bare names like `spawn` are accepted.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DescribeResult",
+        "type": "object",
+        "properties": {
+          "capability": {
+            "$ref": "#/$defs/CapabilitySpec"
+          },
+          "errors": {
+            "description": "Error codes this capability can return and what they mean here.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "related": {
+            "description": "Other capabilities in the same group.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "capability",
+          "errors",
+          "related"
+        ],
+        "$defs": {
+          "CapabilitySpec": {
+            "description": "The machine-readable description of one capability.",
+            "type": "object",
+            "properties": {
+              "name": {
+                "description": "Dotted name, unique across the registry: `\"<group>.<name>\"`.",
+                "type": "string"
+              },
+              "group": {
+                "type": "string"
+              },
+              "summary": {
+                "description": "One line.",
+                "type": "string"
+              },
+              "description": {
+                "description": "Full explanation (markdown).",
+                "type": "string"
+              },
+              "params": {
+                "description": "JSON Schema of the params object, or `None` when the capability takes no params."
+              },
+              "result": {
+                "description": "JSON Schema of the result."
+              },
+              "examples": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Example"
+                }
+              },
+              "errors": {
+                "description": "Error codes this capability can return beyond the common ones.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/ErrorCode"
+                }
+              },
+              "danger": {
+                "$ref": "#/$defs/Danger"
+              },
+              "stability": {
+                "$ref": "#/$defs/Stability"
+              },
+              "permission": {
+                "description": "Permission a *script* needs to call it (`None` = always allowed).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "control_plane_only": {
+                "description": "Engine Runtime Control only: script origins are always rejected, granted or not.",
+                "type": "boolean"
+              },
+              "requires": {
+                "description": "Optional precondition: `\"window\"`, `\"audio\"`, ... Calls fail with `UNSUPPORTED`\nwhen it is not met.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "positional": {
+                "description": "Name of the params field a bare CLI argument maps to (`pure describe world.spawn`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "group",
+              "summary",
+              "description",
+              "result",
+              "danger",
+              "stability"
+            ]
+          },
+          "Example": {
+            "description": "A documented, schema-validated example call.",
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "params": true,
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "title",
+              "params"
+            ]
+          },
+          "ErrorCode": {
+            "description": "Stable, machine-readable error classes.",
+            "oneOf": [
+              {
+                "description": "The params do not match the capability's schema (`details.path` points at the field).",
+                "type": "string",
+                "const": "INVALID_PARAMS"
+              },
+              {
+                "description": "No capability has this name (`details.suggestions` lists close matches).",
+                "type": "string",
+                "const": "UNKNOWN_CAPABILITY"
+              },
+              {
+                "description": "A named thing (entity, component, asset, ...) does not exist (`details.kind`).",
+                "type": "string",
+                "const": "NOT_FOUND"
+              },
+              {
+                "description": "The entity id refers to a despawned entity (generation mismatch).",
+                "type": "string",
+                "const": "STALE_ENTITY"
+              },
+              {
+                "description": "The operation is valid but not right now (e.g. window-only call in headless mode).",
+                "type": "string",
+                "const": "INVALID_STATE"
+              },
+              {
+                "description": "The caller is not allowed to do this (`details.permission` names the grant).",
+                "type": "string",
+                "const": "PERMISSION_DENIED"
+              },
+              {
+                "description": "The operation is not supported on this platform / build / mode.",
+                "type": "string",
+                "const": "UNSUPPORTED"
+              },
+              {
+                "description": "A script failed to compile or threw at runtime.",
+                "type": "string",
+                "const": "SCRIPT_ERROR"
+              },
+              {
+                "description": "An operation exceeded its time budget.",
+                "type": "string",
+                "const": "TIMEOUT"
+              },
+              {
+                "description": "Filesystem / OS failure.",
+                "type": "string",
+                "const": "IO"
+              },
+              {
+                "description": "GPU / renderer failure.",
+                "type": "string",
+                "const": "RENDER"
+              },
+              {
+                "description": "Engine bug. The message contains the panic text — please report it.",
+                "type": "string",
+                "const": "INTERNAL"
+              },
+              {
+                "description": "A session quota (`[limits]`) would be exceeded (`details` `{limit, used, requested, resource}`).",
+                "type": "string",
+                "const": "QUOTA_EXCEEDED"
+              }
+            ]
+          },
+          "Danger": {
+            "description": "How much harm a capability can do. Front ends use it for confirmations and for\n`--dry-run` style previews.",
+            "oneOf": [
+              {
+                "description": "Observes state; changes nothing.",
+                "type": "string",
+                "const": "read_only"
+              },
+              {
+                "description": "Changes engine state (spawn, set, load...). Reversible by other capabilities.",
+                "type": "string",
+                "const": "mutating"
+              },
+              {
+                "description": "Destroys data (despawn, clear, overwrite files). Cannot be undone.",
+                "type": "string",
+                "const": "destructive"
+              },
+              {
+                "description": "Reaches outside the engine: network, child processes, writes outside the project.",
+                "type": "string",
+                "const": "external"
+              }
+            ]
+          },
+          "Stability": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stable"
+                ]
+              },
+              {
+                "description": "May change signature or behaviour in minor releases.",
+                "type": "string",
+                "const": "experimental"
+              }
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "describe world.spawn",
+          "params": {
+            "name": "world.spawn"
+          }
+        },
+        {
+          "title": "bare names work too",
+          "params": {
+            "name": "spawn"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable",
+      "positional": "name"
+    },
+    {
+      "name": "system.guide",
+      "group": "system",
+      "summary": "Short manual for driving the engine (markdown)",
+      "description": "The essentials in one page: the loop, entity ids, components, assets, scripts, stepping.",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "system.ping",
+      "group": "system",
+      "summary": "Check that the engine is alive and on which frame",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "PingResult",
+        "type": "object",
+        "properties": {
+          "pong": {
+            "type": "boolean"
+          },
+          "frame": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "engine": {
+            "type": "string"
+          },
+          "bevy": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pong",
+          "frame",
+          "engine",
+          "bevy",
+          "mode"
+        ]
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "system.schema",
+      "group": "system",
+      "summary": "The whole capability registry as one JSON document",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "time.info",
+      "group": "time",
+      "summary": "Frame number, delta, elapsed time, speed, pause and step state",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "TimeInfo",
+        "type": "object",
+        "properties": {
+          "frame": {
+            "description": "Engine frame number.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "delta_secs": {
+            "description": "Game-time delta of the last frame, in seconds.",
+            "type": "number",
+            "format": "double"
+          },
+          "elapsed_secs": {
+            "description": "Game time since start, in seconds.",
+            "type": "number",
+            "format": "double"
+          },
+          "real_secs": {
+            "description": "Wall time since start, in seconds.",
+            "type": "number",
+            "format": "double"
+          },
+          "fps": {
+            "description": "Frames per second (wall-clock moving average).",
+            "type": "number",
+            "format": "double"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "stepping": {
+            "description": "True on a frame that advances a paused app by one step.",
+            "type": "boolean"
+          },
+          "steps_remaining": {
+            "description": "Frames still queued by `app.step`.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "time_scale": {
+            "description": "Multiplier applied to game time.",
+            "type": "number",
+            "format": "double"
+          },
+          "max_delta": {
+            "description": "Upper bound for a frame's delta, in seconds.",
+            "type": "number",
+            "format": "double"
+          },
+          "fixed_delta": {
+            "description": "Fixed-timestep length, in seconds.",
+            "type": "number",
+            "format": "double"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "sim_step": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "world_rev": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "frame",
+          "delta_secs",
+          "elapsed_secs",
+          "real_secs",
+          "fps",
+          "paused",
+          "stepping",
+          "steps_remaining",
+          "time_scale",
+          "max_delta",
+          "fixed_delta",
+          "session_id",
+          "sim_step",
+          "world_rev"
+        ]
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "time.set_fixed_delta",
+      "group": "time",
+      "summary": "Set the fixed-timestep length",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "FixedDeltaParams",
+        "type": "object",
+        "properties": {
+          "secs": {
+            "description": "Length of one fixed step, in seconds (default `1/60`).",
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "secs"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "FixedDelta",
+        "type": "object",
+        "properties": {
+          "fixed_delta": {
+            "type": "number",
+            "format": "double"
+          },
+          "note": {
+            "description": "This is also the delta `app.step` advances by.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fixed_delta",
+          "note"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "time.set_max_delta",
+      "group": "time",
+      "summary": "Cap the delta a single frame may report",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "MaxDeltaParams",
+        "type": "object",
+        "properties": {
+          "secs": {
+            "description": "Largest delta a frame may report, in seconds. Spikes are clamped to it.",
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "secs"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "MaxDelta",
+        "type": "object",
+        "properties": {
+          "max_delta": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "required": [
+          "max_delta"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "time.set_scale",
+      "group": "time",
+      "summary": "Speed game time up or slow it down",
+      "description": "Does not affect wall-clock time or how often frames run.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ScaleParams",
+        "type": "object",
+        "properties": {
+          "scale": {
+            "description": "Multiplier for game time: `0.5` is half speed, `2.0` double, `0` frozen.",
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "scale"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Scale",
+        "type": "object",
+        "properties": {
+          "time_scale": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "required": [
+          "time_scale"
+        ]
+      },
+      "examples": [
+        {
+          "title": "half speed",
+          "params": {
+            "scale": 0.5
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
+      "name": "ui.button",
+      "group": "ui",
+      "summary": "Create a clickable screen-space button",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ButtonParams",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "position": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "size": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "font_size": {
+            "type": "number",
+            "format": "float",
+            "default": 20.0
+          },
+          "color": {
+            "default": "#ffffff"
+          },
+          "background": {
+            "default": "#375e93"
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "position",
+          "size"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ButtonResult",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "text_entity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "text_entity"
+        ]
+      },
+      "examples": [
+        {
+          "title": "button",
+          "params": {
+            "text": "Reset",
+            "position": [
+              10,
+              40
+            ],
+            "size": [
+              100,
+              40
+            ]
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "ui.click",
+      "group": "ui",
+      "summary": "Activate a UI button",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ClickParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "OkResult",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "examples": [
+        {
+          "title": "click",
+          "params": {
+            "entity": "1v0"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "input.inject"
+    },
+    {
+      "name": "ui.label",
+      "group": "ui",
+      "summary": "Create a screen-space text label",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "LabelParams",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "position": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "font_size": {
+            "type": "number",
+            "format": "float",
+            "default": 20.0
+          },
+          "color": {
+            "default": "#ffffff"
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "position"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "LabelResult",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity"
+        ]
+      },
+      "examples": [
+        {
+          "title": "label",
+          "params": {
+            "text": "Score 0",
+            "position": [
+              10,
+              10
+            ]
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "world.batch",
+      "group": "world",
+      "summary": "Apply spawn/set/remove/despawn/reparent ops as one batch ($i placeholders refer to earlier spawns)",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "BatchParams",
+        "type": "object",
+        "properties": {
+          "ops": {
+            "type": "array",
+            "items": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ops"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "spawn+move",
+          "params": {
+            "ops": [
+              {
+                "op": "spawn",
+                "components": {
+                  "Transform": {}
+                }
+              },
+              {
+                "op": "set",
+                "entity": "$0",
+                "components": {
+                  "Transform": {
+                    "translation": [
+                      1,
+                      0,
+                      0
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "world.clear",
+      "group": "world",
+      "summary": "Delete every entity the agent created",
+      "description": "Entities listed in `except` are kept, as are the entities the engine owns and resources.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ClearParams",
+        "type": "object",
+        "properties": {
+          "except": {
+            "description": "Entities to keep.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/EntityRef"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Despawned",
+        "type": "object",
+        "properties": {
+          "despawned": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "despawned"
+        ]
+      },
+      "danger": "destructive",
+      "stability": "stable",
+      "permission": "world.admin"
+    },
+    {
+      "name": "world.count",
+      "group": "world",
+      "summary": "Count entities matching a component filter",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CountParams",
+        "type": "object",
+        "properties": {
+          "with": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "without": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Counted",
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "count"
+        ]
+      },
+      "examples": [
+        {
+          "title": "sprites",
+          "params": {
+            "with": [
+              "Sprite"
+            ]
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "world.despawn",
+      "group": "world",
+      "summary": "Delete an entity, optionally with all its descendants",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DespawnParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "recursive": {
+            "description": "Also despawn the entity's descendants (default `true`).",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Despawned",
+        "type": "object",
+        "properties": {
+          "despawned": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "despawned"
+        ]
+      },
+      "danger": "destructive",
+      "stability": "stable",
+      "permission": "world.admin"
+    },
+    {
+      "name": "world.entities",
+      "group": "world",
+      "summary": "List entities with name, parent, children and component names",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EntitiesParams",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Only entities whose `Name` contains this text (case-insensitive).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "component": {
+            "description": "Only entities that have this component.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "parent": {
+            "description": "Only direct children of this entity.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 200
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EntitiesResult",
+        "type": "object",
+        "properties": {
+          "count": {
+            "description": "Matches before `limit`/`offset`.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/EntityRow"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "entities"
+        ],
+        "$defs": {
+          "EntityRow": {
+            "type": "object",
+            "properties": {
+              "entity": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parent": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "components": {
+                "description": "Components on the entity, including the ones Bevy added automatically.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "entity",
+              "components"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "world.get",
+      "group": "world",
+      "summary": "Read components of one entity as JSON",
+      "description": "Without `components`, returns every component on the entity (implementation detail omitted unless `all`).",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "GetParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "components": {
+            "description": "Components to read. Default: every component on the entity.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "all": {
+            "description": "Include implementation-detail components too.",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EntityData",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "components": {
+            "description": "Component values keyed by canonical name.",
+            "type": "object",
+            "additionalProperties": true
+          },
+          "missing": {
+            "description": "Requested components the entity does not have.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "entity",
+          "components"
+        ]
+      },
+      "examples": [
+        {
+          "title": "everything",
+          "params": {
+            "entity": "4v0"
+          }
+        },
+        {
+          "title": "two components",
+          "params": {
+            "entity": "4v0",
+            "components": [
+              "Transform",
+              "Velocity"
+            ]
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "world.get_resource",
+      "group": "world",
+      "summary": "Read a global resource as JSON",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ResourceParams",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Resource type name, e.g. `ClearColor` or `Time`.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ResourceData",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": true
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "examples": [
+        {
+          "title": "the clear color",
+          "params": {
+            "name": "ClearColor"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "world.observe",
+      "group": "world",
+      "summary": "Read entities+components at the current world revision (expected_world_rev/session_id checked)",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ObserveParams",
+        "type": "object",
+        "properties": {
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/EntityRef"
+            }
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "expected_world_rev": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "expected_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "world.query",
+      "group": "world",
+      "summary": "Find entities by the components they have",
+      "description": "Returns the requested components for each match. Batch-oriented: one call reads many entities.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "QueryParams",
+        "type": "object",
+        "properties": {
+          "with": {
+            "description": "Components every match must have.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "without": {
+            "description": "Components no match may have.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "components": {
+            "description": "Components to return for each match. Default: the `with` components.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "name": {
+            "description": "Only entities whose `Name` contains this text (case-insensitive).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "limit": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 100
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "QueryResult",
+        "type": "object",
+        "properties": {
+          "count": {
+            "description": "Matches before `limit`/`offset`.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/QueryRow"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "matches"
+        ],
+        "$defs": {
+          "QueryRow": {
+            "type": "object",
+            "properties": {
+              "entity": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "components": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "entity",
+              "components"
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "everything with a Velocity",
+          "params": {
+            "with": [
+              "Velocity"
+            ]
+          }
+        },
+        {
+          "title": "sprites that do not move",
+          "params": {
+            "with": [
+              "Sprite"
+            ],
+            "without": [
+              "Velocity"
+            ],
+            "components": [
+              "Transform"
+            ]
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "world.remove",
+      "group": "world",
+      "summary": "Remove components from an entity",
+      "description": "A component that another component on the entity requires cannot be removed alone; the error names it.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "RemoveParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity",
+          "components"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Removed",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missing": {
+            "description": "Components the entity did not have.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "entity",
+          "removed"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "world.reparent",
+      "group": "world",
+      "summary": "Attach an entity to another parent, or detach it",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ReparentParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "parent": {
+            "description": "New parent; `null` detaches the entity (makes it a root).",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EntityRow",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "components": {
+            "description": "Components on the entity, including the ones Bevy added automatically.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "entity",
+          "components"
+        ]
+      },
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "world.set",
+      "group": "world",
+      "summary": "Write components onto an existing entity (patch semantics)",
+      "description": "Fields left out keep their current values. Unknown names become script components.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SetParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "components": {
+            "description": "Components to write. Missing fields keep their current values.",
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity",
+          "components"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Changed",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "changed": {
+            "description": "Components that were written, by canonical name.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "entity",
+          "changed"
+        ]
+      },
+      "examples": [
+        {
+          "title": "move",
+          "params": {
+            "entity": "4v0",
+            "components": {
+              "Transform": {
+                "translation": [
+                  1,
+                  2,
+                  0
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "world.set_resource",
+      "group": "world",
+      "summary": "Change fields of a global resource",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SetResourceParams",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "description": "Fields to change. Missing fields keep their current values."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ResourceData",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": true
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "examples": [
+        {
+          "title": "dark blue background",
+          "params": {
+            "name": "ClearColor",
+            "value": "#001133"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "world.admin"
+    },
+    {
+      "name": "world.spawn",
+      "group": "world",
+      "summary": "Create an entity with components",
+      "description": "Components are named by Rust type (`Transform`, `Sprite`); unknown names become script components (plain JSON). Missing fields take their defaults. Bevy adds required components on its own — the result lists everything on the entity.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SpawnParams",
+        "type": "object",
+        "properties": {
+          "components": {
+            "description": "Components by type name. Unknown names become script components (plain JSON).\nMissing fields take their defaults, so every value is a patch.",
+            "type": "object",
+            "additionalProperties": true
+          },
+          "parent": {
+            "description": "Attach the new entity to this parent.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "description": "Shorthand for the `Name` component.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "components"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EntityRow",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "components": {
+            "description": "Components on the entity, including the ones Bevy added automatically.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "entity",
+          "components"
+        ]
+      },
+      "examples": [
+        {
+          "title": "a red 64x64 square with a script component",
+          "params": {
+            "components": {
+              "Transform": {
+                "translation": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "Sprite": {
+                "color": "#ff0000",
+                "custom_size": [
+                  64,
+                  64
+                ]
+              },
+              "Velocity": {
+                "x": 120,
+                "y": 0
+              }
+            }
+          }
+        },
+        {
+          "title": "a 2D camera",
+          "params": {
+            "components": {
+              "Camera2d": {}
+            }
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    }
+  ],
+  "groups": {
+    "app": [
+      "app.info",
+      "app.pause",
+      "app.quit",
+      "app.resume",
+      "app.screenshot",
+      "app.set_window",
+      "app.stats",
+      "app.step",
+      "app.window"
+    ],
+    "asset": [
+      "asset.create_material_2d",
+      "asset.create_material_3d",
+      "asset.create_mesh",
+      "asset.create_texture",
+      "asset.files",
+      "asset.inspect",
+      "asset.list",
+      "asset.load",
+      "asset.release",
+      "asset.status"
+    ],
+    "audio": [
+      "audio.list",
+      "audio.pause",
+      "audio.play",
+      "audio.resume",
+      "audio.set_volume",
+      "audio.stop"
+    ],
+    "collision": [
+      "collision.overlap_2d"
+    ],
+    "input": [
+      "input.key",
+      "input.key_codes",
+      "input.mouse_button",
+      "input.mouse_move",
+      "input.mouse_wheel",
+      "input.release_all",
+      "input.state"
+    ],
+    "log": [
+      "log.clear",
+      "log.errors",
+      "log.tail",
+      "log.write"
+    ],
+    "operation": [
+      "operation.cancel",
+      "operation.status"
+    ],
+    "registry": [
+      "registry.components",
+      "registry.describe",
+      "registry.resources"
+    ],
+    "render": [
+      "render.info",
+      "render.set_ambient",
+      "render.set_clear_color",
+      "render.set_msaa"
+    ],
+    "scene": [
+      "scene.restore",
+      "scene.save",
+      "scene.snapshot",
+      "scene.spawn"
+    ],
+    "script": [
+      "script.clear_errors",
+      "script.errors",
+      "script.eval",
+      "script.events",
+      "script.list",
+      "script.load",
+      "script.reload",
+      "script.unload"
+    ],
+    "system": [
+      "system.call",
+      "system.capabilities",
+      "system.describe",
+      "system.guide",
+      "system.ping",
+      "system.schema"
+    ],
+    "time": [
+      "time.info",
+      "time.set_fixed_delta",
+      "time.set_max_delta",
+      "time.set_scale"
+    ],
+    "ui": [
+      "ui.button",
+      "ui.click",
+      "ui.label"
+    ],
+    "world": [
+      "world.batch",
+      "world.clear",
+      "world.count",
+      "world.despawn",
+      "world.entities",
+      "world.get",
+      "world.get_resource",
+      "world.observe",
+      "world.query",
+      "world.remove",
+      "world.reparent",
+      "world.set",
+      "world.set_resource",
+      "world.spawn"
+    ]
+  },
+  "errors": [
+    {
+      "code": "INVALID_PARAMS",
+      "json_rpc": -32602,
+      "doc": "Params do not match the schema. Check `details.path` and `details.schema`."
+    },
+    {
+      "code": "UNKNOWN_CAPABILITY",
+      "json_rpc": -32601,
+      "doc": "No capability with that name. `details.suggestions` lists close matches; call `system.capabilities` to list all."
+    },
+    {
+      "code": "NOT_FOUND",
+      "json_rpc": -32000,
+      "doc": "A named object does not exist. `details.kind` says what kind; `details.suggestions` lists close matches when available."
+    },
+    {
+      "code": "STALE_ENTITY",
+      "json_rpc": -32000,
+      "doc": "The entity was despawned. Its index may have been reused — re-query with `world.entities`."
+    },
+    {
+      "code": "INVALID_STATE",
+      "json_rpc": -32000,
+      "doc": "Valid operation, wrong moment. E.g. a window-only call in headless mode, or a nested script call."
+    },
+    {
+      "code": "PERMISSION_DENIED",
+      "json_rpc": -32000,
+      "doc": "Not granted by the project manifest. Add the permission named in `details.permission` to `project.toml`."
+    },
+    {
+      "code": "UNSUPPORTED",
+      "json_rpc": -32000,
+      "doc": "Not available in this build / platform / mode."
+    },
+    {
+      "code": "SCRIPT_ERROR",
+      "json_rpc": -32000,
+      "doc": "A script failed. `details` carries language, file, line, column and source context."
+    },
+    {
+      "code": "TIMEOUT",
+      "json_rpc": -32000,
+      "doc": "The operation exceeded its time budget."
+    },
+    {
+      "code": "IO",
+      "json_rpc": -32000,
+      "doc": "Filesystem or OS error; `details.path` names the file."
+    },
+    {
+      "code": "RENDER",
+      "json_rpc": -32000,
+      "doc": "GPU or renderer failure."
+    },
+    {
+      "code": "INTERNAL",
+      "json_rpc": -32603,
+      "doc": "Engine bug (a panic was caught). The message contains the panic text — please report it."
+    },
+    {
+      "code": "QUOTA_EXCEEDED",
+      "json_rpc": -32000,
+      "doc": "Session quota exceeded. Release resources (`asset.release` / despawn) or raise `[limits]` in project.toml."
+    }
+  ]
+}

@@ -19,7 +19,7 @@ pub const SCHEME: &str = "runtime:";
 #[derive(Resource, Default)]
 pub struct RuntimeAssets {
     by_key: BTreeMap<String, Entry>,
-    by_id: BTreeMap<String, String>,
+    by_id: BTreeMap<AssetKey, String>,
     counters: BTreeMap<String, u64>,
 }
 
@@ -29,11 +29,22 @@ struct Entry {
     asset_type: std::any::TypeId,
     /// Short label of the asset type, e.g. `Mesh`.
     type_name: String,
+    bytes: u64,
+    pub owner: Option<String>,
 }
 
 impl RuntimeAssets {
     /// Register `handle` under `runtime:<kind>/<n>` and return the key.
     pub fn insert(&mut self, kind: &str, type_name: &str, handle: UntypedHandle) -> String {
+        self.insert_sized(kind, type_name, handle, 0)
+    }
+    pub fn insert_sized(
+        &mut self,
+        kind: &str,
+        type_name: &str,
+        handle: UntypedHandle,
+        bytes: u64,
+    ) -> String {
         let kind = kind.trim_matches('/');
         let n = self.counters.entry(kind.to_string()).or_default();
         *n += 1;
@@ -46,11 +57,33 @@ impl RuntimeAssets {
                 handle,
                 asset_type,
                 type_name: type_name.to_string(),
+                bytes,
+                owner: None,
             },
         );
         key
     }
 
+    pub fn set_owner(&mut self, key: &str, owner: String) {
+        if let Some(e) = self.by_key.get_mut(key) {
+            e.owner = Some(owner);
+        }
+    }
+    pub fn keys_owned_by(&self, owner: &str) -> Vec<String> {
+        self.by_key
+            .iter()
+            .filter(|(_, e)| e.owner.as_deref() == Some(owner))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+    pub fn bytes_used(&self) -> u64 {
+        self.by_key.values().map(|e| e.bytes).sum()
+    }
+    pub fn remove(&mut self, key: &str) -> Option<u64> {
+        let e = self.by_key.remove(key)?;
+        self.by_id.retain(|_, v| v != key);
+        Some(e.bytes)
+    }
     pub fn get(&self, key: &str) -> Option<(UntypedHandle, std::any::TypeId)> {
         self.by_key
             .get(key)
@@ -97,8 +130,28 @@ impl RuntimeAssets {
     }
 }
 
-fn id_key(id: &UntypedAssetId) -> String {
-    format!("{:?}", id)
+#[derive(Ord, PartialOrd, Eq, PartialEq)]
+enum AssetKey {
+    Index { type_hash: u64, bits: u64 },
+    Uuid { type_hash: u64, bits: u128 },
+}
+fn type_hash(t: std::any::TypeId) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    t.hash(&mut h);
+    h.finish()
+}
+fn id_key(id: &UntypedAssetId) -> AssetKey {
+    match id {
+        UntypedAssetId::Index { type_id, index } => AssetKey::Index {
+            type_hash: type_hash(*type_id),
+            bits: index.to_bits(),
+        },
+        UntypedAssetId::Uuid { type_id, uuid } => AssetKey::Uuid {
+            type_hash: type_hash(*type_id),
+            bits: uuid.as_u128(),
+        },
+    }
 }
 
 #[cfg(test)]

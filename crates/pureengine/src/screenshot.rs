@@ -33,6 +33,8 @@ pub struct PendingCaptures(pub VecDeque<Capture>);
 pub struct Capture {
     pub path: PathBuf,
     pub image: Image,
+    pub session_id: String,
+    pub world_rev: u64,
 }
 
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
@@ -63,6 +65,8 @@ pub struct ScreenshotInfo {
     /// Most common colors, most frequent first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Vec<ColorShare>>,
+    pub session_id: String,
+    pub world_rev: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -94,9 +98,20 @@ pub fn request(
         ctx.session().current_request.clone()
     };
     let frame = ctx.frame();
-    let path = path
-        .map(PathBuf::from)
-        .unwrap_or_else(|| default_path(ctx, frame));
+    let raw_path = path.map(PathBuf::from);
+    let path = match raw_path {
+        Some(p) if for_exit => {
+            // Operator-specified exit path: still barred from protected files.
+            let root = crate::path_guard::project_root(ctx);
+            crate::path_guard::assert_not_blacklisted(&root, &p)?;
+            p
+        }
+        Some(p) => {
+            let root = crate::path_guard::project_root(ctx);
+            crate::path_guard::resolve_screenshot(&root, &p)?
+        }
+        None => default_path(ctx, frame),
+    };
     let target = if ctx.session().headless {
         let handle = ctx
             .world()
@@ -118,23 +133,31 @@ pub fn request(
     }
     let shown = path.to_string_lossy().into_owned();
     let observer_path = path.clone();
+    let cap_session = ctx.session().session_id.clone();
+    let cap_rev = ctx.session().world_rev;
     ctx.world().spawn(target).observe(
         move |trigger: On<ScreenshotCaptured>, mut queue: ResMut<PendingCaptures>| {
             bevy::log::info!("screenshot captured for {}", observer_path.display());
             queue.0.push_back(Capture {
                 path: observer_path.clone(),
                 image: trigger.image.clone(),
+                session_id: cap_session.clone(),
+                world_rev: cap_rev,
             });
         },
     );
+    let op_id = ctx.session().next_op_id();
     ctx.session().set_pending(Pending::Screenshot {
         id,
+        op_id: op_id.clone(),
         path,
         ascii,
         started: std::time::Instant::now(),
         for_exit,
     });
-    Ok(json!({ "status": "pending", "path": shown }))
+    Ok(
+        json!({ "op_id": op_id, "capability": "app.screenshot", "status": "accepted", "path": shown }),
+    )
 }
 
 fn default_path(ctx: &mut EngineCtx, frame: u64) -> PathBuf {
@@ -151,6 +174,15 @@ fn default_path(ctx: &mut EngineCtx, frame: u64) -> PathBuf {
 
 /// Encode a finished capture and build the result.
 pub fn complete(image: Image, path: &Path, preview: bool) -> Result<Value, EngineError> {
+    complete_rev(image, path, preview, String::new(), 0)
+}
+pub fn complete_rev(
+    image: Image,
+    path: &Path,
+    preview: bool,
+    session_id: String,
+    world_rev: u64,
+) -> Result<Value, EngineError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -183,6 +215,8 @@ pub fn complete(image: Image, path: &Path, preview: bool) -> Result<Value, Engin
         bytes,
         ascii,
         colors,
+        session_id,
+        world_rev,
     };
     serde_json::to_value(info)
         .map_err(|err| EngineError::internal(format!("encode screenshot info: {err}")))

@@ -15,7 +15,7 @@ use pure_spec::{EngineError, registry::Danger};
 use crate::{
     ctx::EngineCtx,
     events,
-    project::{Language, permission},
+    project::Language,
     script::{ScriptError, ScriptInfo},
 };
 
@@ -127,7 +127,7 @@ pub struct UnloadParams {
 }
 
 fn unload(ctx: &mut EngineCtx, params: UnloadParams) -> Result<ScriptInfo> {
-    ctx.hub()?.unload(&params.id)
+    ctx.with_vm(|ctx, hub| hub.unload(ctx, &params.id))
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -175,11 +175,16 @@ pub struct EvalParams {
 }
 
 fn eval(ctx: &mut EngineCtx, params: EvalParams) -> Result<Value> {
-    let name = params.name.clone().unwrap_or_else(|| "eval".to_string());
     let language = params
         .language
-        .or_else(|| Language::from_path(Path::new(&name)))
+        .or_else(|| {
+            params
+                .name
+                .as_deref()
+                .and_then(|n| Language::from_path(Path::new(n)))
+        })
         .unwrap_or(Language::Lua);
+    let name = format!("eval:{}", language.as_str());
     if ctx
         .hub()
         .map(|hub| {
@@ -252,7 +257,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "script.load",
             "Load a script file (or inline source) into its own VM",
         )
-        .permission(permission::SCRIPT)
+        .control_plane_only()
         .example("a file", json!({ "path": "scripts/main.lua" }))
         .handler(load);
 
@@ -261,7 +266,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "script.unload",
             "Unload a script; returns what was removed",
         )
-        .permission(permission::SCRIPT)
+        .control_plane_only()
         .handler(unload);
 
     registry
@@ -269,7 +274,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "script.reload",
             "Re-read scripts from disk and reload the changed ones",
         )
-        .permission(permission::SCRIPT)
+        .control_plane_only()
         .handler(reload);
 
     registry
@@ -277,7 +282,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "script.eval",
             "Evaluate a snippet in a fresh, short-lived context",
         )
-        .permission(permission::SCRIPT)
+        .control_plane_only()
         .example(
             "lua arithmetic",
             json!({ "code": "return 1 + 2", "language": "lua" }),
@@ -291,6 +296,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
 
     registry
         .capability::<(), Cleared>("script.clear_errors", "Clear the recorded script errors")
+        .control_plane_only()
         .handler(clear_errors);
 
     registry

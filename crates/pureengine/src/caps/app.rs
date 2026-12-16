@@ -170,10 +170,29 @@ pub struct Stats {
     pub script_errors: usize,
     pub runtime_assets: usize,
     pub log_entries: usize,
+    pub pending_wait_ms_total: u64,
+    pub pending_by_capability: std::collections::BTreeMap<String, u64>,
+    pub world_rev: u64,
+    pub sim_step: u64,
+    pub session_id: String,
 }
 
 fn stats(ctx: &mut EngineCtx, (): ()) -> Result<Stats> {
-    let (frame, fps, delta, paused, calls, errors, script_errors, log_entries) = {
+    let (
+        frame,
+        fps,
+        delta,
+        paused,
+        calls,
+        errors,
+        script_errors,
+        log_entries,
+        pending_wait_ms_total,
+        pending_by_capability,
+        world_rev,
+        sim_step,
+        session_id,
+    ) = {
         let session = ctx.session();
         (
             session.frame,
@@ -184,6 +203,11 @@ fn stats(ctx: &mut EngineCtx, (): ()) -> Result<Stats> {
             session.stats.errors,
             session.script_errors().len(),
             session.log.len(),
+            session.stats.pending_wait_ms_total,
+            session.stats.pending_by_capability.clone(),
+            session.world_rev,
+            session.sim_step,
+            session.session_id.clone(),
         )
     };
     let entities = ctx.world().entities().count_spawned();
@@ -204,6 +228,11 @@ fn stats(ctx: &mut EngineCtx, (): ()) -> Result<Stats> {
         script_errors,
         runtime_assets,
         log_entries,
+        pending_wait_ms_total,
+        pending_by_capability,
+        world_rev,
+        sim_step,
+        session_id,
     })
 }
 
@@ -273,13 +302,18 @@ fn step(ctx: &mut EngineCtx, params: StepParams) -> Result<Value> {
         }
     }
     let id = ctx.session().current_request.clone();
+    let op_id = ctx.session().next_op_id();
     {
         let session = ctx.session();
         session.paused = true;
         session.actions.steps += frames;
-        session.set_pending(Pending::Step { id });
+        session.set_pending(Pending::Step {
+            id,
+            op_id: op_id.clone(),
+            started: std::time::Instant::now(),
+        });
     }
-    Ok(json!({ "status": "pending", "frames": frames }))
+    Ok(json!({ "op_id": op_id, "capability": "app.step", "status": "accepted", "frames": frames }))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -399,6 +433,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "Change the window title, size or visibility",
         )
         .requires("window")
+        .permission(permission::ENGINE_CONTROL)
         .handler(set_window);
 
     registry
@@ -411,6 +446,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .capability::<screenshot::ScreenshotParams, Value>("app.screenshot", "Capture the frame to a PNG and get a text preview")
         .description("Two-stage: the immediate result is {status:pending, path}; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview and dominant colors). Direct in-process calls receive only the placeholder.")
         .permission(permission::FS_WRITE)
+        .requires("render")
         .example("with preview", json!({ "path": "shots/frame.png" }))
         .handler(|ctx, params| screenshot::request(ctx, params.path, params.ascii, false));
 }

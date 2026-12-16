@@ -67,8 +67,9 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 | 脚本宿主、事件派发、热重载 | `docs/scripting.md` | `script.rs`、`bridge.rs`、`events.rs`、宿主 crate |
 | 资产、场景、运行时键 | `docs/reflect-json.md` §7、`docs/technical/capability-spec.md` §8/§10 | `caps/asset.rs`、`caps/scene.rs`、`runtime_assets.rs`、`assets.rs` |
 | CLI / MCP / 代码生成 | `docs/cli-and-mcp.md`、`docs/technical/protocols.md` | `crates/pureengine_cli/`（`pure` CLI：caps/describe/schema/init/check/run/call/eval/test/types/mcp） |
-| `project.toml` 与权限 | `docs/project-format.md` | `project.rs`、路径安全与权限（`engine.control` / `world.admin` / `input.inject` / `fs.*` / `[limits]`） |
+| `project.toml` 与权限 | `docs/project-format.md` | `project.rs`、`path_guard.rs`、路径安全与权限（`engine.control` / `world.admin` / `input.inject` / `fs.*` / `[limits]`） |
 | 输入注入 | `docs/technical/capability-spec.md` §11 | `caps/input.rs`、`events.rs` |
+| Pending 旁路 / `operation.*` | `docs/architecture.md` §9、`docs/technical/capability-spec.md` | `caps/operation.rs`、`rpc.rs`、`ctx.rs` |
 
 定位到 crate 后优先查其 `src/lib.rs` 注释与模块设计对应小节，不要散读多 crate。
 
@@ -82,12 +83,12 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 1. **单一契约与控制/数据分层**：CLI / RPC / MCP / 脚本的数据面操作只能经 Capability 注册表调用引擎，不得私增隐藏语义；项目静态检查与启停归属 Control Plane（T-03 / ADR-0002）。
 2. **Bevy 底座隔离**：`pure_spec` 零 Bevy 依赖；Bevy 类型停留在 `pureengine` 层，不进入契约类型（T-01/T-02）。
 3. **帧内独占与类型隔离**：`EngineCtx` 只在帧内以副本形式存在，`unsafe` 只集中于 `ctx.rs` / `bridge.rs`（其余 `#![deny(unsafe_code)]`）；VM 回调期 bridge 剥离 `ScriptHub` 访问，资源取出与切换强绑定 RAII `Drop` 守卫（T-08/T-09）。
-4. **单 Pending 串行与控制旁路**：写/步进型跨帧操作串行完成、响应顺序等于请求顺序，同时提供 Phase 1 只读诊断与取消旁路，以及统一的异步 `op_id` 终态事件（T-10 / ADR-0005）。`[旁路与终态事件为目标态→followup 第二阶段；单 Pending 串行已强制]`
-5. **补丁与整体替换语义**：结构体/Map 新建以默认值为底、更新以现值为底，只写出现字段；目标规范冻结 `List`/`Set` 为整体替换（MergePatch-PureEngine，T-14 / ADR-0003）。`[目标态→followup 第一阶段]`
+4. **单 Pending 串行与控制旁路**：写/步进型跨帧操作串行完成、响应顺序等于请求顺序，同时提供 Phase 1 只读诊断与取消旁路（`operation.status`/`operation.cancel`），以及统一的异步 `op_id`/`accepted` 信封（T-10 / ADR-0005）。`[旁路与 accepted/op_id 已落地；七阶段管线替换与双前端完整契约仍为目标态→见 docs/status.md]`
+5. **补丁与整体替换语义**：结构体/Map 新建以默认值为底、更新以现值为底，只写出现字段；`List`/`Set` 冻结为整体替换（MergePatch-PureEngine，T-14 / ADR-0003）。`[已落地；细则见 docs/reflect-json.md]`
 6. **实体引用带代数**:
    `<index>v<generation>`，过期即 `STALE_ENTITY`，禁止静默重定向（T-16）。
 7. **类型分类与扩展组件可见性**：Resource > Message > Component 判定，资源/消息不得冒充组件；使用显式 `INTERNAL_COMPONENTS` 代替包前缀隐藏，使 `PureCollider2d` 等公开扩展组件可见（T-17 / ADR-0006）。
-8. **脚本沙箱与最小权限**：`script.*` 生命周期变更能力由控制面独占；脚本 Origin 受六标签权限、输出路径域防提权黑名单（禁写 `project.toml`、`AGENTS.md`、`scripts/`、`tests/`、`assets/`）与 `[limits]` 会话配额约束；`vm_busy` 时禁止重入 `ScriptHub`（T-29 / ADR-0006）。`[目标态→followup 第一阶段；信任模型细化见 ADR-0007，其 B′ 归属授权条款待决策]`
+8. **脚本沙箱与最小权限**：`script.*` 生命周期变更能力由控制面独占；脚本 Origin 受六标签权限、`path_guard` 输出路径域防提权黑名单（禁写 `project.toml`、`AGENTS.md`、`scripts/`、`tests/`、`assets/`）与 `[limits]` 会话配额约束；`vm_busy` 时禁止重入 `ScriptHub`（T-29 / ADR-0006）。`[权限矩阵/path_guard/[limits]/ControlPlaneOnly 已落地；ADR-0007 B′ 归属授权仍按 R3 过渡暂免→见 docs/status.md]`
 9. **错误可行动**：参数错误带字段路径，未知字段/名称带候选；禁止输出 `$asset` 占位或把失败伪装成成功（T-05 / ADR-0003）。
 10. **线协议纯净**：stdio 只写协议行；日志不得污染 stdout（见 cli-and-mcp §6）。
 

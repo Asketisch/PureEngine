@@ -88,6 +88,9 @@ pub struct CapabilitySpec {
     /// Permission a *script* needs to call it (`None` = always allowed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<String>,
+    /// Engine Runtime Control only: script origins are always rejected, granted or not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub control_plane_only: bool,
     /// Optional precondition: `"window"`, `"audio"`, ... Calls fail with `UNSUPPORTED`
     /// when it is not met.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,6 +168,7 @@ impl<C: 'static> Registry<C> {
                 danger: Danger::Mutating,
                 stability: Stability::Stable,
                 permission: None,
+                control_plane_only: false,
                 requires: None,
                 positional: None,
             },
@@ -271,7 +275,7 @@ impl<C: 'static> Registry<C> {
 
 impl ErrorCode {
     /// Every error class, in declaration order.
-    pub const ALL: [ErrorCode; 12] = [
+    pub const ALL: [ErrorCode; 13] = [
         ErrorCode::InvalidParams,
         ErrorCode::UnknownCapability,
         ErrorCode::NotFound,
@@ -284,6 +288,7 @@ impl ErrorCode {
         ErrorCode::Io,
         ErrorCode::Render,
         ErrorCode::Internal,
+        ErrorCode::QuotaExceeded,
     ];
 }
 
@@ -384,6 +389,12 @@ where
     /// Permission a *script* must hold to call this (`None` = always allowed).
     pub fn permission(mut self, permission: &str) -> Self {
         self.spec.permission = Some(permission.to_string());
+        self
+    }
+
+    /// Restrict to trusted origins (Host/Rpc/Cli): scripts are always rejected.
+    pub fn control_plane_only(mut self) -> Self {
+        self.spec.control_plane_only = true;
         self
     }
 

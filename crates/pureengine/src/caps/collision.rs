@@ -9,7 +9,7 @@ use bevy::{ecs::reflect::ReflectComponent, reflect::std_traits::ReflectDefault};
 use bevy::{
     ecs::{entity::Entity, hierarchy::ChildOf, world::World},
     math::{Mat4, Vec2, Vec3},
-    prelude::{Aabb2d, Component, IntersectsVolume, Reflect, Transform},
+    prelude::{Aabb2d, Component, IntersectsVolume, Reflect},
 };
 use pure_spec::{EngineError, json, registry::Danger};
 use schemars::JsonSchema;
@@ -47,9 +47,10 @@ struct OverlapResult {
     entities: Vec<String>,
 }
 
-fn bounds(world: &World, entity: Entity) -> Result<Aabb2d> {
+fn bounds(world: &mut World, entity: Entity) -> Result<Aabb2d> {
     let collider = world
         .get::<PureCollider2d>(entity)
+        .cloned()
         .ok_or_else(|| EngineError::invalid_state("entity has no PureCollider2d"))?;
     if collider.size.iter().any(|v| !v.is_finite() || *v <= 0.0)
         || collider.offset.iter().any(|v| !v.is_finite())
@@ -58,20 +59,39 @@ fn bounds(world: &World, entity: Entity) -> Result<Aabb2d> {
             "PureCollider2d size must be positive and all values must be finite",
         ));
     }
-    let mut current = Some(entity);
-    let mut transform = Mat4::IDENTITY;
-    let mut seen = std::collections::HashSet::new();
-    while let Some(id) = current {
-        if !seen.insert(id) {
-            return Err(EngineError::invalid_state(
-                "entity hierarchy contains a cycle",
-            ));
+    {
+        let mut current = Some(entity);
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = current {
+            if !seen.insert(id) {
+                return Err(EngineError::invalid_state(
+                    "entity hierarchy contains a cycle",
+                ));
+            }
+            current = world.get::<ChildOf>(id).map(ChildOf::parent);
         }
-        if let Some(local) = world.get::<Transform>(id) {
-            transform = local.to_matrix() * transform;
-        }
-        current = world.get::<ChildOf>(id).map(ChildOf::parent);
     }
+    let transform = {
+        use bevy::ecs::system::SystemState;
+        use bevy::transform::helper::TransformHelper;
+        let mut state = SystemState::<TransformHelper>::new(world);
+        let helper = match state.get_mut(world) {
+            Ok(h) => h,
+            Err(_) => {
+                return Ok(Aabb2d {
+                    min: Vec2::splat(f32::INFINITY),
+                    max: Vec2::splat(f32::NEG_INFINITY),
+                });
+            }
+        };
+        match helper.compute_global_transform(entity) {
+            Ok(gt) => gt.to_matrix(),
+            Err(_) => world
+                .get::<bevy::prelude::GlobalTransform>(entity)
+                .map(|gt| gt.to_matrix())
+                .unwrap_or(Mat4::IDENTITY),
+        }
+    };
     let half = Vec2::from_array(collider.size) * 0.5;
     let center = Vec2::from_array(collider.offset);
     let mut min = Vec2::splat(f32::INFINITY);

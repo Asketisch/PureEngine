@@ -18,7 +18,7 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 - **Project Control Plane** 作用于磁盘项目与进程生命周期（`init`、`check`、`test`、`run`、MCP 会话启停与重置），由 CLI 与 MCP 控制面显式建模，不再伪装成世界能力；
 - 工具参数、错误码、权限和危险等级来自注册表元数据；传输层只负责输入输出、会话生命周期和格式化。
 
-当前实现状态与目标修订：当前 CLI、stdio reader 和 MCP 已实现，其中当前已落地二进制仍保留 `pure mcp` 单次调用、需加 `--session` 才启用持久暂停世界（见 [status.md](status.md)）。**目标设计修订（待代码对齐）**：将**持久暂停会话**设为 `pure mcp` 默认行为（显式无状态单次调用改为 `--oneshot`），消除 Agent 跨工具调用时世界状态重置的违和感。
+当前实现状态：`pure mcp` 默认持久暂停会话，`--oneshot` 为显式无状态单次，`--session` 兼容接受（已实现并由 CLI 测试验证）。
 
 ## 2. stdio JSON-RPC 传输
 
@@ -170,7 +170,7 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 
 弃用窗口：`--session` 保留两个里程碑后移除；无状态会话不得静默丢世界——客户端未声明模式时一律按持久处理，需要单次必须显式 `--oneshot`。`run` 工具参数冻结：`{frames?: u32, screenshot_path?: string}`，语义为「在当前持久会话推进 N 帧（默认 1）并可选截图」，不再另起进程；与 `pure run` 进程模型同名异义在此显式区分，文档标注 `[MCP run ≠ CLI run]`。
 
-目标默认行为（待代码从当前 `--session` 旗标切换为默认）：
+目标默认行为（已切换为默认）：
 
 1. 客户端连接后，`pure mcp` 默认启动**持久且初始暂停**的受控世界会话（支持 `--headless` 离屏 GPU 或 `--no-render` 纯逻辑模式；一次性无状态调用通过 `--oneshot` 显式开启）；
 2. 工具调用进入与 JSON-RPC 相同的 Capability 调用路径，每次观察与截图返回 `(session_id, sim_step, world_rev)`（见 [ADR-0005](adr/0005-agent-verification.md)）；
@@ -292,4 +292,4 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 
 `pure test --frames N` 默认运行 30 次固定时间步更新，允许 1..10000。自动发现 `tests/` 中的 Lua、JS、TS 文件，每个文件在独立无渲染项目中加载并运行。未发现文件时运行项目冒烟。错误或未完成响应产生非零退出码，JSON 输出保留 `ok`、`script_errors`、`output` 并附 `cases`。每个用例报告实际更新次数和请求次数，脚本提前中止步进时测试失败。
 
-`pure mcp` 目标默认行为为持久暂停会话（当前代码实现需传 `--session` 启用），支持 `app.step`、`app.resume`、`app.pause` 及只读控制旁路。`--headless` 支持离屏截图。关闭 stdin 时服务器在完成收尾后退出；调用 `app.quit` 时先发送响应，再以指定退出码结束会话。
+`pure mcp` 默认持久暂停会话（`--session` 兼容、`--oneshot` 显式单次），支持 `app.step`、`app.resume`、`app.pause` 及只读控制旁路；`initialize` 回 `session_mode`。`--headless` 支持离屏截图。关闭 stdin 时服务器在完成收尾后退出；调用 `app.quit` 时先发送响应，再以指定退出码结束会话。

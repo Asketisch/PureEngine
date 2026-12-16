@@ -1,6 +1,6 @@
 # ADR-0006：安全权限边界、资源配额与 M6 能力三层扩展宪章
 
-- 状态：已接受（设计定稿，待代码对齐）
+- 状态：已接受（设计定稿；§2-3 安全边界/配额第一阶段代码已落地并验证，见 status.md）
 - 日期：2026-12-16
 - 关联：[ADR-0002](0002-single-capability-registry.md)、[ADR-0003](0003-reflection-json-and-script-components.md)、[ADR-0005](0005-agent-verification.md)；T-18、T-20、T-22、T-36、T-37
 

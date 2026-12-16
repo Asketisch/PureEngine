@@ -6,7 +6,11 @@
 //! [`crate::bridge`], so every capability a script can use is one the CLI and the RPC
 //! server expose too.
 
-use std::{collections::VecDeque, path::Path, time::Instant};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::Path,
+    time::Instant,
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -82,11 +86,15 @@ pub trait ScriptHost: 'static {
     fn language(&self) -> Language;
 
     /// Compile and run `source` as script `id`, replacing any previous version.
+    /// Load `source` as `id`. `modules` maps relative specifiers (as written in the
+    /// source) to their file contents, collected by the hub; hosts expose them through
+    /// their language module system.
     fn load(
         &mut self,
         ctx: &mut EngineCtx,
         id: &str,
         source: &str,
+        modules: &BTreeMap<String, String>,
     ) -> Result<ScriptInfo, EngineError>;
 
     /// Forget a script. Returns `false` if it was not loaded.
@@ -116,6 +124,101 @@ pub trait ScriptHost: 'static {
     }
 }
 
+/// Relative module specifiers referenced by a script source (Lua `require`, JS `import`).
+fn module_specifiers(source: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for marker in [
+        "require(\"",
+        "require('",
+        "from \"",
+        "from '",
+        "import \"",
+        "import '",
+    ] {
+        let quote = marker.chars().last().expect("marker ends with a quote");
+        let mut rest = source;
+        while let Some(start) = rest.find(marker) {
+            let after = &rest[start + marker.len()..];
+            let Some(end) = after.find(quote) else { break };
+            let spec = &after[..end];
+            if !spec.is_empty() && !out.iter().any(|s| s == spec) {
+                out.push(spec.to_string());
+            }
+            rest = &after[end..];
+        }
+    }
+    out
+}
+
+/// Collapse `.` and `..` segments of a relative path; `None` when it escapes the root.
+fn normalize_relative(path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    let normalized = path.replace('\\', "/");
+    for segment in normalized.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Read the project-relative modules a script references, confined to `root`.
+/// Keys are the specifiers exactly as written in the source (what the host looks up).
+pub fn collect_modules(root: &Path, entry_id: &str, source: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let entry_dir = Path::new(entry_id)
+        .parent()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    for spec in module_specifiers(source) {
+        // Bare specifiers are Lua's `require("lib")`; "pureengine" simply finds no
+        // file and is skipped, keeping resolution confined to the project root.
+        let joined = if entry_dir.is_empty() {
+            spec.clone()
+        } else {
+            format!("{entry_dir}/{spec}")
+        };
+        let Some(rel) = normalize_relative(&joined) else {
+            continue;
+        };
+        // Lua's `require("lib")` omits the extension; try the literal path first.
+        for candidate in [rel.clone(), format!("{rel}.lua")] {
+            let Ok(path) = crate::project::resolve_script_path(root, Path::new(&candidate)) else {
+                continue;
+            };
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                out.insert(spec.clone(), text);
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Mark `entity` as owned by the script currently calling (refcounted by script id).
+pub fn mark_owner(ctx: &mut EngineCtx, entity: bevy::ecs::entity::Entity) {
+    let Some(script) = (match ctx.session().origin.clone() {
+        crate::ctx::Origin::Script { script, .. } => Some(script),
+        _ => None,
+    }) else {
+        return;
+    };
+    if let Ok(mut target) = ctx.world().get_entity_mut(entity) {
+        let mut owned = target
+            .get::<crate::engine::ScriptOwned>()
+            .cloned()
+            .unwrap_or_default();
+        if !owned.0.contains(&script) {
+            owned.0.push(script);
+        }
+        target.insert(owned);
+    }
+}
+
 /// Per-frame events the hub delivers. Anything else is a Bevy message name.
 pub const EVENT_INIT: &str = "init";
 pub const EVENT_UPDATE: &str = "update";
@@ -130,6 +233,8 @@ pub struct ScriptHub {
     errors: VecDeque<ScriptError>,
     last_watch: Instant,
     initialized: bool,
+    /// Module contents each script was last loaded with (change detection for reload).
+    loaded_modules: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl std::fmt::Debug for ScriptHub {
@@ -149,6 +254,7 @@ impl ScriptHub {
             errors: VecDeque::new(),
             last_watch: Instant::now(),
             initialized: false,
+            loaded_modules: BTreeMap::new(),
         }
     }
 
@@ -212,7 +318,15 @@ impl ScriptHub {
                 "cannot tell the language of `{id}` from its extension; use .lua, .js or .ts"
             )));
         };
-        let info = self.host_mut(language)?.load(ctx, id, source)?;
+        let modules = match ctx.session().project.as_ref() {
+            Some(project) => collect_modules(&project.root, id, source),
+            None => BTreeMap::new(),
+        };
+        let result = self.host_mut(language)?.load(ctx, id, source, &modules);
+        // Record the snapshot even when the load failed, otherwise a broken script
+        // would look "changed" on every watch tick and reload in a loop.
+        self.loaded_modules.insert(id.to_string(), modules);
+        let info = result?;
         if self.initialized
             && let Err(err) =
                 self.host_mut(language)?
@@ -228,11 +342,72 @@ impl ScriptHub {
         Ok(info)
     }
 
-    pub fn unload(&mut self, id: &str) -> Result<ScriptInfo, EngineError> {
+    /// Emit the `unload` hook (errors are diagnostic only, never block).
+    fn emit_unload(&mut self, ctx: &mut EngineCtx, id: &str, reason: &str) {
         for host in &mut self.hosts {
-            if let Some(info) = host.list().into_iter().find(|s| s.id == id) {
-                host.unload(id);
+            if let Err(err) = host.emit_to(ctx, id, "unload", serde_json::json!({"reason": reason}))
+            {
+                ctx.log(
+                    crate::log_buffer::LogLevel::Warn,
+                    format!("`unload` hook for `{id}` failed: {err}"),
+                );
+            }
+        }
+    }
+    /// Decrement ScriptOwned for `id`; despawn entities whose owner list empties.
+    fn cleanup_owned(&mut self, ctx: &mut EngineCtx, id: &str) {
+        let world = ctx.world();
+        let mut victims = Vec::new();
+        // Collect via iteration over all entities with ScriptOwned.
+        let mut q = bevy::ecs::query::QueryState::<(
+            bevy::ecs::entity::Entity,
+            &crate::engine::ScriptOwned,
+        )>::new(world);
+        let mut updates: Vec<(bevy::ecs::entity::Entity, Vec<String>)> = Vec::new();
+        for (ent, owned) in q.iter(world) {
+            if owned.0.iter().any(|o| o == id) {
+                let remaining: Vec<String> = owned
+                    .0
+                    .iter()
+                    .filter(|o| o.as_str() != id)
+                    .cloned()
+                    .collect();
+                if remaining.is_empty() {
+                    victims.push(ent);
+                } else {
+                    updates.push((ent, remaining));
+                }
+            }
+        }
+        for (ent, remaining) in updates {
+            if let Ok(mut e) = world.get_entity_mut(ent) {
+                e.insert(crate::engine::ScriptOwned(remaining));
+            }
+        }
+        for ent in victims {
+            world.despawn(ent);
+        }
+        // Runtime assets owned solely by this script.
+        let keys = world
+            .get_resource::<crate::runtime_assets::RuntimeAssets>()
+            .map(|a| a.keys_owned_by(id))
+            .unwrap_or_default();
+        if let Some(mut assets) = world.get_resource_mut::<crate::runtime_assets::RuntimeAssets>() {
+            for k in keys {
+                assets.remove(&k);
+            }
+        }
+    }
+    pub fn unload(&mut self, ctx: &mut EngineCtx, id: &str) -> Result<ScriptInfo, EngineError> {
+        for _host in &mut self.hosts {
+            if let Some(info) = _host.list().into_iter().find(|s| s.id == id) {
+                self.emit_unload(ctx, id, "unload");
+                self.cleanup_owned(ctx, id);
+                for host in &mut self.hosts {
+                    host.unload(id);
+                }
                 self.errors.retain(|e| e.script != id);
+                self.loaded_modules.remove(id);
                 return Ok(info);
             }
         }
@@ -247,6 +422,7 @@ impl ScriptHub {
             }
         }
         self.errors.clear();
+        self.loaded_modules.clear();
         all
     }
 
@@ -332,7 +508,7 @@ impl ScriptHub {
         let sources: Vec<(String, String)> = self
             .list()
             .into_iter()
-            .filter(|info| info.status == ScriptStatus::Loaded)
+            .filter(|info| matches!(info.status, ScriptStatus::Loaded | ScriptStatus::Error))
             .filter_map(|info| {
                 let path = match crate::project::resolve_script_path(root, Path::new(&info.id)) {
                     Ok(path) => path,
@@ -348,11 +524,17 @@ impl ScriptHub {
                 };
                 let source = std::fs::read_to_string(&path).ok()?;
                 let unchanged = self.host_source_matches(&info.id, &source);
-                (!unchanged).then_some((info.id, source))
+                let modules = collect_modules(root, &info.id, &source);
+                let modules_unchanged = self.loaded_modules.get(&info.id) == Some(&modules);
+                (!unchanged || !modules_unchanged).then_some((info.id, source))
             })
             .collect();
         let count = sources.len();
         for (id, source) in sources {
+            if self.config.clean_on_reload {
+                self.emit_unload(ctx, &id, "reload");
+                self.cleanup_owned(ctx, &id);
+            }
             if let Err(err) = self.load(ctx, &id, &source) {
                 ctx.log(
                     crate::log_buffer::LogLevel::Warn,
@@ -380,8 +562,9 @@ impl ScriptHost for Box<dyn ScriptHost> {
         ctx: &mut EngineCtx,
         id: &str,
         source: &str,
+        modules: &BTreeMap<String, String>,
     ) -> Result<ScriptInfo, EngineError> {
-        (**self).load(ctx, id, source)
+        (**self).load(ctx, id, source, modules)
     }
     fn unload(&mut self, id: &str) -> bool {
         (**self).unload(id)
@@ -436,6 +619,46 @@ pub fn update_payload(dt: f64, elapsed: f64, frame: u64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collect_modules_reads_relative_deps_only() {
+        let root = std::env::temp_dir().join(format!("pure-modules-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::write(root.join("scripts/lib.lua"), "return { answer = 42 }").unwrap();
+        std::fs::write(root.join("scripts/util.js"), "export const n = 1;").unwrap();
+        std::fs::write(root.join("outside.lua"), "return 1").unwrap();
+        let source = r#"
+local lib = require("lib")
+local util = require("./util.js")
+local bad = require("../../outside")
+"#;
+        let modules = collect_modules(&root, "scripts/main.lua", source);
+        assert_eq!(
+            modules.get("lib").map(String::as_str),
+            Some("return { answer = 42 }")
+        );
+        assert_eq!(
+            modules.get("./util.js").map(String::as_str),
+            Some("export const n = 1;")
+        );
+        // Escaping the project root is never read.
+        assert!(!modules.contains_key("../../outside"), "{modules:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn normalize_relative_rejects_escapes() {
+        assert_eq!(
+            normalize_relative("scripts/./lib.lua").as_deref(),
+            Some("scripts/lib.lua")
+        );
+        assert_eq!(
+            normalize_relative("scripts/../tests/a.lua").as_deref(),
+            Some("tests/a.lua")
+        );
+        assert_eq!(normalize_relative("../outside.lua"), None);
+    }
 
     #[test]
     fn errors_fold_repeats_and_respect_the_cap() {

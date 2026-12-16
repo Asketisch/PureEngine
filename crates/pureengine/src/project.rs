@@ -167,45 +167,144 @@ fn default_true() -> bool {
     true
 }
 
-/// Permission tags a script may hold. Tags gate *escape hatches* only; every untagged
-/// capability is available to scripts by default.
+/// Permission tags a script may hold (ADR-0007 §4/§7). Six effective tags plus the
+/// reserved `net`/`process` (no capability uses them in v1; `pure check` warns).
 pub mod permission {
-    /// Read files through engine capabilities (e.g. outside the asset root).
     pub const FS_READ: &str = "fs.read";
-    /// Write files (screenshots, saved scenes, text files).
     pub const FS_WRITE: &str = "fs.write";
-    /// Open network connections.
-    pub const NET: &str = "net";
-    /// Spawn child processes.
-    pub const PROCESS: &str = "process";
-    /// Load / evaluate / unload scripts at runtime.
-    pub const SCRIPT: &str = "script";
-    /// Quit, pause, resume, step and resize the app.
     pub const ENGINE_CONTROL: &str = "engine.control";
+    pub const WORLD_ADMIN: &str = "world.admin";
+    pub const INPUT_INJECT: &str = "input.inject";
+    pub const AUDIO_WRITE: &str = "audio.write";
+    pub const NET: &str = "net";
+    pub const PROCESS: &str = "process";
 
-    pub const ALL: [&str; 6] = [FS_READ, FS_WRITE, NET, PROCESS, SCRIPT, ENGINE_CONTROL];
+    /// Effective v1 tags; `"*"` snapshots exactly this frozen set (ADR-0007 §6).
+    pub const EFFECTIVE: [&str; 6] = [
+        FS_READ,
+        FS_WRITE,
+        ENGINE_CONTROL,
+        WORLD_ADMIN,
+        INPUT_INJECT,
+        AUDIO_WRITE,
+    ];
+    pub const RESERVED: [&str; 2] = [NET, PROCESS];
+    pub const ALL: [&str; 8] = [
+        FS_READ,
+        FS_WRITE,
+        ENGINE_CONTROL,
+        WORLD_ADMIN,
+        INPUT_INJECT,
+        AUDIO_WRITE,
+        NET,
+        PROCESS,
+    ];
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Permissions {
-    /// Tags granted to scripts. Untagged capabilities need no grant.
+    /// Default bucket: tags for scripts without their own bucket.
+    #[serde(default)]
+    pub grants: Vec<String>,
+    /// Per-script buckets keyed by script id (project-relative, `/` separators).
+    /// A matching bucket *replaces* the default bucket for that script.
+    #[serde(default)]
+    pub scripts: std::collections::BTreeMap<String, ScriptGrants>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptGrants {
     #[serde(default)]
     pub grants: Vec<String>,
 }
 
+fn bucket_grants(grants: &[String], tag: &str) -> bool {
+    grants
+        .iter()
+        .any(|g| g == tag || (g == "*" && permission::EFFECTIVE.contains(&tag)))
+}
+
 impl Permissions {
     pub fn grants(&self, tag: &str) -> bool {
-        self.grants.iter().any(|g| g == "*" || g == tag)
+        bucket_grants(&self.grants, tag)
     }
 
-    /// Unknown tags, for `pure check`.
+    /// Grants for `script_id` (by bucket when present, else the default bucket).
+    pub fn grants_for(&self, script_id: &str, tag: &str) -> bool {
+        match self.scripts.get(script_id) {
+            Some(bucket) => bucket_grants(&bucket.grants, tag),
+            None => self.grants(tag),
+        }
+    }
+
+    /// Unknown tags across all buckets, for `pure check` (deduped by caller context).
     pub fn unknown_grants(&self) -> Vec<&str> {
-        self.grants
+        let mut out: Vec<&str> = self
+            .grants
             .iter()
             .map(String::as_str)
             .filter(|g| *g != "*" && !permission::ALL.contains(g))
-            .collect()
+            .collect();
+        for bucket in self.scripts.values() {
+            out.extend(
+                bucket
+                    .grants
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|g| *g != "*" && !permission::ALL.contains(g)),
+            );
+        }
+        out
+    }
+}
+
+/// `[limits]` session quotas (ADR-0006 §3). Zero in any field means the default.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    #[serde(default = "default_max_entities")]
+    pub max_entities: u64,
+    #[serde(default = "default_max_runtime_assets")]
+    pub max_runtime_assets: u64,
+    #[serde(default = "default_max_runtime_asset_bytes")]
+    pub max_runtime_asset_bytes: u64,
+}
+const fn default_max_entities() -> u64 {
+    10_000
+}
+const fn default_max_runtime_assets() -> u64 {
+    1_024
+}
+const fn default_max_runtime_asset_bytes() -> u64 {
+    256 * 1024 * 1024
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_entities: default_max_entities(),
+            max_runtime_assets: default_max_runtime_assets(),
+            max_runtime_asset_bytes: default_max_runtime_asset_bytes(),
+        }
+    }
+}
+impl Limits {
+    pub fn validate(&self) -> Vec<(&'static str, &'static str)> {
+        let mut errors = Vec::new();
+        for (field, value) in [
+            ("max_entities", self.max_entities),
+            ("max_runtime_assets", self.max_runtime_assets),
+            ("max_runtime_asset_bytes", self.max_runtime_asset_bytes),
+        ] {
+            if value == 0 {
+                errors.push((
+                    field,
+                    "must be positive (or omit the field for the default)",
+                ));
+            }
+        }
+        errors
     }
 }
 
@@ -227,6 +326,8 @@ pub struct ScriptsConfig {
     /// How many script errors to keep in `script.errors`.
     #[serde(default = "default_max_errors")]
     pub max_errors: usize,
+    #[serde(default)]
+    pub clean_on_reload: bool,
 }
 
 impl Default for ScriptsConfig {
@@ -237,6 +338,7 @@ impl Default for ScriptsConfig {
             memory_mb: default_memory_mb(),
             watch: true,
             max_errors: default_max_errors(),
+            clean_on_reload: false,
         }
     }
 }
@@ -366,6 +468,8 @@ pub struct Project {
     pub time: TimeConfig,
     #[serde(default)]
     pub render: RenderConfig,
+    #[serde(default)]
+    pub limits: Limits,
 }
 
 /// A project loaded from disk together with its root directory.
@@ -465,6 +569,27 @@ impl Project {
                 format!("invalid [time] {field}: {message}"),
             ));
         }
+        for (field, message) in self.limits.validate() {
+            problems.push(ProjectProblem::error(
+                "project.toml",
+                format!("invalid [limits] {field}: {message}"),
+            ));
+        }
+        if self.permissions.grants.iter().any(|g| g == "*")
+            || self
+                .permissions
+                .scripts
+                .values()
+                .any(|b| b.grants.iter().any(|g| g == "*"))
+        {
+            problems.push(
+                ProjectProblem::warning(
+                    "project.toml",
+                    "wildcard grant expands to the six effective v1 tags",
+                )
+                .with_hint("prefer explicit tags so a future tag is not granted silently"),
+            );
+        }
         for grant in self.permissions.unknown_grants() {
             problems.push(
                 ProjectProblem::warning(
@@ -509,7 +634,7 @@ pub fn manifest_template(name: &str, entry: &str, dimension: Dimension) -> Strin
         "[project]\nname = \"{name}\"\nversion = \"0.1.0\"\ndescription = \"\"\nentry = \"{entry}\"\ndimension = \"{dim}\"\n\n\
          [window]\ntitle = \"{name}\"\nwidth = 1280\nheight = 720\nresizable = true\nvsync = true\n\n\
          [permissions]\n# Tags granted to scripts. Untagged capabilities are always allowed.\n\
-         # Available: fs.read, fs.write, net, process, script, engine.control\ngrants = []\n\n\
+         # Available: fs.read, fs.write, engine.control, world.admin, input.inject, audio.write\ngrants = []\n\n\
          [scripts]\n# Extra scripts, each in its own isolated VM.\nentries = []\n\
          # Milliseconds a single callback may run before it is interrupted.\ntimeout_ms = 1000\n\
          # Memory budget per script VM, in MiB.\nmemory_mb = 64\n\
@@ -560,8 +685,13 @@ mod tests {
         assert_eq!(Language::from_path(Path::new("a/b.txt")), None);
         let permissions = Permissions {
             grants: vec!["*".into()],
+            ..Default::default()
         };
-        assert!(permissions.grants(permission::NET));
+        assert!(permissions.grants(permission::FS_READ));
+        assert!(
+            !permissions.grants(permission::NET),
+            "reserved tags are not in the * snapshot"
+        );
         assert_eq!(Permissions::default().unknown_grants(), Vec::<&str>::new());
     }
 }

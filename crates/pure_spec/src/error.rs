@@ -35,6 +35,8 @@ pub enum ErrorCode {
     Render,
     /// Engine bug. The message contains the panic text — please report it.
     Internal,
+    /// A session quota (`[limits]`) would be exceeded (`details` `{limit, used, requested, resource}`).
+    QuotaExceeded,
 }
 
 impl ErrorCode {
@@ -79,6 +81,9 @@ impl ErrorCode {
             Self::Render => "GPU or renderer failure.",
             Self::Internal => {
                 "Engine bug (a panic was caught). The message contains the panic text — please report it."
+            }
+            Self::QuotaExceeded => {
+                "Session quota exceeded. Release resources (`asset.release` / despawn) or raise `[limits]` in project.toml."
             }
         }
     }
@@ -170,6 +175,16 @@ impl EngineError {
                 "add `{permission}` to `[permissions] capabilities` in project.toml"
             ))
             .with_details(json!({ "permission": permission }))
+    }
+
+    pub fn quota_exceeded(limit: u64, used: u64, requested: u64, resource: &str) -> Self {
+        Self::new(
+            ErrorCode::QuotaExceeded,
+            format!("{resource} quota exceeded: limit {limit}, used {used}, requested {requested}"),
+        )
+        .with_details(
+            json!({ "limit": limit, "used": used, "requested": requested, "resource": resource }),
+        )
     }
 
     pub fn timeout(message: impl Into<String>) -> Self {

@@ -235,6 +235,10 @@ impl EngineConfig {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EngineOwned;
 
+/// Owning script ids for entities created by scripts (refcounted list).
+#[derive(Component, Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScriptOwned(pub Vec<String>);
+
 /// The off-screen image cameras render into in [`Mode::Headless`].
 #[derive(Resource, Clone, Debug)]
 pub struct HeadlessTarget(pub Handle<Image>);
@@ -427,6 +431,11 @@ impl Engine {
         session.default_origin = if config.rpc { Origin::Rpc } else { Origin::Cli };
         session.project = config.project.clone();
         session.permissions = config.permissions();
+        session.limits = config
+            .project
+            .as_ref()
+            .map(|p| p.config.limits.clone())
+            .unwrap_or_default();
         session.rpc_in = hosts.rpc_in;
         session.rpc_out = Some(match hosts.rpc_out {
             Some(out) => out,
@@ -781,6 +790,8 @@ fn script_update(world: &mut World) {
         if ctx.session().paused && !ctx.session().stepping {
             return;
         }
+        ctx.session().sim_step += 1;
+        ctx.session().world_rev += 1;
         ctx.session().update_frames += 1;
         let payload = update_payload(dt, elapsed, ctx.frame());
         let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, crate::script::EVENT_UPDATE, payload));

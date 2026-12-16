@@ -139,7 +139,7 @@ EngineCtx::call_as(origin, name, params)
 
 - 程序化资产（`asset.create_*`、运行时键）**不**挂 `assets`：其谓词为进程内 `RuntimeAssets` 存在，三模式均可；「资产」一词在契约层只指文件资产服务器，程序化资产称「运行时资产」以消歧；
 - `render.set_*` 政策统一：写资源型 setter（`set_clear_color`/`set_msaa`）三模式均成功（no_render 只写资源、不产生画面）；`set_ambient` 因依赖环境光资源构建，no_render 返回 `UNSUPPORTED` 并在能力表显式标注，不再靠 `renders()` 泛谓词猜测；
-- **集中门禁（[ADR-0002](adr/0002-single-capability-registry.md) 修订，待代码对齐）**：注册表在权限检查之后、参数解码之前按上表统一校验（各检查层的先后以 ADR-0002 冻结表的全序为准），不满足返回 `UNSUPPORTED`（details：`{missing:[...], suggested_modes:[...]}`），handler 不再分散判断。失败优先级见 protocols §6。
+- **集中门禁（[ADR-0002](adr/0002-single-capability-registry.md)）**：注册表在权限检查之后、参数解码之前按上表统一校验（各检查层的先后以 ADR-0002 冻结表的全序为准），不满足返回 `UNSUPPORTED`（details：`{missing:[...], suggested_modes:[...]}`），handler 不再分散判断。失败优先级见 protocols §6。
 - **当前代码基线提醒**：现阶段多数模式拦截仍位于各 handler（`check_path` 以 `renders()` 守文件能力即属此类，以 [status.md](status.md) 为准），后续迁移须为每个 `requires` 能力补齐三模式对比回归测试（testing §8）。
 
 ## 6. 能力分组（目标清单与当前状态）
@@ -223,7 +223,7 @@ EngineCtx::call_as(origin, name, params)
 | `asset.create_texture` | 创建纯色纹理，返回 `runtime:` 键 | 已注册 |
 | `asset.create_material_2d` | 创建 2D 材质 | 已注册 |
 | `asset.create_material_3d` | 用 `StandardMaterial` 字段创建 3D 材质 | 已注册 |
-| `asset.release` | 释放不再使用的 `runtime:` 资产并归还配额 | 规划（ADR-0006） |
+| `asset.release` | 释放不再使用的 `runtime:` 资产并归还配额 | 已实现（无标签，配额回收；`by_id` 为 `AssetKey` 强类型键） |
 
 路径安全规则、支持的扩展名与模式限制见 [reflect-json.md](reflect-json.md) 和 [project-format.md](project-format.md)。
 
@@ -256,7 +256,7 @@ EngineCtx::call_as(origin, name, params)
 
 - `audio`：提供播放、停止、暂停、恢复、音量和列表；写操作的目标权限为 `audio.write`，`audio.list` 为只读；
 - `script`：`load`/`unload`/`reload`/`eval`/`clear_errors` 收敛为控制面独占（不开放给 `Origin::Script`），`list`/`events`/`errors` 对只读观察开放；
-- `operation`（规划新增，[ADR-0005](adr/0005-agent-verification.md)）：`operation.status` 与 `operation.cancel` 走 Phase 1 控制旁路，不被单 Pending 阻塞队列饥饿，允许查询与中止挂起中的异步操作。
+- `operation`（[ADR-0005](adr/0005-agent-verification.md)）：`operation.status` 与 `operation.cancel` 走控制旁路（`op_id` 为当前 Pending 的请求 id 字符串，精确匹配才可取消），不被单 Pending 阻塞队列饥饿。
 
 详细契约见 [technical/capability-spec.md](technical/capability-spec.md)。
 

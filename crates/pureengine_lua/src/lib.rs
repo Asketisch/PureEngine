@@ -145,12 +145,13 @@ impl ScriptHost for LuaHost {
         ctx: &mut pureengine::ctx::EngineCtx,
         id: &str,
         source: &str,
+        modules: &BTreeMap<String, String>,
     ) -> Result<ScriptInfo, EngineError> {
         let started = Instant::now();
         let origin = Origin::script("lua", id);
         let lua = make_vm(self.timeout_ms, self.memory_mb, origin.clone())?;
         // Install the engine object for this VM.
-        install_engine(&lua, origin.clone(), self.timeout_ms)?;
+        install_engine(&lua, origin.clone(), self.timeout_ms, modules)?;
         let chunk = lua.load(source).set_name(id);
         let mut failure: Option<ScriptFailure> = None;
         let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
@@ -222,7 +223,7 @@ impl ScriptHost for LuaHost {
     ) -> Result<JsonValue, EngineError> {
         let origin = Origin::script("lua", name);
         let lua = make_vm(self.timeout_ms, self.memory_mb, origin.clone())?;
-        install_engine(&lua, origin.clone(), self.timeout_ms)?;
+        install_engine(&lua, origin.clone(), self.timeout_ms, &BTreeMap::new())?;
         let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
         let result = self.run_guarded(&lua, deadline, || {
             lua.load(code).set_name(name).eval::<LuaValue>()
@@ -398,22 +399,68 @@ fn lua_value_string(lua: &Lua, value: &LuaValue) -> String {
     }
 }
 
-fn install_engine(lua: &Lua, origin: Origin, _timeout_ms: u64) -> Result<(), EngineError> {
+fn strip_markers(v: JsonValue) -> JsonValue {
+    match v {
+        JsonValue::Object(mut m) => {
+            if let Some(inner) = m.remove("__pure_array") {
+                return strip_markers(inner);
+            }
+            if let Some(inner) = m.remove("__pure_object") {
+                return strip_markers(inner);
+            }
+            JsonValue::Object(
+                m.into_iter()
+                    .map(|(k, val)| (k, strip_markers(val)))
+                    .collect(),
+            )
+        }
+        JsonValue::Array(a) => JsonValue::Array(a.into_iter().map(strip_markers).collect()),
+        other => other,
+    }
+}
+
+fn install_engine(
+    lua: &Lua,
+    origin: Origin,
+    _timeout_ms: u64,
+    modules: &BTreeMap<String, String>,
+) -> Result<(), EngineError> {
     let globals = lua.globals();
     let pure: Table = globals.get("pureengine").map_err(lua_err)?;
     // engine.call(name, params)
     let origin_call = origin.clone();
     let call_fn = lua
         .create_function(move |lua, (name, params): (String, LuaValue)| {
-            let params: JsonValue = lua
-                .from_value(params)
-                .map_err(|e| mlua::Error::runtime(format!("params are not JSON: {e}")))?;
+            let params: JsonValue = strip_markers(
+                lua.from_value(params)
+                    .map_err(|e| mlua::Error::runtime(format!("params are not JSON: {e}")))?,
+            );
             let result = bridge::call_as(origin_call.clone(), &name, params)
                 .map_err(|e| mlua::Error::runtime(format!("{:?}: {}", e.code, e.message)))?;
             lua.to_value(&result)
         })
         .map_err(lua_err)?;
     pure.set("call", call_fn).map_err(lua_err)?;
+    pure.set(
+        "array",
+        lua.create_function(|lua, t: LuaValue| {
+            let m = lua.create_table()?;
+            m.set("__pure_array", t.clone())?;
+            Ok(m)
+        })
+        .map_err(lua_err)?,
+    )
+    .map_err(lua_err)?;
+    pure.set(
+        "object",
+        lua.create_function(|lua, t: LuaValue| {
+            let m = lua.create_table()?;
+            m.set("__pure_object", t.clone())?;
+            Ok(m)
+        })
+        .map_err(lua_err)?,
+    )
+    .map_err(lua_err)?;
     // engine.on(event, handler) — recorded in a private registry table read back after load.
     let handlers = lua.create_table().map_err(lua_err)?;
     globals.set("__pure_handlers", handlers).map_err(lua_err)?;
@@ -466,15 +513,34 @@ fn install_engine(lua: &Lua, origin: Origin, _timeout_ms: u64) -> Result<(), Eng
     install_group_proxies(lua, &pure, &catalog, origin)?;
     // Entity userdata type.
     register_entity(lua)?;
-    // require("pureengine") returns the same table.
+    // require(): "pureengine", else a module captured at load time (project-relative only).
     let pure_clone = pure.clone();
+    let module_map: BTreeMap<String, String> = modules.clone();
     let require_fn = lua
-        .create_function(move |_, _name: String| Ok(pure_clone.clone()))
+        .create_function(move |lua, name: String| -> mlua::Result<LuaValue> {
+            if name == "pureengine" {
+                return Ok(LuaValue::Table(pure_clone.clone()));
+            }
+            // Specifiers are stored exactly as written in the source; accept the usual
+            // Lua spellings (bare name, with extension, with a leading `./`).
+            let mut candidates = vec![name.clone(), format!("{name}.lua"), format!("./{name}"), format!("./{name}.lua")];
+            let suffix = format!("/{name}.lua");
+            for spec in module_map.keys() {
+                if spec.ends_with(&suffix) {
+                    candidates.push(spec.clone());
+                }
+            }
+            for candidate in candidates {
+                if let Some(source) = module_map.get(&candidate) {
+                    return lua.load(source.as_str()).set_name(candidate).eval::<LuaValue>();
+                }
+            }
+            Err(mlua::Error::runtime(format!(
+                "module not found: {name} (only pureengine and project-relative modules inside the project are loadable)"
+            )))
+        })
         .map_err(lua_err)?;
-    // Replace globals.require with a restricted one: pureengine or project-relative lua files are
-    // loaded by the standard loader only for pureengine here; other modules go through package.path
-    // which we leave unset, so they fail cleanly.
-    let _ = require_fn;
+    globals.set("require", require_fn).map_err(lua_err)?;
     globals.set("engine", pure).map_err(lua_err)?;
     Ok(())
 }
@@ -572,9 +638,10 @@ impl UserData for EntityHandle {
             lua.to_value(&components)
         });
         methods.add_method("set", |lua, this, params: LuaValue| {
-            let params: JsonValue = lua
-                .from_value(params)
-                .map_err(|e| mlua::Error::runtime(format!("params are not JSON: {e}")))?;
+            let params: JsonValue = strip_markers(
+                lua.from_value(params)
+                    .map_err(|e| mlua::Error::runtime(format!("params are not JSON: {e}")))?,
+            );
             let wrapped = json!({ "entity": this.id, "components": params });
             bridge::call("world.set", wrapped)
                 .map_err(|e| mlua::Error::runtime(format!("{:?}: {}", e.code, e.message)))?;

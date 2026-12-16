@@ -29,6 +29,7 @@ use pure_spec::{EngineError, registry::Danger};
 use crate::{
     caps::{Result, components, types},
     ctx::EngineCtx,
+    project::permission,
     reflect_json::color_from_json,
     rpc::Pending,
     runtime_assets::RuntimeAssets,
@@ -98,12 +99,55 @@ fn state_label(state: Option<LoadState>) -> &'static str {
 }
 
 /// Store an asset made in memory and return its `runtime:` key.
-fn register_asset<A: Asset>(ctx: &mut EngineCtx, kind: &str, asset: A) -> String {
+fn register_asset<A: Asset>(
+    ctx: &mut EngineCtx,
+    kind: &str,
+    asset: A,
+    bytes: u64,
+) -> Result<String> {
     let type_name = short_name(std::any::type_name::<A>());
+    let limits = ctx.session().limits.clone();
+    let (count, used) = {
+        let a = ctx.world().resource::<RuntimeAssets>();
+        (a.len() as u64, a.bytes_used())
+    };
+    if count >= limits.max_runtime_assets {
+        return Err(EngineError::quota_exceeded(
+            limits.max_runtime_assets,
+            count,
+            1,
+            "runtime_assets",
+        ));
+    }
+    if used.saturating_add(bytes) > limits.max_runtime_asset_bytes {
+        return Err(EngineError::quota_exceeded(
+            limits.max_runtime_asset_bytes,
+            used,
+            bytes,
+            "runtime_bytes",
+        ));
+    }
     let handle = ctx.world().resource_mut::<Assets<A>>().add(asset);
-    ctx.world()
-        .resource_mut::<RuntimeAssets>()
-        .insert(kind, &type_name, handle.into())
+    let key = ctx.world().resource_mut::<RuntimeAssets>().insert_sized(
+        kind,
+        &type_name,
+        handle.into(),
+        bytes,
+    );
+    if let crate::ctx::Origin::Script { script, .. } = ctx.session().origin.clone() {
+        ctx.world()
+            .resource_mut::<RuntimeAssets>()
+            .set_owner(&key, script);
+    }
+    Ok(key)
+}
+fn mesh_bytes(m: &bevy::mesh::Mesh) -> u64 {
+    let v = m.count_vertices() as u64;
+    let i = m.indices().map(|x| x.len() as u64).unwrap_or(0);
+    v * 32 + i * 4
+}
+fn image_bytes(w: u32, h: u32) -> u64 {
+    (w as u64) * (h as u64) * 4
 }
 
 // ------------------------------------------------------------------ files
@@ -204,17 +248,21 @@ fn load(ctx: &mut EngineCtx, params: LoadParams) -> Result<Value> {
         return Err(EngineError::invalid_state(pending.busy_message()));
     }
     let id = ctx.session().current_request.clone();
+    let op_id = ctx.session().next_op_id();
     let server = ctx.world().resource::<AssetServer>();
     let loaded = server.load_builder().load_untyped(params.path.clone());
     let handle: UntypedHandle = loaded.untyped();
     ctx.session().set_pending(Pending::Load {
         id,
+        op_id: op_id.clone(),
         path: params.path.clone(),
         asset_type: asset_type.to_string(),
         handle,
         started: Instant::now(),
     });
-    Ok(json!({ "status": "pending", "path": params.path }))
+    Ok(
+        json!({ "op_id": op_id, "capability": "asset.load", "status": "accepted", "path": params.path }),
+    )
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -467,7 +515,8 @@ fn create_mesh(ctx: &mut EngineCtx, params: CreateMeshParams) -> Result<CreatedM
     };
     let vertices = mesh.count_vertices();
     let indices = mesh.indices().map(|indices| indices.len()).unwrap_or(0);
-    let reference = register_asset(ctx, "mesh", mesh);
+    let mb = mesh_bytes(&mesh);
+    let reference = register_asset(ctx, "mesh", mesh, mb)?;
     Ok(CreatedMesh {
         reference,
         shape: params.shape,
@@ -507,7 +556,12 @@ fn create_texture(ctx: &mut EngineCtx, params: CreateTextureParams) -> Result<Va
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     );
-    let reference = register_asset(ctx, "texture", image);
+    let reference = register_asset(
+        ctx,
+        "texture",
+        image.clone(),
+        image_bytes(image.width(), image.height()),
+    )?;
     Ok(json!({ "ref": reference, "width": width, "height": height }))
 }
 
@@ -535,7 +589,7 @@ fn create_material_2d(
         json["texture"] = json!(texture);
     }
     let material: ColorMaterial = components::build_typed(ctx.world(), &types, &json, "fields")?;
-    let reference = register_asset(ctx, "material2d", material);
+    let reference = register_asset(ctx, "material2d", material, 1024)?;
     Ok(CreatedMaterial {
         reference,
         asset_type: "ColorMaterial",
@@ -564,13 +618,30 @@ fn create_material_3d(
     let fields = Value::Object(params.fields.into_iter().collect());
     let material: StandardMaterial =
         components::build_typed(ctx.world(), &types, &fields, "fields")?;
-    let reference = register_asset(ctx, "material", material);
+    let reference = register_asset(ctx, "material", material, 4096)?;
     Ok(CreatedMaterial {
         reference,
         asset_type: "StandardMaterial",
     })
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseParams {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// Accepted for spec compatibility; release only unregisters the runtime
+    /// key (live handles keep working until their assets are dropped).
+    #[serde(default)]
+    pub force: bool,
+}
+fn release(ctx: &mut EngineCtx, params: ReleaseParams) -> Result<Value> {
+    let mut assets = ctx.world().resource_mut::<RuntimeAssets>();
+    match assets.remove(&params.reference) {
+        Some(bytes) => Ok(json!({"ref":params.reference,"released":true,"bytes":bytes})),
+        None => Err(EngineError::not_found("runtime asset", &params.reference)),
+    }
+}
 pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry
         .capability::<FilesParams, FilesResult>(
@@ -579,6 +650,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         )
         .danger(Danger::ReadOnly)
         .example("textures", json!({ "extension": "png" }))
+        .permission(permission::FS_READ)
         .handler(files);
 
     registry
@@ -604,12 +676,15 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         )
         .danger(Danger::ReadOnly)
         .positional("ref")
+        .permission(permission::FS_READ)
         .handler(inspect);
 
     registry
         .capability::<LoadParams, Value>("asset.load", "Load a file asset and wait until it and its dependencies are ready")
         .description("Returns `{ \"path\", \"loaded\": true, \"asset_type\" }` when done, or `NOT_FOUND` when the loader failed (the loader's message is in `log.errors`).")
         .example("a sprite sheet", json!({ "path": "sprites/player.png" }))
+        .permission(permission::FS_READ)
+        .requires("assets")
         .handler(load);
 
     registry
@@ -639,4 +714,11 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .description("Fields are `StandardMaterial`'s own, passed FLAT (no wrapping `fields` object): `registry.describe { \"name\": \"StandardMaterial\" }` lists them; unknown fields are rejected with suggestions. The key goes into `MeshMaterial3d<StandardMaterial>`.")
         .example("matte red", json!({ "base_color": "#ff0000", "perceptual_roughness": 0.9 }))
         .handler(create_material_3d);
+    registry
+        .capability::<ReleaseParams, Value>(
+            "asset.release",
+            "Release a runtime asset and reclaim quota",
+        )
+        .example("drop a mesh", json!({"ref":"runtime:mesh/1"}))
+        .handler(release);
 }

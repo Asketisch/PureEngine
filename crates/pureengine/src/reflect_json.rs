@@ -91,10 +91,15 @@ impl<'a> Codec<'a> {
             return Ok(json!({ ENTITY_KEY: entity.to_bits() }));
         }
         if self.is_handle(type_id) {
-            if json.is_null() || (json.is_object() && json.get("$asset").is_some()) {
-                // `null` keeps/defaults to the empty handle; `$asset` is the read-back
-                // marker for unnameable weak handles and must not fail restore.
+            if json.is_null() {
                 return Ok(Value::Null);
+            }
+            if json.is_object() && json.get("$asset").is_some() {
+                return Err(EngineError::param_error(
+                    path,
+                    "handles must be asset paths or `runtime:` keys, not `$asset` placeholders",
+                    None,
+                ));
             }
             let Value::String(text) = json else {
                 return Err(EngineError::param_error(
@@ -510,31 +515,29 @@ impl<'a> Codec<'a> {
                 }
             }
             (Value::Array(items), ReflectMut::List(list)) => {
-                while list.len() > items.len() {
-                    list.pop();
-                }
+                // Whole replacement (MergePatch-PureEngine): build fresh, then swap.
                 let element_info = match info {
                     Some(TypeInfo::List(li)) => li.item_info(),
                     _ => None,
-                };
+                }
+                .ok_or_else(|| {
+                    EngineError::param_error(
+                        path,
+                        format!("cannot replace `{type_name}`: element type is unknown"),
+                        None,
+                    )
+                })?;
+                let mut fresh = Vec::with_capacity(items.len());
                 for (index, item) in items.iter().enumerate() {
                     let item_path = format!("{path}[{index}]");
-                    if index < list.len() {
-                        let existing = list.get_mut(index).expect("index in range");
-                        self.apply(existing, item, &item_path, handles)?;
-                    } else {
-                        let element_info = element_info.ok_or_else(|| {
-                            EngineError::param_error(
-                                &item_path,
-                                format!("cannot append to `{type_name}`: element type is unknown"),
-                                None,
-                            )
-                        })?;
-                        list.push(
-                            self.new_inline_value(element_info, item, &item_path)?
-                                .into_partial_reflect(),
-                        );
-                    }
+                    fresh.push(
+                        self.new_inline_value(element_info, item, &item_path)?
+                            .into_partial_reflect(),
+                    );
+                }
+                list.drain();
+                for v in fresh {
+                    list.push(v);
                 }
             }
             (Value::Array(items), ReflectMut::Array(array)) => {
@@ -589,16 +592,21 @@ impl<'a> Codec<'a> {
                 let element_info = match info {
                     Some(TypeInfo::Set(si)) => self.registry.get_type_info(si.value_ty().id()),
                     _ => None,
-                };
+                }
+                .ok_or_else(|| {
+                    EngineError::param_error(path, "set element type is unknown", None)
+                })?;
+                let mut fresh = Vec::with_capacity(items.len());
                 for (index, item) in items.iter().enumerate() {
                     let entry_path = format!("{path}[{index}]");
-                    let element_info = element_info.ok_or_else(|| {
-                        EngineError::param_error(&entry_path, "set element type is unknown", None)
-                    })?;
-                    set.insert_boxed(
+                    fresh.push(
                         self.new_inline_value(element_info, item, &entry_path)?
                             .into_partial_reflect(),
                     );
+                }
+                set.drain();
+                for v in fresh {
+                    set.insert_boxed(v);
                 }
             }
             (_, ReflectMut::Opaque(_)) => {
@@ -1151,7 +1159,7 @@ impl<'a> Codec<'a> {
                 .and_then(|reg| reg.data::<ReflectHandle>())
                 .and_then(|rh| rh.downcast_handle_untyped(reflect.as_any()))
                 .ok_or_else(|| EngineError::internal("handle type mismatch"))?;
-            return Ok(Some(handle_to_json(world, &handle)));
+            return Ok(Some(handle_to_json(world, &handle)?));
         }
         Ok(None)
     }
@@ -1603,16 +1611,23 @@ fn color_to_json(srgba: Srgba) -> Value {
     ])
 }
 
-fn handle_to_json(world: &World, handle: &UntypedHandle) -> Value {
+fn handle_to_json(world: &World, handle: &UntypedHandle) -> Result<Value, EngineError> {
     if let Some(key) = world
         .get_resource::<RuntimeAssets>()
         .and_then(|assets| assets.key_of(handle.id()))
     {
-        return Value::String(key.to_string());
+        return Ok(Value::String(key.to_string()));
     }
     match handle.path() {
-        Some(path) => Value::String(path.to_string()),
-        None => json!({ "$asset": format!("{:?}", handle.id()) }),
+        Some(path) => Ok(Value::String(path.to_string())),
+        None if matches!(handle.id(), bevy::asset::UntypedAssetId::Uuid { uuid, .. } if uuid == bevy::asset::AssetId::<()>::DEFAULT_UUID) => {
+            Ok(Value::Null)
+        }
+        None => Err(EngineError::new(
+            ErrorCode::InvalidState,
+            "asset handle has no nameable reference (no runtime key or path)",
+        )
+        .with_details(json!({ "reason": "unnameable_handle" }))),
     }
 }
 

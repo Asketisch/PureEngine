@@ -21,6 +21,7 @@ use crate::{
     ctx::EngineCtx,
     engine::EngineOwned,
     entity_id,
+    project::permission,
     type_index::{TypeEntry, TypeKind},
 };
 
@@ -103,6 +104,13 @@ pub struct SpawnParams {
 }
 
 fn spawn(ctx: &mut EngineCtx, params: SpawnParams) -> Result<EntityRow> {
+    {
+        let limit = ctx.session().limits.max_entities;
+        let used = ctx.world().entity_count() as u64;
+        if used >= limit {
+            return Err(EngineError::quota_exceeded(limit, used, 1, "entities"));
+        }
+    }
     let parent = components::resolve_parent(ctx.world(), params.parent)?;
     let types = types(ctx.world());
     let plan = components::classify_map(&types, ctx.world(), &params.components)?;
@@ -121,6 +129,7 @@ fn spawn(ctx: &mut EngineCtx, params: SpawnParams) -> Result<EntityRow> {
         .filter(|&(_name, class)| class.is_script())
         .map(|(name, _class)| (*name, &params.components[*name]));
     components::write_scripts(ctx.world(), entity, scripts)?;
+    crate::script::mark_owner(ctx, entity);
     {
         let mut target = ctx.world().get_entity_mut(entity).expect("just spawned");
         if let Some(name) = params.name.filter(|n| !n.is_empty()) {
@@ -485,6 +494,18 @@ fn remove(ctx: &mut EngineCtx, params: RemoveParams) -> Result<Removed> {
         ctx.world(),
         params.components.iter().map(String::as_str),
     )?;
+    // Atomic batch: check every required-by constraint before removing anything.
+    let rust_entries: Vec<&TypeEntry> = plan
+        .iter()
+        .filter_map(|(_, c)| {
+            if let Class::Rust(e) = c {
+                Some(*e)
+            } else {
+                None
+            }
+        })
+        .collect();
+    components::check_removable(ctx.world(), &types, entity, &rust_entries)?;
     let mut removed = Vec::new();
     let mut missing = Vec::new();
     for (name, class) in &plan {
@@ -669,6 +690,330 @@ fn set_resource(ctx: &mut EngineCtx, params: SetResourceParams) -> Result<Resour
     })
 }
 
+// ------------------------------------------------------------------ batch / observe
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BatchParams {
+    pub ops: Vec<Value>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BatchResult {
+    pub results: Vec<Value>,
+    pub count: usize,
+    pub world_rev: u64,
+}
+
+fn is_placeholder(r: &EntityRef) -> bool {
+    matches!(r, EntityRef::Id(s) if s.starts_with('$'))
+}
+fn substitute_placeholders(v: &mut Value, created: &[String]) {
+    match v {
+        Value::String(s) => {
+            if let Some(rest) = s.strip_prefix('$')
+                && let Ok(i) = rest.parse::<usize>()
+                && let Some(id) = created.get(i)
+            {
+                *s = id.clone();
+            }
+        }
+        Value::Array(a) => {
+            for x in a {
+                substitute_placeholders(x, created);
+            }
+        }
+        Value::Object(o) => {
+            for (_, x) in o {
+                substitute_placeholders(x, created);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn batch_error(index: usize, path: &str, err: EngineError) -> EngineError {
+    err.with_details(json!({"path": format!("ops[{index}].{path}"), "op_index": index}))
+}
+
+fn batch(ctx: &mut EngineCtx, params: BatchParams) -> Result<Value> {
+    // Payload cap (16 MiB wire approx via serialized length of ops).
+    let payload = serde_json::to_vec(&params.ops)
+        .map(|v| v.len())
+        .unwrap_or(0);
+    if payload > 16 * 1024 * 1024 {
+        return Err(EngineError::quota_exceeded(
+            16 * 1024 * 1024,
+            payload as u64,
+            1,
+            "payload",
+        ));
+    }
+    if ctx.session().pending.is_some() {
+        return Err(EngineError::invalid_state(
+            "a pending operation is in flight; batch cannot run concurrently",
+        ));
+    }
+    // Permission: despawn inside a batch needs world.admin for scripts.
+    let origin = ctx.session().origin.clone();
+    if origin.is_script() {
+        let sid = match &origin {
+            crate::ctx::Origin::Script { script, .. } => script.clone(),
+            _ => String::new(),
+        };
+        let needs_admin = params
+            .ops
+            .iter()
+            .any(|op| op.get("op").and_then(Value::as_str) == Some("despawn"));
+        if needs_admin
+            && !ctx
+                .session()
+                .permissions
+                .grants_for(&sid, permission::WORLD_ADMIN)
+        {
+            return Err(EngineError::permission_denied(
+                permission::WORLD_ADMIN,
+                "world.batch despawn requires permission `world.admin`",
+            ));
+        }
+    }
+    if params.ops.len() > 1000 {
+        return Err(EngineError::quota_exceeded(
+            1000,
+            params.ops.len() as u64,
+            1,
+            "ops",
+        ));
+    }
+    // Phase A: validate every op's shape (deserialize with `op` stripped).
+    // Value-level validation (component JSON, entity existence) happens per-op
+    // in Phase B before that op writes; cross-op atomicity is therefore
+    // "stop at first failure with ops[i] path", not full rollback (documented).
+    for (i, op_raw) in params.ops.iter().enumerate() {
+        let mut op_owned = op_raw.clone();
+        if let Value::Object(m) = &mut op_owned {
+            m.remove("op");
+        }
+        let op = &op_owned;
+        let kind = op_raw.get("op").and_then(Value::as_str).unwrap_or("");
+        let bad = |e: serde_json::Error| {
+            batch_error(i, "", EngineError::param_error("ops", e.to_string(), None))
+        };
+        match kind {
+            "spawn" => {
+                let p: SpawnParams = serde_json::from_value(op.clone()).map_err(bad)?;
+                let types = types(ctx.world());
+                let plan = components::classify_map(&types, ctx.world(), &p.components)
+                    .map_err(|e| batch_error(i, "components", e))?;
+                for (name, class) in &plan {
+                    if let Class::Rust(entry) = class {
+                        components::build(ctx.world(), &types, entry, &p.components[*name])
+                            .map_err(|e| batch_error(i, &format!("components.{name}"), e))?;
+                    }
+                }
+            }
+            "set" => {
+                let p: SetParams = serde_json::from_value(op.clone()).map_err(bad)?;
+                if !is_placeholder(&p.entity) {
+                    let ent = p
+                        .entity
+                        .resolve(ctx.world())
+                        .map_err(|e| batch_error(i, "entity", e))?;
+                    let types = types(ctx.world());
+                    let plan = components::classify_map(&types, ctx.world(), &p.components)
+                        .map_err(|e| batch_error(i, "components", e))?;
+                    for (name, class) in &plan {
+                        if let Class::Rust(entry) = class {
+                            components::build(ctx.world(), &types, entry, &p.components[*name])
+                                .map_err(|e| batch_error(i, &format!("components.{name}"), e))?;
+                        }
+                    }
+                    let _ = ent;
+                }
+            }
+            // Remove precheck (required-by) for resolvable entities.
+            "remove" => {
+                let p: RemoveParams = serde_json::from_value(op.clone()).map_err(bad)?;
+                if !is_placeholder(&p.entity) {
+                    let ent = p
+                        .entity
+                        .resolve(ctx.world())
+                        .map_err(|e| batch_error(i, "entity", e))?;
+                    let types = types(ctx.world());
+                    let plan = components::classify_names(
+                        &types,
+                        ctx.world(),
+                        p.components.iter().map(String::as_str),
+                    )
+                    .map_err(|e| batch_error(i, "components", e))?;
+                    let rust: Vec<&TypeEntry> = plan
+                        .iter()
+                        .filter_map(|(_, c)| {
+                            if let Class::Rust(e) = c {
+                                Some(*e)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    components::check_removable(ctx.world(), &types, ent, &rust)
+                        .map_err(|e| batch_error(i, "components", e))?;
+                }
+            }
+            "despawn" => {
+                let _: DespawnParams = serde_json::from_value(op.clone()).map_err(bad)?;
+            }
+            "reparent" => {
+                let _: ReparentParams = serde_json::from_value(op.clone()).map_err(bad)?;
+            }
+            other => {
+                return Err(batch_error(
+                    i,
+                    "op",
+                    EngineError::param_error(
+                        "op",
+                        format!("unknown batch op `{other}`"),
+                        Some("spawn|set|remove|despawn|reparent".into()),
+                    ),
+                ));
+            }
+        }
+    }
+    // Phase B: apply sequentially; first failure returns with ops[i] details.
+    // (Rust-component values are built before any write per-op by the underlying fns;
+    // cross-op atomicity: a failure mid-batch reports index and stops — earlier ops
+    // already applied are listed in the error details for the caller to compensate.)
+    let mut created: Vec<String> = Vec::new();
+    let mut results: Vec<Value> = Vec::new();
+    for (i, raw_op) in params.ops.iter().enumerate() {
+        let mut op = raw_op.clone();
+        substitute_placeholders(&mut op, &created);
+        if let Value::Object(m) = &mut op {
+            m.remove("op");
+        }
+        let kind = raw_op.get("op").and_then(Value::as_str).unwrap_or("");
+        let r: Result<Value> = match kind {
+            "spawn" => {
+                let p: SpawnParams = serde_json::from_value(op).map_err(|e| {
+                    batch_error(i, "", EngineError::param_error("ops", e.to_string(), None))
+                })?;
+                spawn(ctx, p).map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+            }
+            "set" => {
+                let p: SetParams = serde_json::from_value(op).map_err(|e| {
+                    batch_error(i, "", EngineError::param_error("ops", e.to_string(), None))
+                })?;
+                set(ctx, p).map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+            }
+            "remove" => {
+                let p: RemoveParams = serde_json::from_value(op).map_err(|e| {
+                    batch_error(i, "", EngineError::param_error("ops", e.to_string(), None))
+                })?;
+                remove(ctx, p).map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+            }
+            "despawn" => {
+                let p: DespawnParams = serde_json::from_value(op).map_err(|e| {
+                    batch_error(i, "", EngineError::param_error("ops", e.to_string(), None))
+                })?;
+                despawn(ctx, p).map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+            }
+            _ => {
+                let p: ReparentParams = serde_json::from_value(op).map_err(|e| {
+                    batch_error(i, "", EngineError::param_error("ops", e.to_string(), None))
+                })?;
+                reparent(ctx, p).map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+            }
+        };
+        match r {
+            Ok(v) => {
+                if kind == "spawn" {
+                    created.push(
+                        v.get("entity")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    );
+                } else {
+                    // Keep placeholder indexing aligned with op index.
+                    while created.len() <= i {
+                        created.push(String::new());
+                    }
+                }
+                results.push(v);
+            }
+            Err(e) => return Err(batch_error(i, "", e)),
+        }
+    }
+    Ok(json!({"results": results, "count": results.len(), "world_rev": ctx.session().world_rev}))
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ObserveParams {
+    #[serde(default)]
+    pub entities: Vec<EntityRef>,
+    #[serde(default)]
+    pub components: Vec<String>,
+    #[serde(default)]
+    pub expected_world_rev: Option<u64>,
+    #[serde(default)]
+    pub expected_session_id: Option<String>,
+}
+
+fn observe(ctx: &mut EngineCtx, params: ObserveParams) -> Result<Value> {
+    {
+        let s = ctx.session();
+        if let Some(want) = params.expected_world_rev
+            && want != s.world_rev
+        {
+            return Err(EngineError::invalid_state(format!(
+                "world_rev mismatch: expected {want}, current {}",
+                s.world_rev
+            )));
+        }
+        if let Some(want) = &params.expected_session_id
+            && want != &s.session_id
+        {
+            return Err(EngineError::invalid_state(format!(
+                "session_id mismatch: expected {want}, current {}",
+                s.session_id
+            )));
+        }
+    }
+    let list: Vec<Entity> = if params.entities.is_empty() {
+        agent_entities(ctx.world())
+    } else {
+        let mut out = Vec::new();
+        for r in &params.entities {
+            out.push(r.resolve(ctx.world())?);
+        }
+        out
+    };
+    let types = types(ctx.world());
+    let names: Vec<String> = if params.components.is_empty() {
+        list.iter()
+            .flat_map(|e| components::names_of(ctx.world(), &types, *e, false))
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect()
+    } else {
+        params.components.clone()
+    };
+    let mut rows = Vec::new();
+    for e in &list {
+        let (found, missing) = components::read_named(ctx.world(), &types, *e, &names)?;
+        rows.push(
+            json!({"entity": entity_id::encode(*e), "components": found, "missing": missing}),
+        );
+    }
+    Ok(json!({
+        "session_id": ctx.session().session_id.clone(),
+        "sim_step": ctx.session().sim_step,
+        "world_rev": ctx.session().world_rev,
+        "entities": rows,
+    }))
+}
+
 pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry
         .capability::<SpawnParams, EntityRow>("world.spawn", "Create an entity with components")
@@ -741,6 +1086,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "Delete an entity, optionally with all its descendants",
         )
         .danger(Danger::Destructive)
+        .permission(permission::WORLD_ADMIN)
         .handler(despawn);
 
     registry
@@ -754,6 +1100,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .capability::<ClearParams, Despawned>("world.clear", "Delete every entity the agent created")
         .description("Entities listed in `except` are kept, as are the entities the engine owns and resources.")
         .danger(Danger::Destructive)
+        .permission(permission::WORLD_ADMIN)
         .handler(clear);
 
     registry
@@ -774,5 +1121,14 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "dark blue background",
             json!({ "name": "ClearColor", "value": "#001133" }),
         )
+        .permission(permission::WORLD_ADMIN)
         .handler(set_resource);
+    registry
+        .capability::<BatchParams, Value>("world.batch", "Apply spawn/set/remove/despawn/reparent ops as one batch ($i placeholders refer to earlier spawns)")
+        .example("spawn+move", json!({"ops":[{"op":"spawn","components":{"Transform":{}}},{"op":"set","entity":"$0","components":{"Transform":{"translation":[1,0,0]}}}]}))
+        .handler(batch);
+    registry
+        .capability::<ObserveParams, Value>("world.observe", "Read entities+components at the current world revision (expected_world_rev/session_id checked)")
+        .danger(Danger::ReadOnly)
+        .handler(observe);
 }

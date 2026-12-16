@@ -99,6 +99,8 @@ pub struct CallStats {
     pub by_origin: std::collections::BTreeMap<String, u64>,
     /// Calls per capability.
     pub by_capability: std::collections::BTreeMap<String, u64>,
+    pub pending_wait_ms_total: u64,
+    pub pending_by_capability: std::collections::BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<LastError>,
 }
@@ -205,6 +207,7 @@ pub struct Session {
     pub registry: Arc<CapabilityRegistry>,
     pub origin: Origin,
     pub permissions: Permissions,
+    pub limits: crate::project::Limits,
     /// `true` while a script VM is executing (script callbacks cannot re-enter `script.*`).
     pub vm_busy: bool,
     pub actions: Actions,
@@ -212,6 +215,14 @@ pub struct Session {
     pub stats: CallStats,
     pub started: Instant,
     pub frame: u64,
+    pub session_id: String,
+    /// Monotonic sequence for async operation ids.
+    pub op_seq: u64,
+    /// True when the current Pending came from a script call (terminal sends
+    /// `operation_completed`); RPC/CLI frontends get the terminal response only.
+    pub pending_notify: bool,
+    pub world_rev: u64,
+    pub sim_step: u64,
     /// Number of frames on which script update was dispatched.
     pub update_frames: u64,
     pub paused: bool,
@@ -264,12 +275,18 @@ impl Session {
             registry,
             origin: Origin::Host,
             permissions: Permissions::default(),
+            limits: crate::project::Limits::default(),
             vm_busy: false,
             actions: Actions::default(),
             log: LogBuffer::new(crate::log_buffer::DEFAULT_CAPACITY),
             stats: CallStats::default(),
             started: Instant::now(),
             frame: 0,
+            session_id: format!("s-{}", std::process::id()),
+            op_seq: 0,
+            pending_notify: false,
+            world_rev: 0,
+            sim_step: 0,
             update_frames: 0,
             paused: false,
             stepping: false,
@@ -301,7 +318,14 @@ impl Session {
 
     /// Attach multi-frame work to the request being served.
     pub fn set_pending(&mut self, pending: crate::rpc::Pending) {
+        self.pending_notify = self.origin.is_script();
         self.pending = Some(pending);
+    }
+
+    /// Next async operation id (`op-<session_id>-<seq>`), per protocols §6.
+    pub fn next_op_id(&mut self) -> String {
+        self.op_seq += 1;
+        format!("op-{}-{}", self.session_id, self.op_seq)
     }
 
     /// Is something keeping the loop alive (a pending call, an unanswered request, a
@@ -439,28 +463,58 @@ impl EngineCtx {
         name: &str,
         params: Value,
     ) -> Result<Value, EngineError> {
+        let resolved_spec = {
+            let session = self.session();
+            session.registry.resolve(name)?.spec().clone()
+        };
         let (registry, allowed) = {
             let session = self.session();
-            let resolved = session.registry.resolve(name)?;
-            let allowed = !origin.is_script()
-                || resolved
-                    .spec()
-                    .permission
-                    .as_ref()
-                    .is_none_or(|tag| session.permissions.grants(tag));
+            let allowed = if !origin.is_script() {
+                true
+            } else if resolved_spec.control_plane_only {
+                false
+            } else {
+                resolved_spec.permission.as_ref().is_none_or(|tag| {
+                    let sid = match &origin {
+                        Origin::Script { script, .. } => script.as_str(),
+                        _ => "",
+                    };
+                    session.permissions.grants_for(sid, tag)
+                })
+            };
             (session.registry.clone(), allowed)
         };
+        // Central `requires` gate: after permission, before the handler.
+        if allowed && let Some(req) = &resolved_spec.requires {
+            let missing = self.requires_missing(req);
+            if !missing.is_empty() {
+                let err = EngineError::unsupported(format!(
+                    "capability `{name}` requires {missing:?}, unavailable in this mode"
+                ))
+                .with_details(json!({
+                    "missing": missing,
+                    "suggested_modes": ["headless", "windowed"],
+                }));
+                self.record(name, &Err(err.clone()));
+                return Err(err);
+            }
+        }
         if !allowed {
-            let tag = registry
-                .get(name)
-                .and_then(|spec| spec.permission.clone())
-                .unwrap_or_default();
-            let err = EngineError::permission_denied(
-                &tag,
-                format!(
-                    "capability `{name}` requires permission `{tag}`, which this script does not have"
-                ),
-            );
+            let err = if resolved_spec.control_plane_only {
+                EngineError::permission_denied(
+                    "",
+                    format!("capability `{name}` is control-plane only and cannot be called from scripts"),
+                )
+                .with_hint("call it from the CLI, RPC or MCP instead")
+            } else {
+                let tag = resolved_spec.permission.clone().unwrap_or_default();
+                EngineError::permission_denied(
+                    &tag,
+                    format!(
+                        "capability `{name}` requires permission `{tag}`, which this script does not have"
+                    ),
+                )
+            };
             self.record(name, &Err(err.clone()));
             return Err(err);
         }
@@ -471,6 +525,40 @@ impl EngineCtx {
         self.session().origin = previous;
         self.record(name, &result);
         result
+    }
+
+    /// Unmet `requires` values (window/render/assets/audio) by resource existence.
+    fn requires_missing(&mut self, req: &str) -> Vec<&'static str> {
+        req.split(',')
+            .filter_map(|raw| {
+                let value = raw.trim();
+                let missing = match value {
+                    "window" => {
+                        use bevy::ecs::query::With;
+                        use bevy::window::{PrimaryWindow, Window};
+                        let has = {
+                            let world = self.world();
+                            let mut q = world.query_filtered::<&Window, With<PrimaryWindow>>();
+                            q.iter(world).next().is_some()
+                        };
+                        !has
+                    }
+                    "render" => self.session().mode == crate::engine::Mode::NoRender,
+                    "assets" => self
+                        .world()
+                        .get_resource::<bevy::asset::AssetServer>()
+                        .is_none(),
+                    "audio" => !self.session().mode.renders(),
+                    _ => false,
+                };
+                missing.then_some(match value {
+                    "window" => "window",
+                    "render" => "render",
+                    "assets" => "assets",
+                    _ => "audio",
+                })
+            })
+            .collect()
     }
 
     fn record(&mut self, name: &str, result: &Result<Value, EngineError>) {

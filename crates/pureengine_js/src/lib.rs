@@ -126,11 +126,21 @@ impl ScriptHost for JsHost {
         ctx: &mut pureengine::ctx::EngineCtx,
         id: &str,
         source: &str,
+        modules: &BTreeMap<String, String>,
     ) -> Result<ScriptInfo, EngineError> {
         let started = Instant::now();
         let origin = Origin::script("js", id);
         let js_source = transpile(source, id)?;
         let mut sources = BTreeMap::new();
+        for (spec, text) in modules {
+            let is_ts = spec.ends_with(".ts") || spec.ends_with(".mts") || spec.ends_with(".cts");
+            let body = if is_ts {
+                transpile(text, spec)?
+            } else {
+                text.clone()
+            };
+            sources.insert(spec.clone(), body);
+        }
         sources.insert(id.to_string(), js_source.clone());
         let (runtime, context, deadline) = self.make_runtime(self.timeout_ms, sources)?;
         let mut load_error: Option<String> = None;

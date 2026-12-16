@@ -25,13 +25,13 @@ engine（宿主脚本、项目入口、热重载、错误折叠）
 trait ScriptHost {
     fn language(&self) -> Language;
     fn load(&mut self, ctx: &mut EngineCtx, id: &str, source: &str) -> Result<ScriptInfo, EngineError>;
-    fn unload(&mut self, ctx: &mut EngineCtx, id: &str) -> bool; // 目标演进：允许传递上下文或通过 unload 钩子/ScriptOwned 清理归属资源
+    fn unload(&mut self, ctx: &mut EngineCtx, id: &str) -> bool; // 已实现：Hub::unload 传递上下文并做 unload 钩子 + ScriptOwned 归属清理
     fn list(&self) -> Vec<ScriptInfo>;
     fn eval(&mut self, ctx: &mut EngineCtx, code: &str, name: &str) -> Result<Value, EngineError>;
     fn emit(&mut self, ctx: &mut EngineCtx, event: &str, payload: Value);
     fn emit_to(&mut self, ctx: &mut EngineCtx, id: &str, event: &str, payload: Value) -> Result<(), EngineError>;
     fn source_matches(&self, id: &str, source: &str) -> bool;
-    fn watched_files(&self, id: &str) -> Vec<String>; // 目标新增：返回入口及已解析依赖模块路径
+    // watched_files 未加入 host trait：依赖模块由 Hub 侧扫描收集（script::collect_modules）
 }
 ```
 
@@ -123,7 +123,7 @@ import { engine, type Entity } from "pureengine";
 |---|---|---|
 | `init` | `{}`（首次）或 `{"late": true, "reload": false}` | 每脚本一次（正常路径） |
 | `reload`（规划，[architecture-review-followup.md](architecture-review-followup.md)） | `{"previous_ok": bool}` | 热重载成功后替代混淆式重发 `init`，未就绪脚本可回退 `init{late:true, reload:true}` |
-| `unload`（规划） | `{"reason": "reload" \| "unload"}` | 热重载切换或卸载前在旧 VM 调用（受短超时保护），允许脚本主动清理 |
+| `unload`（已实现） | `{"reason": "reload" \| "unload"}` | 热重载切换或卸载前在旧 VM 调用（受短超时保护），允许脚本主动清理 |
 | `update` | `dt`、`elapsed`、`frame` | Phase 4；暂停且非单步时不投递 |
 | `screenshot` | 路径、尺寸、字节数、ASCII、主色、`(session_id, world_rev)` | 截图完成后 |
 | `operation_completed`（规划，[ADR-0005](adr/0005-agent-verification.md)） | `op_id`、`capability`、`status`、`result?`、`error?` | Phase 6；所有异步能力（含 `asset.load`、`scene.spawn`、`app.screenshot`、`app.step`）终态统一投递 |
@@ -229,11 +229,11 @@ import { engine, type Entity } from "pureengine";
 以下重构修复了原设计中“热重载泄露旧实体”、“`error` 态脚本修正后永不重加载”与“修改依赖子模块不触发重载”的三处断点（当前已验证代码基线见 §14 注记）：
 
 1. **节流与覆盖范围**：在 Phase 6 脚本非活跃边界每 250ms 节流检查；检查集合覆盖状态为 **`Loaded` 与 `Error` 两类脚本**（保证代码改错进入 `Error` 态后，修改源码保存可自动重新触发加载与恢复，仅在内容哈希变化时重试，避免无变化时每帧死循环报同一错误）；
-2. **依赖模块图追踪**：`ScriptHost` 每次加载/解析 `require`/`import` 时收集所有项目内模块路径并上报 `ScriptHub::watched_files(id)`，入口脚本或其任一静态依赖模块内容发生变化均触发该入口脚本重载；
+2. **依赖模块图追踪（已实现，Hub 侧实现方式）**：`script::collect_modules(root, entry_id, source)` 静态扫描 `require("…")`/`import … from "…"` 的相对或裸名说明符（经 `project::resolve_script_path` 限定在项目根内，Lua 缺扩展名时补 `.lua`），把内容快照存进 `ScriptHub.loaded_modules`；`reload_changed` 同时比对入口与快照，任一变化即重载该入口。宿主侧以同一份快照提供模块加载：Lua 注入受限 `require`（`primeengine` + 快照），JS 把快照填进 loader 的 `sources`。**限制**：只做一层（入口的直接依赖）扫描，嵌套依赖的相对解析不完整；`script.eval` 不带模块快照；
 3. **原子候选验证与世界归属回收（规划演进）**：
    - **安全编译切换（Step5 冻结候选隔离）**：候选源码先在独立临时上下文完成解析/编译；顶层执行在**候选沙箱**中进行，候选顶层调用 `engine.world.spawn` 等世界写操作时只写候选暂存集（不落真实世界），验证通过切换时再按序应用，失败则整集丢弃——顶层即副作用，故「先校验后切换」必须含世界写隔离，旧 VM 在切换前继续运行；
    - **事务边界三条**：① 候选失败零副作用——旧 VM、其错误折叠视图与订阅集合均不置位、不清除；② 归属引用计数——`ScriptOwned` 为引用计数标记，两脚本共建实体计数>1 时任一侧重载不删，仅计数归零且 `clean_on_reload=true` 时回收；③ `unload` 钩子抛错不阻断切换（记诊断后继续），钩子受短超时保护；
-   - **归属与卸载清理**：经脚本调用创建的实体与 `runtime:` 资产标记 `ScriptOwned(script_id)`（或由脚本在 `unload` 钩子主动清理）；`[scripts].clean_on_reload`（project-format §3.5 落点）为 true 时，在旧 VM 调用 `unload` 后按引用计数回收独占归属，再向新 VM 投递 `reload`，防止每改一次代码场景实体翻倍复制；
+   - **归属与卸载清理（已实现：`world.spawn`、`ui.label`/`ui.button` 与 `asset.create_*` 打 `ScriptOwned` 归属；`script.unload` 时触发 `unload` 钩子并清理；`clean_on_reload=true` 时 `reload` 先清理再替换）**：经脚本调用创建的实体与 `runtime:` 资产标记 `ScriptOwned(script_id)`（或由脚本在 `unload` 钩子主动清理）；`[scripts].clean_on_reload`（project-format §3.5 落点）为 true 时，在旧 VM 调用 `unload` 后按引用计数回收独占归属，再向新 VM 投递 `reload`，防止每改一次代码场景实体翻倍复制；
 4. **路径安全与半写保护**：读取与重载统一经项目根路径检查（拒绝符号链接逃逸）；读文件失败或空文件写一半时跳过并保留旧实例与告警。
 
 > **复议记录（2026-12-16 第二轮架构自省）：候选暂存集的实体身份问题**。状态：**待决策**；本节规则未改动。
@@ -335,7 +335,7 @@ absent ──────────► loaded ──────────�
 
 - `absent`：宿主中无此 ID；
 - `loaded`：VM 存在，事件可投递；
-- `error`：宿主保留诊断信息且不投递业务事件（`ScriptInfo.status = Error`，`error` 字段为首条错误消息）。**目标修订（待代码对齐）**：热重载应对 `loaded` 与 `error` 态脚本同样比对入口及其依赖模块的内容哈希，文件变化时自动尝试重加载恢复（原实现仅检测 `loaded` 态，导致语法写错后无法自动恢复）；
+- `error`：宿主保留诊断信息且不投递业务事件（`ScriptInfo.status = Error`，`error` 字段为首条错误消息）。热重载已对 `loaded` 与 `error` 态脚本同样比对入口内容哈希与依赖模块快照，任一变化时自动尝试重加载恢复；
 - 同 ID 再次 `load` = 替换：候选成功后再替换旧 VM，并按第 10 节策略执行 `unload` 与归属清理。
 
 ### 14.2 Hub 初始化
@@ -361,7 +361,7 @@ absent ──────────► loaded ──────────�
 |---|---|
 | `hooks` | `ScriptInfo.hooks`：订阅事件名列表（按订阅顺序，重复订阅去重） |
 | `load_ms` | 编译 + 顶层执行耗时 |
-| `source_matches` | 热重载比对：宿主应保存源码哈希，而不是 Hub 每次读盘再做字符串比对（现默认实现为 true，意味着**宿主未实现比对时热重载永不触发**，必须在每个宿主中实现） |
+| `source_matches` | 热重载比对：宿主保存入口源码并与新读入内容比较（两个宿主均已实现）；依赖模块比对由 Hub 用 `loaded_modules` 快照完成 |
 
 ## 15. 语言绑定细则（Lua）
 

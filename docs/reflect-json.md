@@ -176,7 +176,7 @@ runtime:<kind>/<n>
 - 运行时键只在本次运行有效，重启后失效；
 - 写入 Handle 字段时必须校验目标资产类型，不同类型复用同一键应报错；
 - `to_json` 输出 Handle 时，若已登记运行时键，优先输出键；
-- **回收与配额（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md) 目标设计）**：规划 `asset.release` 显式回收不再使用的 `runtime:` 键（若仍被存活实体 Handle 引用或引用计数未清零则拒绝或标记待清理），并受 `[limits]` 会话资产数量与字节总配额约束；`by_id` 索引应使用 Bevy 强类型 `UntypedAssetId` 值键而非 `Debug` 字符串拼接。
+- **回收与配额（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md)）**：`asset.release` 已实现，注销运行时键并归还 `[limits]` 配额（已发出句柄仍可用至资产被丢弃）。注：`by_id` 索引仍以字符串键实现，待 `UntypedAssetId` 键化（登记为已知差距）。
 
 ### 7.4 路径边界
 
@@ -352,7 +352,7 @@ runtime:<kind>/<n>
 - `scene.restore`：全部行 build 完成且父引用、组件内 `Entity` 引用重映射校验通过后才开始 spawn，第二遍统一挂接父子关系并重写组件内部实体引用。
 - `world.remove`：**目标规范为全原子移除**（执行移除前先检查移除集合后是否破坏 Bevy `required` 依赖关系，若会破坏则整体拒绝；当前代码基线为非原子逐项移除，列为待对齐工作项）。
 
-## 14. 句柄读回的规范（已冻结，待代码对齐）
+## 14. 句柄读回的规范（已冻结，已实现）
 
 1. 运行时已登记句柄 → 输出其运行时键；
 2. 有路径的句柄 → 输出路径字符串（带子资源标签时保留 `#Label`）；

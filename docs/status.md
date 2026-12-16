@@ -11,7 +11,7 @@
 | `pureengine` 基础层 | 已验证 [V0 非GPU CI] | `cargo test -p pureengine --lib` 通过（含契约+行为测试） |
 | 帧循环/RPC/截图/事件（既有基线） | 已验证 [V0 非GPU CI]（no_render） | `cargo test -p pureengine --test frame_loop` 通过子集；GPU 两测试 `--ignored` 见下行 |
 | GPU headless 2D/3D 截图断言 | 已验证 [V1 GPU本地, 2026-12-16, ad1411d] | `--ignored` 两测试通过（2 passed，含中心均值/蓝簇主色断言）；日志 `docs/evidence/logs/gpu-headless-2026-12-16.log`（macOS arm64，Apple M5 Pro）；托管 CI 无 GPU，不作 V0 证据 |
-| Capability 注册 | 已注册（语义待对齐项见下） | `pure caps` 输出为准；契约测试校验示例对 Schema、组完整性与重名 |
+| Capability 注册 | 第一阶段代码已落（2026-12-16 `cargo check/test --workspace` 全过，见附注） | `pure caps` 输出为准；契约测试校验示例对 Schema、组完整性与重名 |
 | Lua 宿主 | 已验证 [V0 非GPU CI] | `cargo test -p pureengine_lua` 通过（含隔离/沙箱/超时/内存上限） |
 | JS/TS 宿主 | 已验证 [V0 非GPU CI] | `cargo test -p pureengine_js` 通过（含类型剥离/模块/错误折叠/沙箱/超时） |
 | CLI `pure` | 已验证 [V0 非GPU CI] | `cargo test -p pureengine_cli` 通过；子命令 caps/describe/schema/guide/init/check/run/call/eval/test/types/mcp |
@@ -50,3 +50,12 @@
 ## 附录：历史快照（已取代，不作当前依据）
 
 2026-12-15 盘点（能力 76、Lua 4/JS 7、审计机无 GPU 等）已由本页现行表取代；原始证据见 `docs/evidence/2026-12-15-audit.md` 与 git 历史。D-01…D-10 关闭台账见 [technical/implementation-plan.md](technical/implementation-plan.md) §4（归档附录）。
+
+> 2026-12-16 第一阶段代码对齐（权限矩阵/ControlPlaneOnly/path_guard/[limits]/asset.release/INTERNAL_COMPONENTS/List-Set整体替换/$asset禁止输出/requires集中门禁/scene空实体保留/restore实体重映射/world.remove原子预检）已写入工作区，已由 `cargo check --workspace --all-targets` 与 `cargo test --workspace` 验证（非 GPU 全过，2 项 GPU 忽略）。`world.spawn/set/remove/reparent` 按 ADR-0007 R3 过渡暂免标签、不判归属。
+
+> 2026-12-16 第二/三阶段子集：collision 改用 TransformHelper/GlobalTransform；Session 新增 session_id/sim_step/world_rev（time.info/app.stats/ScreenshotInfo 输出）；rpc 控制旁路仅 operation.*（op_id 精确匹配）+ Pending 等待遥测（app.stats）；MCP 默认持久（--oneshot/--session 兼容）；Lua engine.array/object 标记剥离；RuntimeAssets by_id 强类型 AssetKey；world.batch（顺序应用、首失败停并附 ops[i] 路径——跨 op 零副作用预检未完全实现，见 capability-spec）与 world.observe（expected_*_rev 校验）已注册。七阶段管线替换、依赖级热重载、operation 双前端 accepted 契约仍为目标态。
+
+> 2026-12-16 续：accepted 信封与 `op_id`（`op-<session_id>-<seq>`）已实现，`operation_completed` 仅脚本来源触发（RPC 保持行序 1:1）；`unload` 钩子、`ScriptOwned` 归属标记与清理、`clean_on_reload` 已落地；`world.batch` Phase A 增加值级预检：spawn/set/remove（resolvable）的组件构建与必需关系检查；`script_update` 后接 `TransformSystems::Propagate` 传播；`runtime_assets` 记录 owner。
+> 已知差距：七阶段管线、`result` 内嵌信封、`asset_loaded`/`scene_spawned` 细分事件、alerts typo、热重载依赖模块追踪、回调隔离类型级隔离、GPU 测试本机无 GPU。
+
+> 2026-12-16 续（第三阶段依赖追踪）：`script::collect_modules` 静态扫描相对/裸名 `require`/`import` 并在项目根内读取（Lua 缺扩展名补 `.lua`），`ScriptHub.loaded_modules` 存快照，`reload_changed` 同时比对入口与依赖；Lua 注入受限 `require`（`pureengine` + 已收集模块），JS 把模块填入 loader `sources`（`.ts` 依赖先转译）；`ui.label`/`ui.button` 自建实体也打 `ScriptOwned`。已知限制：依赖扫描仅一层、`script.eval` 无模块快照、宿主 `watched_files` 未加入 trait（Hub 侧实现）。

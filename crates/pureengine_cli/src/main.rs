@@ -91,9 +91,12 @@ enum Command {
     },
     /// Start the MCP server on stdio.
     Mcp {
+        /// Legacy compat: persistent is now the default.
         #[arg(long)]
         session: bool,
-        #[arg(long, requires = "session")]
+        #[arg(long, conflicts_with = "session")]
+        oneshot: bool,
+        #[arg(long)]
         headless: bool,
     },
 }
@@ -168,7 +171,11 @@ fn run(cli: Cli) -> i32 {
         ),
         Command::Test(args) => cmd_test(cli.project.as_deref(), args, json_mode),
         Command::Types { out } => cmd_types(out, json_mode),
-        Command::Mcp { session, headless } => mcp::serve(cli.project.as_deref(), session, headless),
+        Command::Mcp {
+            session: _,
+            oneshot,
+            headless,
+        } => mcp::serve(cli.project.as_deref(), !oneshot, headless),
     }
 }
 
@@ -366,11 +373,14 @@ fn cmd_init(name: &str, lang: &str, dim: &str, json_mode: bool) -> i32 {
         std::fs::create_dir_all(root.join("scripts")).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(root.join("assets")).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(root.join("tests")).map_err(|e| e.to_string())?;
-        std::fs::write(
-            root.join("project.toml"),
-            manifest_template(name, &entry, dimension),
-        )
-        .map_err(|e| e.to_string())?;
+        let manifest = manifest_template(name, &entry, dimension);
+        // 2D template tests inject input (input.key/ui.click): grant the minimum tag.
+        let manifest = if dimension == Dimension::D2 {
+            manifest.replace("grants = []", "grants = [\"input.inject\"]")
+        } else {
+            manifest
+        };
+        std::fs::write(root.join("project.toml"), manifest).map_err(|e| e.to_string())?;
         std::fs::write(root.join(&entry), &script).map_err(|e| e.to_string())?;
         std::fs::write(root.join(format!("tests/game.{ext}")), test_script)
             .map_err(|e| e.to_string())?;
@@ -1145,6 +1155,7 @@ mod mcp {
                 "initialize" => Some(json!({
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
+                    "session_mode": if engine.is_some() { "persistent" } else { "oneshot" },
                     "serverInfo": {"name": "pureengine", "version": env!("CARGO_PKG_VERSION")},
                 })),
                 "ping" => Some(json!({})),

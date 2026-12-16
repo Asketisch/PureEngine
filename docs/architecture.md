@@ -138,7 +138,7 @@ Phase 7: Render & Verified Readback（渲染与可信读回，Render）
 
 1. `EngineCtx` 只能在 `Session` 与 `ScriptHub` 已从 Bevy World 中取出、且当前独占系统存活期间使用；
 2. 副本指针不得逃逸到所属帧之外；
-3. **脚本回调隔离（修订新增，待代码对齐）**：进入脚本 VM 回调（`vm_busy = true`）期间，thread-local bridge 仅发布不含 `*mut ScriptHub` 的脚本视图上下文，从类型边界而非仅靠运行时布尔值阻止回调重入 `ScriptHub` 造成的 aliasing UB；
+3. **脚本回调隔离（已知差距）**：进入脚本 VM 回调（`vm_busy = true`）期间仍靠运行时布尔值阻止回调重入 `ScriptHub`；「仅发布不含 `*mut ScriptHub` 的脚本视图上下文」的类型级隔离尚未实现，登记为后续项（不得冒充已实现）。
 4. 原始上下文的借用不得跨越脚本 VM 回调或嵌套 Capability 调用；
 5. **Unwind Safety（修订新增）**：`with_frame` 资源取出/放回、`Origin` 临时切换、`ActiveGuard` 与 `vm_busy` 一律使用 RAII `Drop` 守卫，确保 panic 时不丢失资源或锁死 `vm_busy`；handler panic 被 `catch_unwind` 捕获后在诊断中标记 `world_tainted` 警示。
 

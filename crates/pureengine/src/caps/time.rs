@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use pure_spec::{json, registry::Danger};
 
-use crate::ctx::EngineCtx;
+use crate::{ctx::EngineCtx, project::permission};
 
 use super::Result;
 
@@ -35,12 +35,18 @@ pub struct TimeInfo {
     pub max_delta: f64,
     /// Fixed-timestep length, in seconds.
     pub fixed_delta: f64,
+    pub session_id: String,
+    pub sim_step: u64,
+    pub world_rev: u64,
 }
 
 fn info(ctx: &mut EngineCtx, (): ()) -> Result<TimeInfo> {
-    let (frame, delta, fps, paused, stepping, steps) = {
+    let (session_id, sim_step, world_rev, frame, delta, fps, paused, stepping, steps) = {
         let session = ctx.session();
         (
+            session.session_id.clone(),
+            session.sim_step,
+            session.world_rev,
             session.frame,
             session.last_dt,
             session.fps,
@@ -66,6 +72,9 @@ fn info(ctx: &mut EngineCtx, (): ()) -> Result<TimeInfo> {
         time_scale: virtual_time.map_or(1.0, |t| t.relative_speed() as f64),
         max_delta: virtual_time.map_or(0.0, |t| t.max_delta().as_secs_f64()),
         fixed_delta: fixed.map_or(0.0, |t| t.timestep().as_secs_f64()),
+        session_id,
+        sim_step,
+        world_rev,
     })
 }
 
@@ -165,6 +174,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .capability::<ScaleParams, Scale>("time.set_scale", "Speed game time up or slow it down")
         .description("Does not affect wall-clock time or how often frames run.")
         .example("half speed", json!({ "scale": 0.5 }))
+        .permission(permission::ENGINE_CONTROL)
         .handler(set_scale);
 
     registry
@@ -172,6 +182,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "time.set_max_delta",
             "Cap the delta a single frame may report",
         )
+        .permission(permission::ENGINE_CONTROL)
         .handler(set_max_delta);
 
     registry
@@ -179,5 +190,6 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "time.set_fixed_delta",
             "Set the fixed-timestep length",
         )
+        .permission(permission::ENGINE_CONTROL)
         .handler(set_fixed_delta);
 }

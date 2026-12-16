@@ -48,7 +48,7 @@
 | `app.step` | `frames: u32=1`（钳制 1..10000）、`dt?: number`（正的非零可表示时间步，上限 10 秒并写入固定时间步） | 受理占位 `{op_id, status:"accepted", capability:"app.step", frames}`；终态为 `time.info` + `(session_id, sim_step, world_rev)` | 先检查无活跃 Pending（否则 `INVALID_STATE`）；置暂停、累加步数、登记 `Pending::Step`；在 Phase 6（脚本 `update`、受控 Rust 系统与 `TransformPropagate` 后）结算，30 秒无进展超时（见第 9 节）；权限 `engine.control` |
 | `app.quit` | `code: i32=0`（入口校验 `0..=255`，越界报 `INVALID_PARAMS`） | `{quitting:true, code}` | 置 `actions.quit`，帧末由 `run_control` 发 `AppExit` 消息；`Destructive` + `engine.control`（D-05 已校验闭环） |
 | `app.window` | — | `WindowInfo` | `requires: window`；无主窗口 → `UNSUPPORTED` |
-| `app.set_window` | `title?、width?: u32(min 1)、height?: u32(min 1)、visible?`，均可缺省 | 更新后 `WindowInfo` | 宽高独立：只给其一时另一维保持现值，使用逻辑尺寸 `f32` 回读；`requires: window`；权限 `engine.control`（目标修订，待代码对齐） |
+| `app.set_window` | `title?、width?: u32(min 1)、height?: u32(min 1)、visible?`，均可缺省 | 更新后 `WindowInfo` | 宽高独立：只给其一时另一维保持现值，使用逻辑尺寸 `f32` 回读；`requires: window`；权限 `engine.control` |
 | `app.screenshot` | `path?: string`（受控输出路径）、`ascii: bool=true`，见第 9 节 | 受理占位 `{op_id, status:"accepted", capability:<cap>, path}`；终态 `ScreenshotInfo`（含 `session_id`/`world_rev`） | 权限 `fs.write`（禁写 `project.toml`/`scripts/`）；`requires: render`；见 [ADR-0005](../adr/0005-agent-verification.md) |
 
 `ScreenshotParams` 细节：不给 `path` 时为 `<project>/.pure/screenshots/frame-<NNNNNN>.png`；`ascii=false` 时最终结果省略 `ascii/colors`。
@@ -127,7 +127,7 @@
 
 #### `world.remove`（Mutating；目标档位 B′）
 
-参数：`entity`、`components: string[]`（可为空）。目标设计（[ADR-0003](../adr/0003-reflection-json-and-script-components.md) 修订，待代码对齐）：删除前先预检目标实体剩余组件集与 Bevy `required` 关系图，若违背必需依赖则整体失败（原子移除），与 `world.spawn`/`world.set` 语义一致；脚本项删后加入结果（支持 `script:<Name>` 前缀）。结果 `Removed { entity, removed[], missing[] }`，缺失不视为错误。
+参数：`entity`、`components: string[]`（可为空）。删除前先预检目标实体剩余组件集与 Bevy `required` 关系图，若违背必需依赖则整体失败（原子移除），与 `world.spawn`/`world.set` 语义一致；脚本项删后加入结果（支持 `script:<Name>` 前缀）。结果 `Removed { entity, removed[], missing[] }`，缺失不视为错误。
 > 当前代码基线：现阶段 `world.remove` 按项顺序执行，属于待补全原子预检的已知差异。
 
 #### `world.query`（ReadOnly）
@@ -144,9 +144,9 @@
 
 #### `world.set_resource`（Mutating；目标权限 `world.admin`）
 
-参数：`name`、`value`。流程与 `world.set` 相同（现值补丁），写后从世界读回合并后全量值并返回（D-04 已闭环）。权限要求 `world.admin`（待代码对齐）。
+参数：`name`、`value`。流程与 `world.set` 相同（现值补丁），写后从世界读回合并后全量值并返回（D-04 已闭环）。权限要求 `world.admin`。
 
-#### `world.batch`（规划新增，Mutating；属第三阶段）
+#### `world.batch`（已实现，Mutating）
 
 参数：`ops: BatchOp[]`（单次请求上限由会话配额限制，支持 `spawn`/`set`/`remove`/`despawn`/`reparent` 及本批前序产生实体占位引用 `$0`/`$1`）。全量校验、构建与必需关系预检通过后在同一帧事务内应用，任一项失败整体回滚并附 `details.path = "ops[i]..."`。
 
@@ -212,7 +212,7 @@
 | `asset.create_texture` | `width/height: u32`、`color=白色` | `{ref, width, height}` | 宽高钳制 1..4096；色值经颜色解析后量化到 u8；同步完成 |
 | `asset.create_material_2d` | `color?`、`texture?` | `{ref, asset_type:"ColorMaterial"}` | 组装 `{color?, texture?}` 后以 `build_typed::<ColorMaterial>` 校验；key 为 `material2d` |
 | `asset.create_material_3d` | 扁平字段映射 | `{ref, asset_type:"StandardMaterial"}` | 全部参数即 `StandardMaterial` 字段（参见 `registry.describe(StandardMaterial)`）；key 为 `material` |
-| `asset.release` | `ref: string`（`runtime:` 键，规划新增） | `{released: bool}` | 释放不再被引用的运行时资产并归还 `[limits]` 配额；仍被存活实体引用的句柄默认拒绝释放（除非 `force`），见 [ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) |
+| `asset.release` | `ref: string`（`runtime:` 键）、`force?` | `{ref, released: true, bytes}` | 注销运行时键并归还 `[limits]` 配额；已发出的句柄仍可用至其资产被丢弃，故 `force` 仅作兼容接受（见实现说明）。无权限标签（回收面由配额约束） |
 
 `asset.create_mesh` 参数与内置映射：
 
@@ -239,11 +239,11 @@
 | `asset.load` | 递归加载状态 Loaded（脚本端不抢占 RPC 槽位） | `{op_id, status:"accepted", capability:<cap>, path}` | `{op_id, path, loaded, asset_type}` | 30 秒 `TIMEOUT`；终态发 `operation_completed`/`asset_loaded` |
 | `scene.spawn` | 加载后在帧安全点生成根实体 | `{op_id, status:"accepted", capability:<cap>, path}` | `{op_id, entity, path}` | 30 秒 `TIMEOUT`；终态发 `operation_completed`/`scene_spawned` |
 
-- **双前端闭环**：RPC/MCP 默认等待终态；脚本与直连调用收到 `{op_id, status:"accepted", capability, ...}` 并在终态触发 `operation_completed`（含 `op_id`、`status`、`result`/`error`）及细分事件，或通过 `operation.status({op_id})` 轮询；
-- **控制面旁路（规划新增，不入阻塞队列）**：
+- **双前端闭环（`op_id` 与 accepted 信封已实现，终态事件仅脚本来源）**：`op_id` 形如 `op-<session_id>-<seq>`；四处 Pending 能力返回 `{op_id, capability, status:"accepted", ...}`，终态结果顶层附 `op_id`（`result` 内嵌信封尚未实现，当前为顶层附加）；脚本来源（`Origin::Script`）在终态经引擎事件 `operation_completed` 收到 `{op_id, capability, status, result?/error?}`；RPC/MCP 只收终态响应、不额外发通知（保持 stdout 行序 1:1）；`operation.status({op_id})` 可轮询当前 Pending。`asset_loaded`/`scene_spawned` 细分事件与 `accepted` Schema 声明仍为差距；
+- **控制面旁路（已实现，不入阻塞队列；仅 `operation.*` 旁路，其余方法保持严格顺序）**：
   - `operation.status`（ReadOnly）：查询指定 `op_id` 或当前活跃 Pending 状态（`accepted`/`running`/`succeeded`/`failed`/`timed_out`/`cancelled`）；
   - `operation.cancel`（Mutating，可归属 `engine.control`）：中止当前阻塞操作（或指定 `op_id`），记录已知部分副作用并立即释放队列；
-  - `system.ping`、`app.info`、`app.stats`、`log.tail`、`log.errors` 同走 Phase 1 控制旁路，在 Pending 挂起期间立即可响应。
+  - `system.ping`、`app.info`、`app.stats`、`log.tail`、`log.errors` 目标态同走 Phase 1 控制旁路；当前仅 `operation.*` 旁路（其余方法保持严格请求顺序，见 `rpc::is_bypass_method`），属已知差距。
 
 ---
 
@@ -275,7 +275,7 @@
 2. 逐行校验：`entity` 为字符串（错误路径 `snapshot.entities[i].entity`）、`components` 为对象；
 3. 分类并全量 `build`（错误经 `at()` 前缀化为 `snapshot.entities[i].…`），任一行失败则**不生成任何实体**；
 4. 父级引用及**组件内部字段引用的 `Entity` 必须全部在快照内或经过合法校验**，否则 `INVALID_PARAMS(snapshot)`；
-5. 分两遍生成：先创建实体并写入组件、名称，再根据新旧 ID 映射统一挂接父级与**重映射所有组件字段内的 `Entity` 引用**（目标规范，待代码对齐）；
+5. 分两遍生成：先创建实体并写入组件、名称，再根据新旧 ID 映射统一挂接父级与**重映射所有组件字段内的 `Entity` 引用**；
 6. 结果 `Restored { restored, entities: 旧ID→新ID }`。
 
 父行可以出现在子行之后，见 [D-06](implementation-plan.md#4-已知规格与代码不一致清单恢复时必改)。
@@ -313,9 +313,9 @@
 
 ## 13. `script`（控制面与只读分离）
 
-`script.load` 接受 `path`，或 `source` 和 `id`。路径在规范化后必须位于项目根内，项目外符号链接会返回 `INVALID_PARAMS`。`script.unload` 接受 `id`，`script.reload` 无参数并返回重载和未变更数量（目标设计：同时检查 `Loaded` 与 `Error` 态文件及模块依赖图）。`script.eval` 接受 `code`、可选 `language` 和 `name`。`script.list`、`script.errors`、`script.clear_errors`、`script.events` 提供状态及事件清单。
+`script.load` 接受 `path`，或 `source` 和 `id`。路径在规范化后必须位于项目根内，项目外符号链接会返回 `INVALID_PARAMS`。`script.unload` 接受 `id`，`script.reload` 无参数并返回重载和未变更数量（同时检查 `Loaded` 与 `Error` 态文件及直接依赖模块快照）。`script.eval` 接受 `code`、可选 `language` 和 `name`。`script.list`、`script.errors`、`script.clear_errors`、`script.events` 提供状态及事件清单。
 
-**权限与来源约束（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) 修订，待代码对齐）**：`script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors` 收敛为**控制面独占能力（`ControlPlaneOnly`）**，仅允许 `Origin::Host | Rpc | Cli` 调用，脚本来源一律拒绝（不再保留不可达的 `script` 权限标签）；`script.list` 与 `script.events` 维持只读开放。
+**权限与来源约束（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md)）**：`script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors` 收敛为**控制面独占能力（`ControlPlaneOnly`）**，仅允许 `Origin::Host | Rpc | Cli` 调用，脚本来源一律拒绝（不再保留不可达的 `script` 权限标签）；`script.list` 与 `script.events` 维持只读开放。
 
 ## 13.1 `collision` 与 `ui`（M6 扩展层）
 
@@ -327,24 +327,26 @@
 
 ## 14. 速查附录：目标权限、前提门禁与危险等级（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) 与 [ADR-0007](../adr/0007-trust-boundaries-and-script-authorization.md) 对齐）
 
-> 注：表中标 `（目标收敛）` 的权限细分与 `requires` 集中门禁为 2026-12-16 架构自省定稿规范，代码落地前以 [status.md](../status.md) 为当前实现边界。逐能力矩阵的唯一推导源是 ADR-0007 §4；本表是它的人工转录，第一阶段落地「逐能力契约测试」后应改为由注册表生成。
+> 注：权限细分与 `requires` 集中门禁已于第一阶段落地（见文末第一阶段附注）；逐能力矩阵的唯一推导源是 ADR-0007 §4，本表为人工转录。
 
 | 类别 | 能力 |
 |---|---|
 | `ControlPlaneOnly`（禁止 `Origin::Script`） | `script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors`（取代原死标签 `script`） |
-| 权限 `engine.control` | `app.pause`、`app.resume`、`app.step`、`app.quit`、`app.set_window`（目标收敛）、`time.set_scale`、`time.set_max_delta`、`time.set_fixed_delta`（目标收敛）、`render.set_msaa`、`render.set_clear_color`、`render.set_ambient`（目标收敛）、`log.clear`（目标收敛）、`operation.cancel`（规划；取消他人的操作时才需要） |
-| 权限 `world.admin`（目标收敛） | `world.clear`、`world.despawn`、`world.set_resource`、`scene.restore` |
-| 权限 `input.inject`（目标收敛） | `input.key`、`input.mouse_move`、`input.mouse_button`、`input.mouse_wheel`、`input.release_all`、`ui.click` |
-| 权限 `fs.read`（目标收敛） | `asset.files`、文件类 `asset.inspect`、`asset.load`、`scene.spawn` |
+| 权限 `engine.control` | `app.pause`、`app.resume`、`app.step`、`app.quit`、`app.set_window`、`time.set_scale`、`time.set_max_delta`、`time.set_fixed_delta`、`render.set_msaa`、`render.set_clear_color`、`render.set_ambient`、`log.clear`、`operation.cancel` |
+| 权限 `world.admin` | `world.clear`、`world.despawn`、`world.set_resource`、`scene.restore` |
+| 权限 `input.inject` | `input.key`、`input.mouse_move`、`input.mouse_button`、`input.mouse_wheel`、`input.release_all`、`ui.click` |
+| 权限 `fs.read` | `asset.files`、文件类 `asset.inspect`、`asset.load`、`scene.spawn` |
 | 权限 `fs.write` | `app.screenshot`、`scene.save`（均受输出域隔离保护） |
-| 权限 `audio.write`（目标收敛） | `audio.play`、`audio.stop`、`audio.pause`、`audio.resume`、`audio.set_volume` |
+| 权限 `audio.write` | `audio.play`、`audio.stop`、`audio.pause`、`audio.resume`、`audio.set_volume` |
 | B′ 免标签（目标收敛；归属限制待决策） | `world.spawn`、`world.set`、`world.remove`、`world.reparent`。现行条款限定它们只能操作脚本自己创建的实体，见 ADR-0007 复议记录 R1 |
 | `requires: window` | `app.window`、`app.set_window` |
 | `requires: render`（集中补充） | `app.screenshot`、`render.set_ambient` |
-| `requires: assets`（集中补充） | `asset.files`、`asset.load`、`asset.inspect`（文件类）、`scene.spawn` |
+| `requires: assets`（集中补充） | `asset.load`、`scene.spawn`（`asset.files` 为文件系统枚举，免渲染可用；`asset.inspect` 文件类由 handler 路径检查兜底） |
 | `requires: audio`（集中补充） | `audio.play`、`audio.stop`、`audio.pause`、`audio.resume`、`audio.set_volume`、`audio.list` |
 | `positional` | `system.describe.name`、`registry.describe.name`、`asset.inspect.ref` |
 | `Destructive` | `app.quit`、`world.despawn`、`world.clear` |
-| `ReadOnly` | 三组系统/注册表查询、world 读类（含规划 `world.observe`）、`time.info`、`log.tail`/`log.errors`、`render.info`、`asset.files`/`status`/`list`/`inspect`、`scene.snapshot`、`input.state`/`key_codes`、`audio.list`、`script.list`/`errors`/`events`、`collision.overlap_2d`、`operation.status`（规划） |
+| `ReadOnly` | 三组系统/注册表查询、world 读类（含规划 `world.observe`）、`time.info`、`log.tail`/`log.errors`、`render.info`、`asset.files`/`status`/`list`/`inspect`、`scene.snapshot`、`input.state`/`key_codes`、`audio.list`、`script.list`/`errors`/`events`、`collision.overlap_2d`、`operation.status` |
 
 其余未标注者：危险等级为注册默认 `Mutating`；按 ADR-0007 §4，它们属于免标签的 B 档项（`asset.create_*` 受 `[limits]` 配额约束，`ui.label`/`ui.button` 创建脚本自己的实体）或 A 档只读项。具体档位以 ADR-0007 §4 为准。
+
+> 第一阶段代码落地（2026-12-16）：权限矩阵、`ControlPlaneOnly`、`path_guard` 输出域与黑名单、`[limits]` 配额与 `asset.release`、`INTERNAL_COMPONENTS`、List/Set 整体替换、禁止 `$asset` 输出、`requires` 集中门禁已实现并由 `cargo test --workspace` 验证（详见 [status.md](../status.md)）。`world.spawn/set/remove/reparent` 按 ADR-0007 R3 暂免标签。

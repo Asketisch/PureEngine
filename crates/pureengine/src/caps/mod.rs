@@ -13,6 +13,7 @@ pub mod collision;
 pub(crate) mod components;
 pub mod input;
 pub mod log;
+pub mod operation;
 pub mod registry;
 pub mod render;
 pub mod scene;
@@ -57,6 +58,7 @@ pub fn build_registry() -> CapabilityRegistry {
     collision::register(&mut registry);
     ui::register(&mut registry);
     script::register(&mut registry);
+    operation::register(&mut registry);
     registry
 }
 
@@ -328,6 +330,67 @@ mod behavior_tests {
     }
 
     #[test]
+    fn world_batch_prechecks_before_any_side_effect() {
+        let mut ctx = TestCtx::new();
+        let before = ctx.call("world.count", json!({})).unwrap()["count"]
+            .as_u64()
+            .unwrap();
+        // op[1] has a bad component value on a resolvable entity: Phase A must
+        // reject the whole batch before op[0] spawns anything.
+        let err = ctx
+            .call(
+                "world.batch",
+                json!({ "ops": [
+                    { "op": "spawn", "components": { "Transform": {} } },
+                    { "op": "spawn", "components": { "Transform": { "translation": "sideways" } } }
+                ]}),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, pure_spec::ErrorCode::InvalidParams, "{err:?}");
+        assert_eq!(err.details["op_index"], json!(1), "{}", err.details);
+        let after = ctx.call("world.count", json!({})).unwrap()["count"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(before, after, "batch failure must not spawn");
+    }
+
+    #[test]
+    fn world_batch_placeholders_and_observe_rev() {
+        let mut ctx = TestCtx::new();
+        let out = ctx
+            .call(
+                "world.batch",
+                json!({ "ops": [
+                    { "op": "spawn", "components": { "Transform": { "translation": [1, 2, 0] } } },
+                    { "op": "set", "entity": "$0", "components": { "Transform": { "translation": [9, 9, 0] } } }
+                ]}),
+            )
+            .unwrap();
+        assert_eq!(out["count"], json!(2));
+        let entity = out["results"][0]["entity"].as_str().unwrap().to_string();
+        let got = ctx
+            .call(
+                "world.get",
+                json!({ "entity": entity, "components": ["Transform"] }),
+            )
+            .unwrap();
+        assert_eq!(got["components"]["Transform"]["translation"][0], json!(9.0));
+        let obs = ctx
+            .call("world.observe", json!({ "components": ["Transform"] }))
+            .unwrap();
+        assert!(obs["session_id"].is_string());
+        let rev = obs["world_rev"].as_u64().unwrap();
+        let ok = ctx
+            .call("world.observe", json!({ "expected_world_rev": rev }))
+            .unwrap();
+        assert_eq!(ok["world_rev"], json!(rev));
+        let err = ctx
+            .call("world.observe", json!({ "expected_world_rev": rev + 1 }))
+            .unwrap_err();
+        assert_eq!(err.code, pure_spec::ErrorCode::InvalidState);
+    }
+
+    #[test]
     fn world_despawn_stale_and_query() {
         let mut ctx = TestCtx::new();
         let id = spawn_red_square(&mut ctx);
@@ -448,7 +511,8 @@ mod behavior_tests {
         assert_eq!(paused["paused"], json!(true));
         // app.step queues pending work; direct call returns placeholder immediately.
         let stepped = ctx.call("app.step", json!({ "frames": 2 })).unwrap();
-        assert_eq!(stepped["status"], json!("pending"));
+        assert_eq!(stepped["status"], json!("accepted"));
+        assert!(stepped["op_id"].as_str().unwrap().starts_with("op-"));
         ctx.call("app.resume", json!({})).unwrap();
         // audio requires renderer in this no-render test context.
         let err = ctx.call("audio.list", json!({})).unwrap_err();

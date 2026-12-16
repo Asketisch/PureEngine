@@ -351,7 +351,11 @@ fn test_reports_incomplete_steps_when_script_resumes_early() {
     let manifest = project.join("project.toml");
     let source = std::fs::read_to_string(&manifest)
         .unwrap()
-        .replace("grants = []", "grants = [\"engine.control\"]");
+        .replace("grants = []", "grants = [\"engine.control\"]")
+        .replace(
+            "grants = [\"input.inject\"]",
+            "grants = [\"engine.control\"]",
+        );
     std::fs::write(manifest, source).unwrap();
     std::fs::write(
         project.join("scripts/main.lua"),

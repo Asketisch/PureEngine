@@ -25,6 +25,7 @@ use pure_spec::{EngineError, registry::Danger};
 use crate::{
     caps::{Result, components, types},
     ctx::EngineCtx,
+    project::permission,
 };
 
 use super::ok;
@@ -301,10 +302,12 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .capability::<KeyParams, Value>("input.key", "Press or release a key")
         .description("Scripts get `key_down` / `key_up` as if a player typed it.")
         .example("jump", json!({ "key": "Space" }))
+        .permission(permission::INPUT_INJECT)
         .handler(key);
 
     registry
         .capability::<MouseMoveParams, Value>("input.mouse_move", "Move the cursor")
+        .permission(permission::INPUT_INJECT)
         .handler(mouse_move);
 
     registry
@@ -313,10 +316,12 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "Press or release a mouse button",
         )
         .example("click", json!({ "button": "Left" }))
+        .permission(permission::INPUT_INJECT)
         .handler(mouse_button);
 
     registry
         .capability::<MouseWheelParams, Value>("input.mouse_wheel", "Scroll the mouse wheel")
+        .permission(permission::INPUT_INJECT)
         .handler(mouse_wheel);
 
     registry
@@ -324,5 +329,6 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "input.release_all",
             "Release every key and mouse button",
         )
+        .permission(permission::INPUT_INJECT)
         .handler(release_all);
 }

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use pure_spec::{EngineError, ErrorCode};
 
 use crate::{
-    caps::{Types, registry::HIDDEN},
+    caps::{Types, registry::INTERNAL_COMPONENTS},
     reflect_json::Codec,
     script_components::{ScriptComponents, looks_like_typo, valid_name},
     type_index::{TypeEntry, TypeKind},
@@ -41,8 +41,22 @@ impl Class<'_> {
     }
 }
 
-/// Resolve one component name.
+/// Resolve one component name. `script:` prefix forces script channel;
+/// explicit INTERNAL_COMPONENTS members fall back to script channel.
 pub fn classify<'t>(types: &'t Types, world: &World, name: &str) -> Result<Class<'t>, EngineError> {
+    if let Some(rest) = name.strip_prefix("script:") {
+        if valid_name(rest) {
+            return Ok(Class::Script);
+        }
+        return Err(EngineError::param_error(
+            "components",
+            format!("invalid script component name `{name}`"),
+            None,
+        ));
+    }
+    if crate::caps::registry::INTERNAL_COMPONENTS.contains(&name) {
+        return Ok(Class::Script);
+    }
     match types.index.resolve(name) {
         Ok(entry) => {
             if entry.kind == TypeKind::Resource {
@@ -70,11 +84,21 @@ pub fn classify<'t>(types: &'t Types, world: &World, name: &str) -> Result<Class
                 ));
             }
             if world.components().get_id(entry.type_id).is_none() {
-                return Err(EngineError::invalid_state(format!(
-                    "component `{}` is not available in this build or mode",
-                    entry.name
-                ))
-                .with_hint("it may need a renderer: run with `--headless` or a window"));
+                // On-demand: any ReflectComponent type may be used; registration
+                // happens at write time via ReflectComponent (see write_all).
+                // Only types without ReflectComponent data are truly unavailable.
+                let has_reflect = types
+                    .read()
+                    .get(entry.type_id)
+                    .and_then(|r| r.data::<bevy::ecs::reflect::ReflectComponent>())
+                    .is_some();
+                if !has_reflect {
+                    return Err(EngineError::invalid_state(format!(
+                        "component `{}` is not available in this build or mode",
+                        entry.name
+                    ))
+                    .with_hint("it may need a renderer: run with `--headless` or a window"));
+                }
             }
             Ok(Class::Rust(entry))
         }
@@ -269,6 +293,12 @@ pub fn write_all(
         return Ok(());
     }
     let guard = types.read();
+    // On-demand registration for cold ReflectComponent types.
+    for (entry, _) in values {
+        if world.components().get_id(entry.type_id).is_none() {
+            let _ = reflect_component(&guard, entry)?.register_component(world);
+        }
+    }
     let mut target = world.get_entity_mut(entity).map_err(|_| stale(entity))?;
     for (entry, value) in values {
         reflect_component(&guard, entry)?.insert(&mut target, value.as_ref(), &guard);
@@ -315,6 +345,53 @@ pub fn build_typed<T: Reflect + Clone>(
 
 /// Remove a Rust component. Returns whether the entity had it. A component another
 /// component on the entity requires cannot be removed alone.
+/// Pre-check a batch removal: fails if any target is required by a component
+/// that is NOT itself in the removal set. Call before removing anything.
+pub fn check_removable(
+    world: &World,
+    types: &Types,
+    entity: Entity,
+    targets: &[&TypeEntry],
+) -> Result<(), EngineError> {
+    let removing: Vec<std::any::TypeId> = targets.iter().map(|e| e.type_id).collect();
+    let entity_ref = world.get_entity(entity).map_err(|_| stale(entity))?;
+    for entry in targets {
+        let Some(component_id) = world.components().get_id(entry.type_id) else {
+            continue;
+        };
+        if !entity_ref.contains_id(component_id) {
+            continue;
+        }
+        for &other_id in entity_ref.archetype().components() {
+            if other_id == component_id {
+                continue;
+            }
+            let Some(info) = world.components().get_info(other_id) else {
+                continue;
+            };
+            let Some(other_tid) = info.type_id() else {
+                continue;
+            };
+            if removing.contains(&other_tid) {
+                continue;
+            }
+            if info
+                .required_components()
+                .iter_ids()
+                .any(|id| id == component_id)
+            {
+                let other = type_name(types, world, other_id);
+                return Err(EngineError::invalid_state(format!(
+                    "`{}` is required by `{}` on this entity and cannot be removed alone",
+                    entry.name, other
+                ))
+                .with_hint(format!("remove or despawn `{other}` instead")));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn remove(
     world: &mut World,
     types: &Types,
@@ -467,7 +544,7 @@ pub fn read_named(
 }
 
 /// Names of the components an agent can see on `entity`: Rust components plus script
-/// components. Implementation detail ([`HIDDEN`]) is left out unless `all`.
+/// components. Implementation detail ([`INTERNAL_COMPONENTS`]) is left out unless `all`.
 pub fn names_of(world: &World, types: &Types, entity: Entity, all: bool) -> Vec<String> {
     let mut names = Vec::new();
     if let Ok(entity_ref) = world.get_entity(entity) {
@@ -480,10 +557,10 @@ pub fn names_of(world: &World, types: &Types, entity: Entity, all: bool) -> Vec<
             else {
                 continue;
             };
-            if entry.kind != TypeKind::Component || entry.type_path.starts_with("pureengine::") {
+            if entry.kind != TypeKind::Component {
                 continue;
             }
-            if !all && HIDDEN.contains(&entry.name.as_str()) {
+            if !all && INTERNAL_COMPONENTS.contains(&entry.name.as_str()) {
                 continue;
             }
             names.push(entry.name.clone());

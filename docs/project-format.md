@@ -96,7 +96,7 @@ max_runtime_asset_bytes = 268435456 # 程序化资产字节总预算（默认 25
 
 > 注：原 `script` 标签因与 `vm_busy` 互锁不可达已废除；`script.load/unload/reload/eval/clear_errors` 严格归属 Engine Runtime Control（仅 `Host`/`Rpc`/`Cli`），脚本一律禁止调用。准入三档（A 免标签只读 / B 标签准入 / C 控制面独占）与 `danger` 映射见 ADR-0007 §4。
 
-按脚本分桶（目标态，待代码对齐）：
+按脚本分桶（已实现）：
 
 ```toml
 [permissions]
@@ -145,7 +145,7 @@ grants = ["fs.write"]            # 该脚本专用桶，替换默认桶（非叠
 | `timeout_ms` | 1000 | 单次回调预算；不是脚本总运行时间 |
 | `memory_mb` | 64 | 每 VM 内存上限；具体计量由宿主实现定义 |
 | `watch` | true | 是否轮询文件变化并热重载 |
-| `clean_on_reload` | false | true 时热重载切换前回收旧 VM 独占归属的实体与未共享运行时资产（引用计数>1 不删；脚本在 `unload` 钩子内自理则本项可关） |
+| `clean_on_reload` | false | true 时热重载切换前回收旧 VM 独占归属的实体与未共享运行时资产（引用计数>1 不删；脚本在 `unload` 钩子内自理则本项可关）。已实现：`ScriptsConfig.clean_on_reload`，`ScriptHub::reload_changed` 切换前触发 `unload` 钩子并清理 `ScriptOwned` |
 | `max_errors` | 50 | `script.errors` / 会话错误保留数量 |
 
 入口脚本 ID 使用项目相对路径并统一 `/`。重复入口应被检查逻辑报告。
@@ -189,6 +189,8 @@ grants = ["fs.write"]            # 该脚本专用桶，替换默认桶（非叠
 - 入口脚本不存在或扩展名不受支持；
 - **防提权硬黑名单**：即使授予 `fs.write` 或 `"*"`，写文件类能力（`app.screenshot`、`scene.save`）**一律硬拒绝**写入或覆盖 `project.toml`、`AGENTS.md`、`scripts/`、`tests/`、`assets/`（彻底阻断借热重载执行任意代码的提权链）。
 
+> 例外登记：CLI `--screenshot-at-exit` 为本地操作者（可信 Origin）指定路径，不受输出域限制，但仍受硬黑名单约束（不得落入上列受保护路径）；脚本/RPC 的 `app.screenshot` 无此例外。
+
 ## 5. 加载与校验流程
 
 加载分两阶段：
@@ -210,6 +212,7 @@ grants = ["fs.write"]            # 该脚本专用桶，替换默认桶（非叠
 | 脚本 entries 与 watch | 构建时建立 Hub，首次帧前加载入口 |
 | `timeout_ms/memory_mb/max_errors` | 宿主创建/错误记录时 |
 | permissions | 每次脚本 Capability 调用时实时判断 |
+| limits | Engine 构建时读入 Session；`asset.create_*`/`world.spawn` 每次调用时校验 |
 
 运行时能力（如 `time.set_scale`）只修改当前会话状态，不回写 `project.toml`。
 
@@ -237,3 +240,5 @@ grants = ["fs.write"]            # 该脚本专用桶，替换默认桶（非叠
 `pure check` 编译检查 Lua 并使用 oxc 解析 JS/TS，不执行顶层语句，同时检查测试目录脚本、重复入口及时间配置。`fixed_delta` 与 `max_delta` 必须是正的非零可表示时长，`time_scale` 必须非负且能表示为有限 f32。引擎构建时执行同样校验。
 
 脚本入口、`script.load`、热重载及测试脚本读取会将项目根与目标规范化，拒绝绝对路径、`..` 和解析后越出项目根的符号链接。测试目录中的内部符号链接可以使用，循环目录只遍历一次。
+
+> 第一阶段代码落地（2026-12-16）：权限矩阵、`ControlPlaneOnly`、`path_guard` 输出域与黑名单、`[limits]` 配额与 `asset.release`、`INTERNAL_COMPONENTS`、List/Set 整体替换、禁止 `$asset` 输出、`requires` 集中门禁已实现并由 `cargo test --workspace` 验证（详见 [status.md](../status.md)）。`world.spawn/set/remove/reparent` 按 ADR-0007 R3 暂免标签。

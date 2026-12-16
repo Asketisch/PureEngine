@@ -22,6 +22,7 @@ use crate::{
     caps::{EntityRef, Result, components, types},
     ctx::EngineCtx,
     entity_id,
+    project::permission,
 };
 
 fn one() -> f64 {
@@ -232,21 +233,25 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .capability::<PlayParams, Value>("audio.play", "Play a sound file on an entity")
         .description("Starts on a fresh entity by default, or on the given one. The result names the entity; `audio.list` shows playback state.")
         .requires("audio")
+        .permission(permission::AUDIO_WRITE)
         .handler(play);
 
     registry
         .capability::<EntityParams, Value>("audio.stop", "Stop a sound and remove its player")
         .requires("audio")
+        .permission(permission::AUDIO_WRITE)
         .handler(stop);
 
     registry
         .capability::<EntityParams, Value>("audio.pause", "Pause a playing sound")
         .requires("audio")
+        .permission(permission::AUDIO_WRITE)
         .handler(pause);
 
     registry
         .capability::<EntityParams, Value>("audio.resume", "Resume a paused sound")
         .requires("audio")
+        .permission(permission::AUDIO_WRITE)
         .handler(resume);
 
     registry
@@ -255,6 +260,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             "Set the volume of a playing sound",
         )
         .requires("audio")
+        .permission(permission::AUDIO_WRITE)
         .handler(set_volume);
 
     registry

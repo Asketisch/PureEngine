@@ -10,7 +10,6 @@ use bevy::{
     asset::AssetServer,
     ecs::{entity::Entity, hierarchy::ChildOf, name::Name, world::World},
     gltf::GltfAssetLabel,
-    reflect::Reflect,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -94,9 +93,8 @@ fn snapshot(ctx: &mut EngineCtx, params: SnapshotParams) -> Result<Snapshot> {
         let (mut components, _) = components::read_named(world, &types, entity, &names)?;
         components.remove("ChildOf");
         components.remove("Children");
-        if components.is_empty() {
-            continue;
-        }
+        // Keep the row even with no visible components: hierarchy (parent)
+        // must survive a snapshot/restore round-trip.
         let reference = world.get_entity(entity).ok();
         let parent = reference
             .and_then(|r| r.get::<ChildOf>())
@@ -152,8 +150,28 @@ struct Planned<'a> {
     old: String,
     name: Option<String>,
     parent: Option<String>,
-    built: Vec<(&'a TypeEntry, Box<dyn Reflect>)>,
+    rust: Vec<(&'a TypeEntry, Value)>,
     scripts: Vec<(String, Value)>,
+}
+fn remap_entities(v: &mut Value, map: &std::collections::BTreeMap<String, String>) {
+    match v {
+        Value::String(s) => {
+            if let Some(n) = map.get(s.as_str()) {
+                *s = n.clone();
+            }
+        }
+        Value::Array(a) => {
+            for x in a {
+                remap_entities(x, map);
+            }
+        }
+        Value::Object(o) => {
+            for (_, x) in o {
+                remap_entities(x, map);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn restore(ctx: &mut EngineCtx, params: RestoreParams) -> Result<Restored> {
@@ -189,16 +207,12 @@ fn restore(ctx: &mut EngineCtx, params: RestoreParams) -> Result<Restored> {
         };
         let class = components::classify_map(&types, ctx.world(), &components)
             .map_err(|e| at(e, &where_))?;
-        let mut built = Vec::new();
+        let mut rust = Vec::new();
         let mut scripts = Vec::new();
         for (name, class) in class {
             let name = name.to_string();
             match class {
-                Class::Rust(entry) => built.push((
-                    entry,
-                    components::build(ctx.world(), &types, entry, &components[&name])
-                        .map_err(|e| at(e, &where_))?,
-                )),
+                Class::Rust(entry) => rust.push((entry, components[&name].clone())),
                 Class::Script => scripts.push((name.clone(), components[&name].clone())),
             }
         }
@@ -209,7 +223,7 @@ fn restore(ctx: &mut EngineCtx, params: RestoreParams) -> Result<Restored> {
                 .get("parent")
                 .and_then(Value::as_str)
                 .map(str::to_string),
-            built,
+            rust,
             scripts,
         });
     }
@@ -232,9 +246,24 @@ fn restore(ctx: &mut EngineCtx, params: RestoreParams) -> Result<Restored> {
     let mut mapping: BTreeMap<String, String> = BTreeMap::new();
     let mut entities_by_old: BTreeMap<String, bevy::ecs::entity::Entity> = BTreeMap::new();
     let mut parents: Vec<(bevy::ecs::entity::Entity, Option<String>)> = Vec::new();
+    // Spawn all first so Entity refs inside components can remap old->new.
+    let mut spawned: Vec<(bevy::ecs::entity::Entity, Planned<'_>)> = Vec::new();
     for item in plan {
         let entity = ctx.world().spawn(()).id();
-        components::write_all(ctx.world(), &types, entity, &item.built)?;
+        entities_by_old.insert(item.old.clone(), entity);
+        mapping.insert(item.old.clone(), entity_id::encode(entity));
+        spawned.push((entity, item));
+    }
+    for (entity, item) in spawned {
+        let mut built = Vec::new();
+        for (entry, mut value) in item.rust {
+            remap_entities(&mut value, &mapping);
+            built.push((
+                entry,
+                components::build(ctx.world(), &types, entry, &value)?,
+            ));
+        }
+        components::write_all(ctx.world(), &types, entity, &built)?;
         let scripts = item
             .scripts
             .iter()
@@ -245,8 +274,6 @@ fn restore(ctx: &mut EngineCtx, params: RestoreParams) -> Result<Restored> {
             target.insert(Name::new(name));
         }
         parents.push((entity, item.parent.clone()));
-        entities_by_old.insert(item.old.clone(), entity);
-        mapping.insert(item.old, entity_id::encode(entity));
     }
     for (entity, parent_old) in parents {
         let parent = parent_old
@@ -310,15 +337,19 @@ fn spawn_scene(ctx: &mut EngineCtx, params: SpawnSceneParams) -> Result<Value> {
             .resource_mut::<AssetServer>()
             .load(params.path.clone())
     };
+    let op_id = ctx.session().next_op_id();
     ctx.session().set_pending(Pending::Scene {
         id,
+        op_id: op_id.clone(),
         path: params.path.clone(),
         handle,
         transform: params.transform,
         parent,
         started: std::time::Instant::now(),
     });
-    Ok(json!({ "status": "pending", "path": params.path }))
+    Ok(
+        json!({ "op_id": op_id, "capability": "scene.spawn", "status": "accepted", "path": params.path }),
+    )
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -339,25 +370,10 @@ fn save(ctx: &mut EngineCtx, params: SaveParams) -> Result<Value> {
             components: Vec::new(),
         },
     )?;
-    let candidate = Path::new(&params.path);
-    if candidate.is_absolute()
-        || candidate
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err(EngineError::param_error(
-            "path",
-            "scene.save paths must be relative to the project directory and stay inside it",
-            Some("use a project-relative path such as `scenes/level.json`".into()),
-        ));
-    }
-    let root = ctx
-        .session()
-        .project
-        .as_ref()
-        .map_or_else(std::env::current_dir, |p| Ok(p.root.clone()))
-        .unwrap_or_default();
-    let target = root.join(candidate);
+    let root = crate::path_guard::project_root(ctx);
+    let raw = Path::new(&params.path);
+    let rel = raw.strip_prefix(".pure/saves").unwrap_or(raw);
+    let target = crate::path_guard::resolve_output(&root, rel, "saves")?;
     if let Some(parent) = target.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -379,12 +395,15 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry
         .capability::<RestoreParams, Restored>("scene.restore", "Recreate entities from a snapshot")
         .example("the result of an earlier `scene.snapshot`", json!({ "snapshot": { "format": "pureengine.snapshot", "version": 1, "entities": [ { "entity": "1v0", "components": { "Sprite": { "color": "#00ff00" } } } ] } }))
+        .permission(permission::WORLD_ADMIN)
         .handler(restore);
 
     registry
         .capability::<SpawnSceneParams, Value>("scene.spawn", "Load a glTF or Bevy scene file and add it to the world")
         .description("Returns `{ \"entity\", \"path\" }` once loaded; the scene's contents appear under that entity.")
         .example("a model", json!({ "path": "models/robot.glb", "transform": { "translation": [0, 0, -5] } }))
+        .permission(permission::FS_READ)
+        .requires("assets")
         .handler(spawn_scene);
 
     registry

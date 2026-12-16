@@ -5,6 +5,7 @@ use crate::{
     ctx::EngineCtx,
     entity_id,
     events::EventQueue,
+    project::permission,
     reflect_json::color_from_json,
 };
 use bevy::{
@@ -142,8 +143,10 @@ fn label(ctx: &mut EngineCtx, params: LabelParams) -> Result<LabelResult> {
     if let Some(camera) = camera {
         entity.insert(UiTargetCamera(camera));
     }
+    let id = entity.id();
+    crate::script::mark_owner(ctx, id);
     Ok(LabelResult {
-        entity: entity_id::encode(entity.id()),
+        entity: entity_id::encode(id),
     })
 }
 
@@ -176,6 +179,7 @@ fn button(ctx: &mut EngineCtx, params: ButtonParams) -> Result<ButtonResult> {
         ));
     });
     let id = entity.id();
+    crate::script::mark_owner(ctx, id);
     let text = ctx
         .world()
         .spawn((
@@ -188,6 +192,7 @@ fn button(ctx: &mut EngineCtx, params: ButtonParams) -> Result<ButtonResult> {
             ChildOf(id),
         ))
         .id();
+    crate::script::mark_owner(ctx, text);
     Ok(ButtonResult {
         entity: entity_id::encode(id),
         text_entity: entity_id::encode(text),
@@ -222,5 +227,6 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry
         .capability::<ClickParams, super::OkResult>("ui.click", "Activate a UI button")
         .example("click", json!({"entity":"1v0"}))
+        .permission(permission::INPUT_INJECT)
         .handler(click);
 }

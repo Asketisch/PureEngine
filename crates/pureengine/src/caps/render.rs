@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use pure_spec::{EngineError, registry::Danger};
 
 use crate::{
-    ctx::EngineCtx, engine::RenderDefaults, project::MsaaSetting, reflect_json::color_from_json,
+    ctx::EngineCtx, engine::RenderDefaults, project::MsaaSetting, project::permission,
+    reflect_json::color_from_json,
 };
 
 use super::Result;
@@ -164,15 +165,19 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry
         .capability::<ColorParams, Value>("render.set_clear_color", "Set the background color")
         .example("dark blue", json!({ "color": "#001133" }))
+        .permission(permission::ENGINE_CONTROL)
         .handler(set_clear_color);
 
     registry
         .capability::<MsaaParams, Value>("render.set_msaa", "Set anti-aliasing for every camera")
+        .permission(permission::ENGINE_CONTROL)
         .handler(set_msaa);
 
     registry
         .capability::<AmbientParams, Value>("render.set_ambient", "Adjust the ambient light")
         .description("With no ambient light, surfaces facing away from every light are black. 3D scenes usually want a brightness of a few hundred.")
         .example("soft daylight", json!({ "color": "#ffffff", "brightness": 300.0 }))
+        .permission(permission::ENGINE_CONTROL)
+        .requires("render")
         .handler(set_ambient);
 }
