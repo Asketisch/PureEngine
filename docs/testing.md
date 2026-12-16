@@ -139,7 +139,7 @@ PureEngine 的测试必须覆盖三件经常被混淆的事：
 | `time`/`app` | 暂停后 update 不投递、单步帧 delta 与次数、resume 清步、quit 截断校验、帧上限与退出截图时序、窗口缺失 |
 | `rpc` | 别名映射、通知无响应、Pending 串行与超时、错误响应结构、tclf 解析错误不中断会话 |
 | `screenshot` | headless 尺寸/主色、windowed 主窗口截图、no_render 拒绝、路径建目录失败、ascii=false 省略字段 |
-| `asset`/`scene` | 路径逃逸拒绝、未知扩展名、`runtime:` 类型错配、快照往返（含父子）、乱序父行限制、场景类型门槛 |
+| `asset`/`scene` | 路径逃逸拒绝、未知扩展名、`runtime:` 类型错配、快照往返（含父子和乱序父行）、场景类型门槛 |
 | `input` | 键码构建（含非字符键的 logical 当前缺陷）、按下/释放同步、滚轮单位、release_all |
 | `script`（Hub） | 语言选择、未知扩展名、无宿主、迟到 init、错误折叠/淘汰、热重载节流与内容比对 |
 | `project` | 未知字段拒绝、定位行号、模板往返、脚本条目检查、权限标签检查 |

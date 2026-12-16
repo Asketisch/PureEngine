@@ -6,7 +6,7 @@
 
 - 项目名称、版本、入口脚本和维度；
 - 窗口；
-- 脚本权限与运行时约束；
+- 脚本权限、热重载策略与会话资源配额；
 - 时间与渲染默认值。
 
 它不是存档格式，也不是任意脚本配置仓库。未知字段必须拒绝，避免拼写错误被静默忽略。
@@ -47,6 +47,11 @@ time_scale = 1.0
 [render]
 msaa = "off"                     # off | sample2 | sample4 | sample8
 power_preference = "high"        # low | high
+
+[limits]                         # 可选，引擎侧会话配额（ADR-0006 新增设计）
+max_entities = 10000             # 存活实体上限
+max_runtime_assets = 1024        # 运行时资产键数量上限
+max_runtime_asset_bytes = 268435456 # 程序化资产字节总预算（默认 256 MiB）
 ```
 
 ## 3. 字段语义
@@ -74,22 +79,37 @@ power_preference = "high"        # low | high
 
 本节仅在 windowed 模式真正创建窗口。headless/no_render 不应因窗口配置缺失而失败，但仍应校验数值范围。
 
-### 3.3 `[permissions]`
+### 3.3 `[permissions]`（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md) 修订）
 
-`grants` 是字符串数组。合法标签：
+`grants` 是字符串数组。有效权限标签：
 
 | 标签 | 允许的能力类别 |
 |---|---|
-| `fs.read` | 读取项目外或受控文件 |
-| `fs.write` | 截图、保存场景、写文件 |
+| `fs.read` | 项目文件系统目录枚举与元数据探测（`asset.files`、文件类 `asset.inspect`）；不放宽路径根边界 |
+| `fs.write` | 截图、保存场景（`app.screenshot`、`scene.save`），仅限受控输出域，硬禁止覆写 `project.toml`/`scripts/`/`assets/` |
+| `engine.control` | 暂停、恢复、单步、退出、改窗口、修改时间策略与渲染设置（`app.*` 控制、`time.set_*`、`render.set_*`、`operation.cancel`） |
+| `world.admin` | 跨脚本全局破坏性清理与全局资源/场景覆盖（`world.clear`、`world.set_resource`、`scene.restore`） |
+| `input.inject` | 合成输入伪造与程序激活 UI（`input.key/mouse_*/release_all`、`ui.click`） |
 | `net` | 网络访问（v1 尚无具体能力） |
 | `process` | 子进程（v1 尚无具体能力） |
-| `script` | 运行时加载、卸载、重载、求值脚本 |
-| `engine.control` | 暂停、恢复、单步、退出、改窗口 |
 
-`*` 匹配全部标签，仅用于本地模板或明确受信任的项目；`pure check` 应给出警告或至少在文档中提示风险。
+> 注：原 `script` 权限标签因与 `vm_busy` 互锁不可达已废除；`script.load/unload/reload/eval/clear_errors` 严格归属控制面（`Host`/`Rpc`/`Cli` 独占），脚本一律禁止调用。
+
+`*` 匹配全部可授予脚本的标签，仅用于本地模板或明确受信任的项目；`pure check` 应给出警告提示风险（且 `"*"` 同样不得突破输出路径域黑名单与控制面独占限制）。
 
 注意：脚本权限判断发生在 Capability 调用层。宿主沙箱本身不应成为唯一防线；即便宿主被绕过，引擎入口仍应检查权限。
+
+### 3.7 `[limits]`（新增会话资源配额）
+
+防止脚本通过在 Rust 侧反复调用 `world.spawn` 或 `asset.create_texture` 绕过 VM `memory_mb` 上限：
+
+| 字段 | 默认 | 说明 |
+|---|---:|---|
+| `max_entities` | 10000 | 引擎世界内 agent 可创建实体总数上限 |
+| `max_runtime_assets` | 1024 | 进程内未释放 `runtime:` 资产总数量上限 |
+| `max_runtime_asset_bytes` | 268435456 | 程序化纹理/网格估算内存总字节上限（256 MiB） |
+
+所有配额字段在解析与检查期校验必须为正整数，不允许 `0` 或超界截断。
 
 ### 3.4 `[scripts]`
 
@@ -120,27 +140,26 @@ power_preference = "high"        # low | high
 | `msaa` | `off` | 全局默认多重采样；相机级 `Msaa` 组件可覆盖 |
 | `power_preference` | `high` | GPU 功耗偏好：`low` 或 `high` |
 
-## 4. 路径规则
+## 4. 路径域规则（统一安全服务 `path_guard`）
 
-### 4.1 项目内路径
+### 4.1 路径域划分
 
-- 入口脚本：相对项目根；
-- 额外脚本：相对项目根；
-- 静态资产：相对 `<project.root>/assets`；
-- 截图默认路径：相对项目根下的 `.pure/screenshots/frame-<NNNNNN>.png`；
-- `scene.save` 的相对路径：以项目根为基准（无项目时以当前目录为基准）。
+所有路径校验收敛至同一 `path_guard` 服务，按域隔离：
 
-### 4.2 拒绝规则
+- **脚本域（只读）**：相对项目根的 `scripts/` 与 `tests/`；
+- **资产域（只读）**：相对 `<project.root>/assets/`；
+- **输出域（`fs.write` 唯一可写范围）**：
+  - 截图默认路径：`<project.root>/.pure/screenshots/frame-<NNNNNN>.png`；
+  - 场景保存默认/允许路径：`<project.root>/.pure/saves/`（或显式允许的输出子目录，无项目时以 CWD 受控子目录为基准）。
 
-以下情况应拒绝或由 `pure check` 报错：
+### 4.2 拒绝规则与防提权黑名单
+
+以下情况统一在 `canonicalize` 后拒绝并由 `pure check` / 运行时报错：
 
 - 绝对路径出现在本应相对的字段；
-- 任何包含 `..` 并逃逸基准目录的路径；
+- 任何包含 `..` 或经符号链接解析后逃逸出对应路径域的路径；
 - 入口脚本不存在或扩展名不受支持；
-- 资产路径逃逸资产根；
-- 输出路径覆盖引擎源文件或清单文件（至少应列为高风险检查项）。
-
-实现状态：`Project::check` 当前覆盖未知权限、入口存在性、扩展名和相对路径等基础检查；资产根逃逸主要由 `asset.check_path` 在运行时拒绝。评审后应统一到一个路径安全模块，避免各能力各自实现边界规则。
+- **防提权硬黑名单**：即使授予 `fs.write` 或 `"*"`，写文件类能力（`app.screenshot`、`scene.save`）**一律硬拒绝**写入或覆盖 `project.toml`、`AGENTS.md`、`scripts/`、`tests/`、`assets/`（彻底阻断借热重载执行任意代码的提权链）。
 
 ## 5. 加载与校验流程
 
@@ -178,13 +197,13 @@ power_preference = "high"        # low | high
 - `dimension` 不得作为运行时禁用另一维度类型的理由；
 - 权限标签新增时应更新 `permission::ALL`、检查逻辑、文档与测试。
 
-## 9. 待决策项
+## 9. 已冻结决策与历史变更边界
 
-1. `scripts.entries` 的加载失败是否阻止主入口运行；
-2. 权限中的 `*` 是否允许在模板中生成；
-3. 数值字段的范围校验是在解析期还是检查期报错；
-4. 资产路径是否允许子资源标签（如 `model.glb#Scene0`）的统一规范；
-5. 输出类路径（截图、场景保存）的根目录与逃逸规则是否统一使用同一帮助函数。
+- **脚本多入口失败策略**：`scripts.entries` 任一入口加载失败即记录错误并使受影响脚本进入 `Error` 态（文件修正后热重载自动重试），不阻碍其余已验证入口加载；
+- **模板权限**：`pure init` 默认模板 `grants = []`，禁止在默认模板生成 `"*"`；
+- **数值校验时机**：`[time]` 与 `[limits]` 范围校验在解析/`check` 与引擎构建期同步报错；
+- **子资源标签**：`model.glb#Scene0` 在剥离 `#Label` 前缀后对物理文件路径部分执行统一 `path_guard` 资产域校验；
+- **输出路径域**：所有输出能力统一使用 `path_guard` 输出域校验与写保护黑名单。
 ## 10. 项目脚本检查
 
 `pure check` 编译检查 Lua 并使用 oxc 解析 JS/TS，不执行顶层语句，同时检查测试目录脚本、重复入口及时间配置。`fixed_delta` 与 `max_delta` 必须是正的非零可表示时长，`time_scale` 必须非负且能表示为有限 f32。引擎构建时执行同样校验。

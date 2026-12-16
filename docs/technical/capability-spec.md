@@ -8,11 +8,11 @@
 |---|---|
 | 未知字段 | 自定义参数结构使用 `deny_unknown_fields`；标量错误经注册表解码为 `INVALID_PARAMS` 并附路径 |
 | 无参数能力 | `()` 参数，接受 `null/{}/[]` |
-| 瞬时结果 | 标 `pending` 的能力在处理器内只返回占位结构，最终 RPC 结果在 Pending 完成后送达（见第 9 节） |
-| 权限 | 仅脚本来源检查 `permission`；Host/Rpc/Cli 不查。无标签 = 脚本默认可用 |
+| 异步结果 | `execution: async` 能力同时声明 `accepted_result`（含 `op_id`）与 `final_result` Schema；RPC/MCP 默认等待终态，直连/脚本返回受理占位并在 Phase 6 接收 `operation_completed`（见第 9 节） |
+| 权限 | 仅 `Origin::Script` 检查 `permission` 与 `control_plane_only`；Host/Rpc/Cli 不查。无标签 = 脚本默认可用 |
 | 危险等级 | 注册表默认 `Mutating`；未显式设置者均为 Mutating |
 | 实体引用 | 字符串 `"4v0"`/`"4"` 或数字索引，见 [reflect-json.md](../reflect-json.md) |
-| 模式 | `renders()` 为 windowed/headless；no_render 下文件资产、截图、环境光等返回 `UNSUPPORTED` |
+| 模式门禁 | `requires` 由注册表集中拦截（`window`/`render`/`assets`/`audio`）；不满足返回统一 `UNSUPPORTED` |
 
 ---
 
@@ -45,11 +45,11 @@
 | `app.stats` | — | `Stats` | `fps` 为墙钟 EMA（α=0.1，由 `script_update` 维护）；`delta_secs` 为上一帧游戏 delta；`entities` 为存活实体总数（含资源实体与内部实体） |
 | `app.pause` | — | `Paused` | 置 `paused=true`，不改变待步数；权限 `engine.control`；下一帧起时间策略为 0 |
 | `app.resume` | — | `Paused{false,0}` | 清零步数与 stepping 标记；若存在 `Pending::Step`，其下轮 advance 将直接完成（此时被调平的最终结果为正常 `time.info`） |
-| `app.step` | `frames: u32=1`（钳制 1..10000）、`dt?: number`（正的非零可表示时间步，上限 10 秒并写入固定时间步） | 挂起期间占位 `{status:"pending", frames}`；最终结果为 `time.info` | 先检查无 Pending（否则 `INVALID_STATE` 并说明忙碌类型）；置暂停、累加步数、登记 `Pending::Step`；权限 `engine.control` |
-| `app.quit` | `code: i32=0` | `{quitting:true, code}`（原样回显） | 置 `actions.quit`，帧末由 `run_control` 发 `AppExit` 消息；`Destructive` + `engine.control`。**实现修正**：退出码应在入口校验 0..=255，非该区间现状会被 `as u8` 截断 |
+| `app.step` | `frames: u32=1`（钳制 1..10000）、`dt?: number`（正的非零可表示时间步，上限 10 秒并写入固定时间步） | 受理占位 `{op_id, status:"pending", frames}`；终态为 `time.info` + `(session_id, sim_step, world_rev)` | 先检查无活跃 Pending（否则 `INVALID_STATE`）；置暂停、累加步数、登记 `Pending::Step`；在 Phase 6（脚本 `update`、受控 Rust 系统与 `TransformPropagate` 后）结算，30 秒无进展超时（见第 9 节）；权限 `engine.control` |
+| `app.quit` | `code: i32=0`（入口校验 `0..=255`，越界报 `INVALID_PARAMS`） | `{quitting:true, code}` | 置 `actions.quit`，帧末由 `run_control` 发 `AppExit` 消息；`Destructive` + `engine.control`（D-05 已校验闭环） |
 | `app.window` | — | `WindowInfo` | `requires: window`；无主窗口 → `UNSUPPORTED` |
-| `app.set_window` | `title?、width?: u32(min 1)、height?: u32(min 1)、visible?`，均可缺省 | 更新后 `WindowInfo` | 宽高独立：只给其一时另一维保持现值，使用逻辑尺寸 `f32` 回读；`requires: window` |
-| `app.screenshot` | `path?: string`、`ascii: bool=true`，见第 9 节 | 挂起占位 `{status:"pending", path}`；最终 `ScreenshotInfo` | 权限 `fs.write`。注意：结果 Schema 声明为 `ScreenshotInfo`，但处理器即时返回占位对象——直连调用（非 RPC）会看到占位。**实现修正**：应改结果类型为 `Value` 或在 schema description 注明两段式，见模块设计 |
+| `app.set_window` | `title?、width?: u32(min 1)、height?: u32(min 1)、visible?`，均可缺省 | 更新后 `WindowInfo` | 宽高独立：只给其一时另一维保持现值，使用逻辑尺寸 `f32` 回读；`requires: window`；权限 `engine.control`（目标修订，待代码对齐） |
+| `app.screenshot` | `path?: string`（受控输出路径）、`ascii: bool=true`，见第 9 节 | 受理占位 `{op_id, status:"pending", path}`；终态 `ScreenshotInfo`（含 `session_id`/`world_rev`） | 权限 `fs.write`（禁写 `project.toml`/`scripts/`）；`requires: render`；见 [ADR-0005](../adr/0005-agent-verification.md) |
 
 `ScreenshotParams` 细节：不给 `path` 时为 `<project>/.pure/screenshots/frame-<NNNNNN>.png`；`ascii=false` 时最终结果省略 `ascii/colors`。
 
@@ -59,15 +59,15 @@
 
 | 能力 | 参数 | 结果 | 语义 |
 |---|---|---|---|
-| `registry.components` | `search?`、`featured: bool=false`、`kind: component\|resource\|message\|everything=component`、`limit: u32=120`、`offset: u32=0` | `ComponentsResult { total, types[], hint? }` | 过滤顺序：kind → featured → 隐藏过滤 → 搜索。无搜索词时隐藏 HIDDEN 与 `pureengine::` 类型；有搜索词时不过滤。排序：精选在前、其余按名。`featured` 列表 30 项（见下） |
-| `registry.describe` | `name: string`（positional） | 类型卡片 JSON | 合并 Codec 描述 + `kind/category/summary?/asset/hidden`；组件额外含 `available` 与直接必需组件 `requires[]`；错误时无建议则补列表提示 |
+| `registry.components` | `search?`、`featured: bool=false`、`kind: component\|resource\|message\|everything=component`、`limit: u32=120`、`offset: u32=0` | `ComponentsResult { total, types[], hint? }` | 过滤顺序：kind → featured → 隐藏过滤 → 搜索。无搜索词时仅隐藏显式 `INTERNAL_COMPONENTS`（不再按 `pureengine::` 前缀一刀切）；有搜索词时不过滤。排序：精选在前、其余按名。`featured` 列表 30 项（见下） |
+| `registry.describe` | `name: string`（positional） | 类型卡片 JSON | 合并 Codec 描述 + `kind/category/summary?/asset/hidden/contract_tier`；组件额外含 `available` 与直接必需组件 `requires[]`；错误时无建议则补列表提示 |
 | `registry.resources` | — | `{ resources: TypeSummary[] }` | 等同 `kind: resource, limit: 500` |
 
 `TypeSummary` 字段：`name`（短名）、`type_path`、`kind`、`category`（按模块前缀映射，如 `bevy_sprite*→2d`）、`summary`（精选文案或首句文档）、`featured`、`fields[]`（仅结构体顶层字段名）。
 
 精选 30 项：Transform、GlobalTransform、Visibility、Name、ChildOf、Children、Camera、Camera2d、Camera3d、Sprite、Anchor、Mesh2d、MeshMaterial2d<ColorMaterial>、Text2d、TextFont、TextColor、TextLayout、Mesh3d、MeshMaterial3d<StandardMaterial>、PointLight、DirectionalLight、SpotLight、Msaa、Tonemapping、Exposure、AudioPlayer<AudioSource>、PlaybackSettings、Node、BackgroundColor、Text。
 
-HIDDEN 默认隐藏名单见 [reflect-json.md](../reflect-json.md) 第 11 节。
+显式内部隐藏集（`INTERNAL_COMPONENTS`）见 [reflect-json.md](../reflect-json.md) 第 11 节；`PureCollider2d` 属于公开扩展组件，默认可见。
 
 ---
 
@@ -125,7 +125,8 @@ HIDDEN 默认隐藏名单见 [reflect-json.md](../reflect-json.md) 第 11 节。
 
 #### `world.remove`（Mutating）
 
-参数：`entity`、`components: string[]`（可为空）。逐项分类：Rust 项调用 `remove`（必需关系的检查在单项内进行，可能在已删先行项后才失败——**非原子**，见模块设计说明）；脚本项删后重新加入结果。结果 `Removed { entity, removed[], missing[] }`，缺失不视为错误。
+参数：`entity`、`components: string[]`（可为空）。目标设计（[ADR-0003](../adr/0003-reflection-json-and-script-components.md) 修订，待代码对齐）：删除前先预检目标实体剩余组件集与 Bevy `required` 关系图，若违背必需依赖则整体失败（原子移除），与 `world.spawn`/`world.set` 语义一致；脚本项删后加入结果（支持 `script:<Name>` 前缀）。结果 `Removed { entity, removed[], missing[] }`，缺失不视为错误。
+> 当前代码基线：现阶段 `world.remove` 按项顺序执行，属于待补全原子预检的已知差异。
 
 #### `world.query`（ReadOnly）
 
@@ -139,9 +140,17 @@ HIDDEN 默认隐藏名单见 [reflect-json.md](../reflect-json.md) 第 11 节。
 
 参数：`name`。先以 `resolve_kind(Resource)` 校验，再找 ComponentId 与资源实体；资源不存在 → `INVALID_STATE`。结果 `{name: 规范短名, value}`。
 
-#### `world.set_resource`（Mutating）
+#### `world.set_resource`（Mutating；目标权限 `world.admin`）
 
-参数：`name`、`value`。流程与 `world.set` 相同（现值补丁），写后回显的 `value` 是**原始输入补丁**而非合并后全量值。**实现修正**：应返回写入后的全量读回结果，避免文档与行为不一致。
+参数：`name`、`value`。流程与 `world.set` 相同（现值补丁），写后从世界读回合并后全量值并返回（D-04 已闭环）。权限要求 `world.admin`（待代码对齐）。
+
+#### `world.batch`（规划新增，Mutating，[A-09]）
+
+参数：`ops: BatchOp[]`（单次请求上限由会话配额限制，支持 `spawn`/`set`/`remove`/`despawn`/`reparent` 及本批前序产生实体占位引用 `$0`/`$1`）。全量校验、构建与必需关系预检通过后在同一帧事务内应用，任一项失败整体回滚并附 `details.path = "ops[i]..."`。
+
+#### `world.observe`（规划新增，ReadOnly，[ADR-0005](../adr/0005-agent-verification.md)）
+
+参数：`query` 或 `entities[]`、`components[]`、`screenshot_path?`、`expected_session_id?`、`expected_world_rev?`。在 Phase 6 稳定点采集世界状态与（可选）同 `world_rev` 离屏截图，返回 `(session_id, sim_step, world_rev)` 与观察数据；世界修订校验不匹配时拒绝。
 
 ---
 
@@ -149,12 +158,12 @@ HIDDEN 默认隐藏名单见 [reflect-json.md](../reflect-json.md) 第 11 节。
 
 | 能力 | 参数 | 结果 | 处理细节 |
 |---|---|---|---|
-| `time.info` | — | `TimeInfo` | 字段来源：会话计数（frame/last_dt/fps/paused/stepping/steps）+ `Time`/`Time<Real>`/`Time<Virtual>`/`Time<Fixed>` 资源；缺失资源时时间类默认为 0、`time_scale` 为 1.0。**待修正**：资源获取必须用 `Time<T>` 泛型形式 |
+| `time.info` | — | `TimeInfo` | 字段来源：会话计数（`session_id/sim_step/world_rev/frame/last_dt/fps/paused/stepping/steps`）+ `Time`/`Time<Real>`/`Time<Virtual>`/`Time<Fixed>` 资源；缺失资源时时间类默认为 0、`time_scale` 为 1.0 |
 | `time.set_scale` | `scale: f64`（必填） | `{time_scale}` | 非有限数 → 1.0；有限则钳制 0..100；写 `Virtual::set_relative_speed`；不改变暂停状态 |
 | `time.set_max_delta` | `secs: f64`（必填） | `{max_delta}` | 非有限、≤0 或不足 1ns 时舍入为 0 → 0.25；上限 10 秒；写 `Virtual::set_max_delta` |
 | `time.set_fixed_delta` | `secs: f64`（必填） | `{fixed_delta, note}` | 非有限、≤0 或不足 1ns 时舍入为 0 → 1/60；上限 1 秒；写 `Fixed::set_timestep`；后续单步共用该步长 |
 
-注意：本组无权限标签（脚本默认可用），危险等级为 Mutating（变更时间资源）。
+目标权限收敛（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md)）：`time.set_scale`、`time.set_max_delta`、`time.set_fixed_delta` 纳入 `engine.control` 权限标签（`time.info` 维持只读开放）；危险等级为 `Mutating`。
 
 ---
 
@@ -199,6 +208,7 @@ HIDDEN 默认隐藏名单见 [reflect-json.md](../reflect-json.md) 第 11 节。
 | `asset.create_texture` | `width/height: u32`、`color=白色` | `{ref, width, height}` | 宽高钳制 1..4096；色值经颜色解析后量化到 u8；同步完成 |
 | `asset.create_material_2d` | `color?`、`texture?` | `{ref, asset_type:"ColorMaterial"}` | 组装 `{color?, texture?}` 后以 `build_typed::<ColorMaterial>` 校验；key 为 `material2d` |
 | `asset.create_material_3d` | 扁平字段映射 | `{ref, asset_type:"StandardMaterial"}` | 全部参数即 `StandardMaterial` 字段（参见 `registry.describe(StandardMaterial)`）；key 为 `material` |
+| `asset.release` | `ref: string`（`runtime:` 键，规划新增） | `{released: bool}` | 释放不再被引用的运行时资产并归还 `[limits]` 配额；仍被存活实体引用的句柄默认拒绝释放（除非 `force`），见 [ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) |
 
 `asset.create_mesh` 参数与内置映射：
 
@@ -216,16 +226,20 @@ HIDDEN 默认隐藏名单见 [reflect-json.md](../reflect-json.md) 第 11 节。
 
 ---
 
-## 9. 跨帧（Pending）能力汇总
+## 9. 跨帧（Pending）能力与控制旁路汇总（[ADR-0005](../adr/0005-agent-verification.md) 修订）
 
-| 能力 | 触发 | 占位（同步返回） | 最终结果 | 超时 |
+| 能力 | 触发 | 受理占位（`accepted_result`） | 终态结果（`final_result`） | 超时与取消 |
 |---|---|---|---|---|
-| `app.step` | 步数>0 的帧推进 | `{status:"pending", frames}` | `time.info` 全字段 | 无（步进完成或 resume） |
-| `app.screenshot` | 观察者履约 | `{status:"pending", path}` | `ScreenshotInfo` | 30 秒 `TIMEOUT` |
-| `asset.load` | 递归加载状态 Loaded | `{status:"pending", path}` | `{path, loaded, asset_type}` | 30 秒 `TIMEOUT` |
-| `scene.spawn` | 同上 | `{status:"pending", path}` | `{entity, path}` | 30 秒 `TIMEOUT` |
+| `app.step` | 步数>0 推进，在 Phase 6 稳定点结算 | `{op_id, status:"pending", frames}` | `time.info` 全字段 + `(session_id, sim_step, world_rev)` | 30 秒无进展超时（每步刷新）；可取消，报告已完成步数 |
+| `app.screenshot` | Phase 7 渲染读回绑定提交帧 `(session_id, world_rev)` | `{op_id, status:"pending", path}` | `ScreenshotInfo`（含 `session_id`/`world_rev`） | 30 秒 `TIMEOUT`；迟到回调按 `op_id` 丢弃 |
+| `asset.load` | 递归加载状态 Loaded（脚本端不抢占 RPC 槽位） | `{op_id, status:"pending", path}` | `{op_id, path, loaded, asset_type}` | 30 秒 `TIMEOUT`；终态发 `operation_completed`/`asset_loaded` |
+| `scene.spawn` | 加载后在帧安全点生成根实体 | `{op_id, status:"pending", path}` | `{op_id, entity, path}` | 30 秒 `TIMEOUT`；终态发 `operation_completed`/`scene_spawned` |
 
-直连调用（非 RPC）时，占位结果即为返回值，不等待。脚本封装需区分该两段式（见 scripting 文档）。
+- **双前端闭环**：RPC/MCP 默认等待终态；脚本与直连调用收到 `{op_id, status:"pending", ...}` 并在终态触发 `operation_completed`（含 `op_id`、`status`、`result`/`error`）及细分事件，或通过 `operation.status({op_id})` 轮询；
+- **控制面旁路（规划新增，不入阻塞队列）**：
+  - `operation.status`（ReadOnly）：查询指定 `op_id` 或当前活跃 Pending 状态（`accepted`/`running`/`succeeded`/`failed`/`timed_out`/`cancelled`）；
+  - `operation.cancel`（Mutating，可归属 `engine.control`）：中止当前阻塞操作（或指定 `op_id`），记录已知部分副作用并立即释放队列；
+  - `system.ping`、`app.info`、`app.stats`、`log.tail`、`log.errors` 同走 Phase 1 控制旁路，在 Pending 挂起期间立即可响应。
 
 ---
 
@@ -247,33 +261,33 @@ HIDDEN 默认隐藏名单见 [reflect-json.md](../reflect-json.md) 第 11 节。
 生成规则（`scene.snapshot`）：
 
 - 范围：`root` 给定时为该实体及全部后代；否则为 agent 视图全部实体；
-- 字段集：`components` 参数为空时取可见组件名并剔除 `ChildOf/Children`；非空时同理剔除这两项；实现细节默认排除；
-- 每行：旧实体 ID、名称、仅当父级在快照范围且不等于 root 时输出 `parent`；无组件的行被跳过（可能丢失“空实体”）；
-- 结果不含资源、引擎自有实体与运行时键映射（句柄按 codec 输出路径/运行时键原样写入）。
+- 字段集：`components` 参数为空时取可见组件名（含 `PureCollider2d` 等公开扩展组件）并剔除 `ChildOf/Children`；非空时同理剔除这两项；内部隐藏组件（`INTERNAL_COMPONENTS`）默认排除；
+- 每行：旧实体 ID、名称、仅当父级在快照范围且不等于 root 时输出 `parent`；**作为层级结构节点（带 `ChildOf` 或 `Children`）的空实体保留导出**，不再静默丢弃；
+- 结果不含资源、引擎自有实体与运行时键映射（句柄按 codec 输出路径/运行时键原样写入，并附警告若存在进程内 `runtime:` 键）。
 
 恢复规则（`scene.restore`）：
 
 1. `snapshot.entities` 必须存在且为数组，否则 `INVALID_PARAMS(snapshot)`；
 2. 逐行校验：`entity` 为字符串（错误路径 `snapshot.entities[i].entity`）、`components` 为对象；
 3. 分类并全量 `build`（错误经 `at()` 前缀化为 `snapshot.entities[i].…`），任一行失败则**不生成任何实体**；
-4. 父级引用必须在快照内，否则 `INVALID_PARAMS(snapshot)`；
-5. 顺序生成：spawn → Rust 组件 → 脚本组件 → Name → 父级（映射查新 ID，否则用参数 `parent` 兜底）；
+4. 父级引用及**组件内部字段引用的 `Entity` 必须全部在快照内或经过合法校验**，否则 `INVALID_PARAMS(snapshot)`；
+5. 分两遍生成：先创建实体并写入组件、名称，再根据新旧 ID 映射统一挂接父级与**重映射所有组件字段内的 `Entity` 引用**（目标规范，待代码对齐）；
 6. 结果 `Restored { restored, entities: 旧ID→新ID }`。
 
-**限制**：父行必须出现在子行之前（按数组顺序生成，先行父级依赖此序）；需要排序或两阶段预生成，评审时确认是否强化为乱序友好。
+父行可以出现在子行之后，见 [D-06](implementation-plan.md#4-已知规格与代码不一致清单恢复时必改)。
 
 ### 10.2 逐项
 
 | 能力 | 参数 | 结果 | 细节 |
 |---|---|---|---|
 | `scene.snapshot` | `root?`、`components: string[]=[]` | `Snapshot` | ReadOnly |
-| `scene.restore` | `snapshot: Value`、`parent?` | `Restored` | Mutating |
-| `scene.spawn` | `path`、`transform?`、`parent?` | 挂起；最终 `{entity, path}` | 先验路径类型须为 Gltf/WorldAsset，否则 `INVALID_PARAMS`；互斥检查后登记 Pending；生成根实体后应用 Transform 补丁与父级 |
-| `scene.save` | `path`、`root?` | `{path, entities}` | 先快照再格式化写盘；相对路径以项目根为基准（无项目 CWD），自动建父目录；权限 `fs.write`。**实现修正**：需与路径边界规则对齐（见 project-format 文档） |
+| `scene.restore` | `snapshot: Value`、`parent?` | `Restored` | Mutating；目标权限 `world.admin`（涉及跨脚本场景批量注入） |
+| `scene.spawn` | `path`、`transform?`、`parent?` | 占位 `{op_id, status:"pending", path}`；终态 `{op_id, entity, path}` | 先验路径类型须为 Gltf/WorldAsset，否则 `INVALID_PARAMS`；互斥检查后登记 Pending；生成根实体后应用 Transform 补丁与父级；`requires: assets` |
+| `scene.save` | `path`、`root?` | `{path, entities}` | 先快照再格式化写盘；**路径安全目标规范**：仅允许写入项目输出域（`.pure/saves/` 等受控子目录），硬拒绝覆写 `project.toml`/`AGENTS.md`/`scripts/`/`assets/`，自动建父目录；权限 `fs.write` |
 
 ---
 
-## 11. `input`（输入注入与观察；除 state/key_codes 外均为 Mutating，无权限标签）
+## 11. `input`（输入注入与观察；`state/key_codes` 为 ReadOnly，其余为 Mutating + 目标权限 `input.inject`）
 
 | 能力 | 参数 | 结果 | 语义 |
 |---|---|---|---|
@@ -282,38 +296,49 @@ HIDDEN 默认隐藏名单见 [reflect-json.md](../reflect-json.md) 第 11 节。
 | `input.key` | `key: string`、`down: bool=true`、`text?` | `{key, down}` | 经 codec 构建 `KeyCode` 与 `KeyboardInput{key_code, logical_key, state, repeat:false}` 后写消息，并同步 `press/release`。`logical_key`：text 给定则 `Character(text)`，未给定时由键码推导（KeyX→小写字母、DigitN→数字、Space/Enter/Tab/Minus/Equal 专用映射），其余 `Unidentified`。注：repeat 恒 false，无法模拟长按重复 |
 | `input.mouse_move` | `x: f64`、`y: f64`（逻辑像素）、`delta?: [dx,dy]` | `{x, y}` | 缺省 delta 取 `[x,y]` 本身（从原点出发的约定）；写 `CursorMoved` 并累加 `AccumulatedMouseMotion`。窗口实体缺失时用 PLACEHOLDER |
 | `input.mouse_button` | `button: string`、`down: bool=true` | `{button, down}` | codec 构建枚举；写 `MouseButtonInput` 并同步 press/release |
-| `input.mouse_wheel` | `x=0, y=0, unit="Pixel"` | `{x, y, unit}` | 为通过 codec 的实体校验先建 scratch 实体再替换为真实主窗口（**实现成本与洁癖待优化**：应直接构造消息）；累加 `AccumulatedMouseScroll`。非法 unit 在构建阶段报错 |
+| `input.mouse_wheel` | `x=0, y=0, unit="Pixel"` | `{x, y, unit}` | 直接构造 `MouseWheel` 消息（含 unit 校验，无 scratch 实体，D-10 已关闭）并累加 `AccumulatedMouseScroll` |
 | `input.release_all` | — | `{ok:true}` | 两类 ButtonInput 全部 reset |
 
-时序：注入发生在能力调用帧，消息由下一轮 EventTaps 捕获并派发为脚本便捷事件；`input.state` 在调用当帧可立即读到同步后的资源状态。
+时序（目标管线 [ADR-0005](../adr/0005-agent-verification.md)）：Phase 1 注入的输入在同帧 Phase 3 被 `EventTaps` 捕获并派发为脚本便捷事件，同时在同帧即可被 `input.state` 读到（当前代码基线仍有一帧延迟，随管线迁移对齐）。
 
 ---
 
 ## 12. `audio`
 
-`audio.play` 接受资产 `path` 和可选 `entity`、`loop`、`volume`、`speed`、`paused`、`name`，返回实体和播放状态。`audio.stop`、`pause`、`resume`、`set_volume` 操作指定实体，`audio.list` 返回播放器列表。音量钳制 0..4，速度钳制 0.1..8。无渲染模式返回 `UNSUPPORTED`，sink 尚未创建时控制操作返回 `INVALID_STATE`。
+`audio.play` 接受资产 `path` 和可选 `entity`、`loop`、`volume`、`speed`、`paused`、`name`，返回实体和播放状态。`audio.stop`、`pause`、`resume`、`set_volume` 操作指定实体，`audio.list` 返回播放器列表。音量钳制 0..4，速度钳制 0.1..8。均声明 `requires: audio`（无渲染/无音频设备返回 `UNSUPPORTED`），sink 尚未创建时控制操作返回 `INVALID_STATE`。
 
-## 13. `script`
+## 13. `script`（控制面与只读分离）
 
-`script.load` 接受 `path`，或 `source` 和 `id`。路径在规范化后必须位于项目根内，项目外符号链接会返回 `INVALID_PARAMS`。`script.unload` 接受 `id`，`script.reload` 无参数并返回重载和未变更数量。`script.eval` 接受 `code`、可选 `language` 和 `name`。`script.list`、`script.errors`、`script.clear_errors`、`script.events` 提供状态及事件清单。加载、卸载、重载和求值需要 `script` 权限，脚本回调期间禁止访问宿主。
+`script.load` 接受 `path`，或 `source` 和 `id`。路径在规范化后必须位于项目根内，项目外符号链接会返回 `INVALID_PARAMS`。`script.unload` 接受 `id`，`script.reload` 无参数并返回重载和未变更数量（目标设计：同时检查 `Loaded` 与 `Error` 态文件及模块依赖图）。`script.eval` 接受 `code`、可选 `language` 和 `name`。`script.list`、`script.errors`、`script.clear_errors`、`script.events` 提供状态及事件清单。
 
-## 13.1 `collision` 与 `ui`
+**权限与来源约束（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) 修订，待代码对齐）**：`script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors` 收敛为**控制面独占能力（`ControlPlaneOnly`）**，仅允许 `Origin::Host | Rpc | Cli` 调用，脚本来源一律拒绝（不再保留不可达的 `script` 权限标签）；`script.list` 与 `script.events` 维持只读开放。
 
-`PureCollider2d` 组件有 `size: [width,height]` 和 `offset: [x,y]`，缺省为零。查询时尺寸必须为正且所有值有限。`collision.overlap_2d` 接收 `entity`、可选 `with`、`without`、`offset`、`limit`，返回匹配总数 `count` 和按实体 ID 排序、分页的 `entities`。世界空间 AABB 使用当前实体和父级 Transform 计算，支持无渲染模式。
+## 13.1 `collision` 与 `ui`（M6 扩展层）
 
-`ui.label` 接收 `text`、`position`、可选 `font_size`、`color`、`camera`，返回 `entity`。`ui.button` 另接收 `size` 和可选 `background`，返回按钮 `entity` 与 `text_entity`。位置及尺寸单位是左上角原点的逻辑像素，缺省字号为 20，按钮背景为 `#375e93`。离屏模式缺省选用唯一相机，无相机或有多个相机时需先创建或显式指定相机。`ui.click` 接收按钮 `entity` 并返回 `{ok:true}`。用户点击或 `ui.click` 都会触发 `ui_click` 事件，其载荷为 `{entity}`，在下一轮事件分发时投递。
+`PureCollider2d` 组件有 `size: [width,height]` 和 `offset: [x,y]`，缺省为零，属于第二层公开扩展组件（默认可见、可被 `world.get`/`scene.snapshot` 读写）。查询时尺寸必须为正且所有值有限。`collision.overlap_2d` 接收 `entity`、可选 `with`、`without`、`offset`、`limit`，返回匹配总数 `count` 和按实体 ID 排序、分页的 `entities`。在 Phase 5 `TransformPropagate` 之后直接消费实体真实 `GlobalTransform`（目标管线，消除当前绕开 `GlobalTransform` 手算祖先链的权宜之计），支持无渲染模式。
+
+`ui.label` 接收 `text`、`position`、可选 `font_size`、`color`、`camera`，返回 `entity`。`ui.button` 另接收 `size` 和可选 `background`，返回按钮 `entity` 与 `text_entity`。位置及尺寸单位是左上角原点的逻辑像素，缺省字号为 20，按钮背景为 `#375e93`。离屏模式缺省选用唯一相机，无相机或有多个相机时需先创建或显式指定相机。`ui.click` 接收按钮 `entity` 并返回 `{ok:true}`（归属 `input.inject` 权限）。用户点击或 `ui.click` 都会触发 `ui_click` 事件，其载荷为 `{entity}`，经事件通道投递。
 
 ---
 
-## 14. 速查附录：已编码能力的权限与危险等级
+## 14. 速查附录：目标权限、前提门禁与危险等级（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) 对齐）
+
+> 注：表中标 `（目标收敛）` 的权限细分与 `requires` 集中门禁为 2026-12-16 架构自省定稿规范，代码落地前以 [status.md](../status.md) 为当前实现边界。
 
 | 类别 | 能力 |
 |---|---|
-| 权限 `engine.control` | `app.pause`、`app.resume`、`app.step`、`app.quit` |
-| 权限 `fs.write` | `app.screenshot`、`scene.save` |
+| `ControlPlaneOnly`（禁止 `Origin::Script`） | `script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors`（取代原死标签 `script`） |
+| 权限 `engine.control` | `app.pause`、`app.resume`、`app.step`、`app.quit`、`app.set_window`（目标收敛）、`time.set_scale`、`time.set_max_delta`、`time.set_fixed_delta`（目标收敛）、`render.set_msaa`、`render.set_clear_color`、`render.set_ambient`（目标收敛）、`operation.cancel`（规划） |
+| 权限 `world.admin`（目标收敛） | `world.clear`、`world.set_resource`、`scene.restore` |
+| 权限 `input.inject`（目标收敛） | `input.key`、`input.mouse_move`、`input.mouse_button`、`input.mouse_wheel`、`input.release_all`、`ui.click` |
+| 权限 `fs.read`（目标收敛） | `asset.files`、文件类 `asset.inspect` |
+| 权限 `fs.write` | `app.screenshot`、`scene.save`（均受输出域隔离保护） |
 | `requires: window` | `app.window`、`app.set_window` |
+| `requires: render`（集中补充） | `app.screenshot`、`render.set_ambient` |
+| `requires: assets`（集中补充） | `asset.files`、`asset.load`、`asset.inspect`（文件类）、`scene.spawn` |
+| `requires: audio`（集中补充） | `audio.play`、`audio.stop`、`audio.pause`、`audio.resume`、`audio.set_volume`、`audio.list` |
 | `positional` | `system.describe.name`、`registry.describe.name`、`asset.inspect.ref` |
 | `Destructive` | `app.quit`、`world.despawn`、`world.clear` |
-| `ReadOnly` | 三组系统/注册表查询、world 读类、time.info、log 读类、render.info、asset 读类、scene.snapshot、input.state/key_codes |
+| `ReadOnly` | 三组系统/注册表查询、world 读类（含规划 `world.observe`）、`time.info`、`log.tail`/`log.errors`、`render.info`、`asset.files`/`status`/`list`/`inspect`、`scene.snapshot`、`input.state`/`key_codes`、`audio.list`、`script.list`/`errors`/`events`、`collision.overlap_2d`、`operation.status`（规划） |
 
 其余未标注者：危险等级为注册默认 `Mutating`，无权限标签（脚本默认可用）。

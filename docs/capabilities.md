@@ -2,21 +2,27 @@
 
 ## 1. 核心模型
 
-PureEngine 的全部可操作能力都表达为 Capability。Capability 是 `pure_spec` 中的机器可读契约，而不是某个前端私有的函数：
+PureEngine 的全部**引擎数据面（Engine Data Plane）**可操作能力都表达为 Capability。项目静态检查、初始化、代码生成及进程启停（`pure init/check/test/types/run`）属于 **Project Control Plane**，不强行塞入世界注册表（见 [ADR-0002](adr/0002-single-capability-registry.md)）。
+
+Capability 是 `pure_spec` 中的机器可读契约，而不是某个前端私有的函数：
 
 ```text
 group.name
   │
   ├─ summary          一句话摘要
   ├─ description      完整说明（Markdown）
+  ├─ execution        sync | async（异步能力声明双阶段契约，取代裸 Value）
   ├─ params Schema    JSON Schema；无参数时为 None
-  ├─ result Schema    JSON Schema
+  ├─ result Schema    同步结果 Schema（或 async 的 final_result Schema）
+  ├─ accepted Schema  async 能力同步受理占位 Schema（含 op_id，新增设计目标）
   ├─ examples         标题 + 参数示例
   ├─ errors           除通用错误外可能返回的错误码
   ├─ danger           只读 / 可变 / 破坏性 / 外部影响
   ├─ stability        稳定 / 实验性
-  ├─ permission       脚本调用所需的权限标签，可为空
-  ├─ requires         运行前提，如 window、audio
+  ├─ contract_tier    核心稳定面 | 底座随动反射面（新增稳定性分层标识）
+  ├─ permission       脚本调用所需的权限标签，或 control_plane_only 标记
+  ├─ requires         运行前提，如 window、render、assets、audio
+  ├─ behavior         原子性、副作用范围、可否重试与幂等性元数据（ADR-0002/0005）
   └─ positional       CLI 裸参数对应字段（可选）
 ```
 
@@ -118,11 +124,12 @@ EngineCtx::call_as(origin, name, params)
 
 `Danger` 是给操作者与 Agent 的风险提示，不替代脚本权限检查。
 
-## 5. `requires` 语义
+## 5. `requires` 语义与集中门禁
 
-`requires` 表示运行前提，例如 `window`。当前注册表主要保存该元数据；具体 handler 仍须在不满足条件时返回 `UNSUPPORTED` 或相应的状态错误。前端不应因为一个能力标注了 `requires` 就假定注册表会自动拦截，因为拦截策略尚需统一实现与测试。
+`requires` 声明运行前提，规范枚举为：`window`、`render`、`assets`、`audio`。
 
-设计要求：M1 编译通过后，应为每个 `requires` 能力补模式测试，确认 headless/no_render/windowed 三种模式的错误一致。
+- **目标设计（[ADR-0002](adr/0002-single-capability-registry.md) 修订，待代码对齐）**：注册表调用入口在解码参数后、进入 handler 前统一校验 `requires` 与当前运行时能力，不满足时直接返回结构化 `UNSUPPORTED`（附缺失前提名与建议模式），确保三种运行模式在所有前端的拒绝语义完全一致，handler 不再分散重复判断。
+- **当前代码基线提醒**：现阶段注册表主要存储 `requires` 元数据，多数模式拦截仍位于各 handler 内部（以 [status.md](status.md) 与 [capability-spec.md](technical/capability-spec.md) 为准），后续迁移须为每个 `requires` 能力补齐三模式对比回归测试。
 
 ## 6. 能力分组（目标清单与当前状态）
 
@@ -168,15 +175,17 @@ EngineCtx::call_as(origin, name, params)
 | `world.spawn` | 用组件映射创建实体，支持父级与名称简写 | 已注册 |
 | `world.get` | 读取一个或全部可见组件 | 已注册 |
 | `world.set` | 以补丁语义写入组件 | 已注册 |
-| `world.remove` | 删除组件；受必需组件关系限制 | 已注册 |
+| `world.remove` | 删除组件；预先校验必需组件依赖，原子失败 | 已注册（目标补全原子预检） |
 | `world.query` | 按 `with`/`without` 查询并批量返回组件 | 已注册 |
 | `world.count` | 按组件过滤计数 | 已注册 |
 | `world.entities` | 列出实体、名称、父子关系和组件名 | 已注册 |
 | `world.despawn` | 删除实体，可递归删除后代 | 已注册 |
 | `world.reparent` | 挂载或分离实体 | 已注册 |
-| `world.clear` | 清理 Agent 创建的实体，可保留例外 | 已注册 |
+| `world.clear` | 清理 Agent 创建的实体，可保留例外（需 `world.admin`） | 已注册（权限待对齐） |
 | `world.get_resource` | 读取全局资源 | 已注册 |
-| `world.set_resource` | 补丁式修改全局资源 | 已注册 |
+| `world.set_resource` | 补丁式修改全局资源（需 `world.admin`） | 已注册（权限待对齐） |
+| `world.batch` | 单事务批量 spawn/set/despawn（减少跨边界往返） | 规划（A-09） |
+| `world.observe` | 在稳定点采集世界数据与可选同修订截图 | 规划（ADR-0005） |
 
 ### 6.5 `time`、`log`、`render`
 
@@ -201,6 +210,7 @@ README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.er
 | `asset.create_texture` | 创建纯色纹理，返回 `runtime:` 键 | 已注册 |
 | `asset.create_material_2d` | 创建 2D 材质 | 已注册 |
 | `asset.create_material_3d` | 用 `StandardMaterial` 字段创建 3D 材质 | 已注册 |
+| `asset.release` | 释放不再使用的 `runtime:` 资产并归还配额 | 规划（ADR-0006） |
 
 路径安全规则、支持的扩展名与模式限制见 [reflect-json.md](reflect-json.md) 和 [project-format.md](project-format.md)。
 
@@ -229,13 +239,18 @@ README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.er
 
 输入注入必须与真实窗口输入走同一消息路径，避免脚本收到与运行状态不一致的合成事件。
 
-### 6.9 `audio` 与 `script`
+### 6.9 `audio`、`script` 与 `operation`
 
-`audio` 提供播放、停止、暂停、恢复、音量和列表，`script` 提供加载、卸载、重载、求值、错误和事件清单。详细契约见 [technical/capability-spec.md](technical/capability-spec.md)。
+- `audio`：提供播放、停止、暂停、恢复、音量和列表；
+- `script`：`load`/`unload`/`reload`/`eval`/`clear_errors` 收敛为控制面独占（不开放给 `Origin::Script`），`list`/`events`/`errors` 对只读观察开放；
+- `operation`（规划新增，[ADR-0005](adr/0005-agent-verification.md)）：`operation.status` 与 `operation.cancel` 走 Phase 1 控制旁路，不被单 Pending 阻塞队列饥饿，允许查询与中止挂起中的异步操作。
 
-### 6.10 `collision` 与 `ui`
+详细契约见 [technical/capability-spec.md](technical/capability-spec.md)。
 
-`collision.overlap_2d` 查询显式 `PureCollider2d` 组件的世界空间矩形重叠。`ui.label`、`ui.button` 创建屏幕文本和按钮，`ui.click` 激活按钮并投递 `ui_click` 事件。参见能力规格中的参数与模式说明。
+### 6.10 M6 扩展层：`collision` 与 `ui`（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md) 三层规范）
+
+- **`collision`（第二层：扩展组件 + 只读空间查询）**：`PureCollider2d` 作为公开扩展组件由 `world.*` 读写（不再被 `pureengine::` 包路径规则隐藏）；`collision.overlap_2d` 在 Phase 5 `TransformPropagate` 之后直接消费真实 `GlobalTransform` 执行世界空间矩形重叠查询。
+- **`ui`（第三层：预制快捷能力）**：`ui.label`、`ui.button` 属于跨多实体/事件桥接的预制快捷创建能力，产出节点完全可被 `world.get`/`scene.snapshot` 读写；`ui.click` 归属 `input.inject` 权限，激活按钮并投递 `ui_click` 事件。参见能力规格中的参数与模式说明。
 
 ## 7. 统计与可观测性
 

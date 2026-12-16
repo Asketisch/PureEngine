@@ -6,11 +6,12 @@
 
 PureEngine 的目标不是再造一个通用渲染器，而是为 Agent 和命令行工具提供一个可发现、可调用、可验证的 2D/3D 游戏引擎操作面：
 
-- 用统一 Capability 接口操作 ECS、资产、场景、时间、输入、日志和脚本；
+- 用统一 Capability 接口（**Engine Data Plane**）操作 ECS、资产、场景、时间、输入、日志、空间查询与操作生命周期；
+- 在系统架构上明确区分 **Project Control Plane**（`init`/`check`/`test`/`types`/`run` 及 MCP 会话控制）与 **Engine Data Plane**（运行中世界的 Capability 注册表），见 [ADR-0002](adr/0002-single-capability-registry.md)；
 - 在窗口、无头 GPU、`no_render` 三种模式下运行同一套能力；
-- 让 Agent 不依赖图形编辑器即可启动应用、推进帧、注入输入、读取状态、截图并根据结果修正项目；
+- 让 Agent 不依赖图形编辑器即可启动应用、推进模拟步、注入输入、读取稳定点世界状态、截图并验证世界修订号因果关系；
 - 让 Lua、JS、TS 与 JSON-RPC 调用同一份能力契约，避免“脚本能做、CLI 不能做”的分叉；
-- 保留直接使用 Bevy/Rust 系统进行高性能开发的路径。
+- 保留直接使用 Bevy/Rust 系统（及登记进受控模拟阶段）进行高性能开发的路径。
 
 ### 1.2 v1 非目标
 
@@ -68,7 +69,7 @@ PureEngine 的目标不是再造一个通用渲染器，而是为 Agent 和命�
 | `pureengine_js` | QuickJS 宿主、模块解析、TS 类型剥离、`engine` 对象、沙箱与中断 | 自研 TS 完整类型检查器 |
 | `pureengine_cli` | `pure` 命令、项目初始化、检查、运行、stdio reader、MCP Server、模板和代码生成入口 | 在 CLI 中重新定义引擎语义 |
 
-当前 `pureengine_lua` 与 `pureengine_js` 仍是占位实现，`pureengine_cli` 仍是 bootstrap 输出；本节为目标职责，不代表已经完成。
+各 crate 的当前实现和验证范围见 [status.md](status.md)；本节描述职责边界。
 
 ## 4. 运行模式
 
@@ -82,93 +83,87 @@ PureEngine 的目标不是再造一个通用渲染器，而是为 Agent 和命�
 
 > 设计约束：`no_render` 不是 headless 的静默降级。它不能假装文件资产已加载，也不能返回空截图冒充成功；不支持的能力应返回 `UNSUPPORTED`。
 
-## 5. 帧循环与调度顺序
+## 5. 帧循环与调度顺序（统一七阶段主干管线）
 
-当前草稿设计将 Agent 操作面置于 Bevy 的 `First` 调度中，并将时间推进拆成控制与脚本更新两部分。目标顺序如下：
+> **设计定稿（[ADR-0005](adr/0005-agent-verification.md)，取代 ADR-0004；待代码对齐）**：原 M1–M5 实现将控制、事件、RPC 与 `script_update` 全部置于 Bevy `First` 调度（[status.md](status.md) 记录其已验证基线）。为消除输入/Transform 滞后一帧、单步与 Rust 玩法/渲染错位以及双轨复杂度，目标主干架构收敛为单一**七阶段受控帧管线**：
 
 ```text
-First
-  EventTaps
-    Bevy 输入/资产消息被复制为 JSON，进入 EventQueue
-  engine_stage（独占系统）
-    1. 增加帧号
-    2. run_control：应用暂停/单步/固定步长/退出等动作
-    3. 首次运行或迟加载时投递 init
-    4. 分发已捕获消息与派生事件
-    5. 轮询脚本热重载（节流）
-    6. rpc::pump：推进 Pending，再按序处理请求
-  Bevy TimeSystems
-    按 engine_stage 设置的策略推进时间
-  script_update
-    记录 last_dt 与 FPS，并向脚本投递本帧 update
+Phase 1: Control & Ingress（控制与协议入口，First 前半段）
+  ├─ 控制面旁路：即时响应 system.ping / app.info / app.stats / log.tail / operation.status / operation.cancel
+  ├─ rpc::pump：先推进活跃写/步进 Pending；空闲时按 FIFO 派发下一批请求（含 input 注入）
+  └─ run_control：递增运行帧号，决策本帧时间策略（暂停=0 / 单步=fixed_dt / 固定 / 自动）与退出动作
+Phase 2: Time Advancement（Bevy TimeSystems）
+  └─ 按 Phase 1 策略推进 Time<Virtual> / Time<Fixed>
+Phase 3: Input Sync & On-Demand EventTaps（输入与事件同帧对齐，PreUpdate）
+  ├─ 同步输入资源与 Window/Input 消息（同帧注入的输入在本帧生效）
+  └─ 按 ScriptHub 汇总的活跃订阅集合（SubscribedEvents）按需 Tap 消息并派发脚本事件
+Phase 4: Simulation Step（模拟步，仅非暂停帧或单步帧执行，Update / FixedUpdate）
+  ├─ script_update：计量 last_dt 与 FPS，投递脚本 update（JS 微任务回调边界同步排空）
+  └─ 执行显式登记到受控调度的 Rust 玩法系统；递增 sim_step
+Phase 5: Propagation & Deferred Flush（状态传播，PostUpdate）
+  └─ 应用延迟命令并执行 TransformPropagate / UI Layout（保证 GlobalTransform 实时准确）
+Phase 6: Stable-Point Settlement & Observation（稳定点结算，PostUpdate 末段）
+  ├─ 若可观察世界发生写入，递增单调 world_rev
+  ├─ 结算 Pending::Step 与受控观察（world.observe），绑定 (session_id, sim_step, world_rev)
+  ├─ 投递统一异步终态事件（operation_completed / screenshot / asset_loaded / scene_spawned）
+  └─ 在非 VM 活跃边界执行热重载检测、DeferredScriptActions 与 ScriptHub 维护
+Phase 7: Render & Verified Readback（渲染与可信读回，Render）
+  └─ GPU 渲染与截图读回显式携带提交帧的 (session_id, world_rev)，拒绝跨修订或迟到回调错配
 ```
 
 这样安排的目的：
 
-- `app.step` 的下一步请求应作用于紧接着的 Bevy 时间更新；
-- 脚本 `update` 应看到该帧实际采用的 delta，而不是上一帧残留值；
-- RPC 请求顺序不会因为截图或资产加载跨帧完成而重排；
-- 输入消息在同一帧内可转化为脚本事件与便捷事件。
+- `input.*` 注入与真实窗口输入在同帧 Phase 3 对齐，不再让 `input.state` 与 `key_down` 差一帧；
+- `TransformPropagate` 在 Phase 5 完成，脚本或观察读取 `GlobalTransform`、AABB 空间查询与截图看到的场景处于完全一致的稳定点；
+- `app.step` 与受控观察在 Phase 6 结算，确保脚本 `update`、受控 Rust 系统与物理/层级传播均已落盘；
+- 控制面诊断与取消旁路在 Phase 1 永不被 30s Pending 阻塞。
 
-该顺序目前只是已编码设计，尚需通过集成测试验证，尤其是：时间策略与 Bevy 内部时间系统、先行/后行系统排序、暂停时 `update` 是否完全不投递、单步帧是否投递一次 `update`。
+时间与单步的当前实现验证基线见 [status.md](status.md)；代码按上述七阶段迁移的验证门槛见 [architecture-review-followup.md](architecture-review-followup.md)。
 
-## 6. 帧上下文：EngineCtx、Session、ScriptHub
+## 6. 帧上下文：EngineEnv、Session、EngineCtx、ScriptHub
 
-### 6.1 EngineCtx
+### 6.1 EngineCtx 与上下文隔离
 
-`EngineCtx` 是 Capability handler 的唯一上下文，由三个裸指针组成：
-
-- `*mut World`
-- `*mut Session`
-- `*mut ScriptHub`
-
-它被设计为 `Copy`，每次调用传入新副本。访问器要求 `&mut self`，使借用检查器尽量阻止“持有 World 借用期间再发起嵌套调用”的错误模式。
+`EngineCtx` 是 Capability handler 的唯一上下文，由裸指针与帧内生命周期守卫构成（仅帧内独占阶段有效，设计目标是逐步隔离可变环境与脚本中枢）。
 
 必须维持的不变量：
 
 1. `EngineCtx` 只能在 `Session` 与 `ScriptHub` 已从 Bevy World 中取出、且当前独占系统存活期间使用；
 2. 副本指针不得逃逸到所属帧之外；
-3. 脚本回调期间只能通过 bridge 获取新的上下文副本；
+3. **脚本回调隔离（修订新增，待代码对齐）**：进入脚本 VM 回调（`vm_busy = true`）期间，thread-local bridge 仅发布不含 `*mut ScriptHub` 的脚本视图上下文，从类型边界而非仅靠运行时布尔值阻止回调重入 `ScriptHub` 造成的 aliasing UB；
 4. 原始上下文的借用不得跨越脚本 VM 回调或嵌套 Capability 调用；
-5. `EngineCtx` 构造后不再改写其指针字段。
+5. **Unwind Safety（修订新增）**：`with_frame` 资源取出/放回、`Origin` 临时切换、`ActiveGuard` 与 `vm_busy` 一律使用 RAII `Drop` 守卫，确保 panic 时不丢失资源或锁死 `vm_busy`；handler panic 被 `catch_unwind` 捕获后在诊断中标记 `world_tainted` 警示。
 
-`unsafe` 只允许集中在 `ctx.rs` 与 `bridge.rs`。其余模块应遵循 `#![deny(unsafe_code)]`。这一约束是设计目标，新增代码不得以局部便利为由扩散 `unsafe`。
+`unsafe` 只允许集中在 `ctx.rs` 与 `bridge.rs`。其余模块应遵循 `#![deny(unsafe_code)]`。
 
-### 6.2 Session
+### 6.2 Session 职责拆分
 
-`Session` 保存不属于 Bevy 世界数据的引擎会话状态，包括：
+原 `Session` 承担了过多正交状态。在设计层面将其划分为五个清晰子模块（实现可按步重构，不改变外部契约）：
 
-- Capability 注册表；
-- 当前调用来源 `Origin`；
-- 脚本权限集合；
-- VM 是否忙碌；
-- 跨帧动作（暂停、单步、退出、重载）；
-- 结构化日志缓冲；
-- 调用统计与最近错误；
-- 启动时间、帧号、FPS、`last_dt`；
-- 模式、尺寸、帧上限、固定步长；
-- 项目、资产根；
-- RPC 输入/输出通道及请求收件箱；
-- 当前请求 ID 与 Pending；
-- 退出截图状态；
-- 折叠后的脚本错误。
+| 子模块 | 包含状态 | 可变性/特征 |
+|---|---|---|
+| `EngineEnv` | Capability 注册表、只读项目配置、运行模式、脚本权限集、会话配额 | 启动时 `Arc` 冻结，跨帧只读共享 |
+| `CallScope` | 当前 `Origin`、`vm_busy`、当前关联请求/操作 ID | 每次 `call_as` 栈式切换（RAII） |
+| `FrameControl` | `session_id`、`sim_step`、`world_rev`、暂停/单步/固定步长/退出动作、FPS、`last_dt` | 仅 Phase 1/2/4/6 推进 |
+| `ProtocolState` | RPC 输入/输出通道、FIFO 请求收件箱、当前写/步进 Pending、独立脚本预加载跟踪表 | 仅 Phase 1/6 调度 |
+| `Diagnostics` | 结构化日志缓冲、`CallStats`、最近错误、折叠脚本错误、退出截图报告、`world_tainted` 标志 | 全阶段只增或诊断查询读取 |
 
-`Session` 本身是一个 Bevy Resource，但帧循环会在独占阶段将其临时取出。任何其他系统不得在该阶段并发访问同一会话状态。
+`Session`（及拆分后的运行时资源）在帧调度独占阶段临时从 World 取出，由 RAII 守卫保证归还。
 
 ### 6.3 ScriptHub
 
 `ScriptHub` 是引擎侧的脚本中枢，以非发送资源形式存在。它聚合多个语言宿主，但不依赖具体 VM 实现，职责包括：
 
-- 按语言查找宿主；
-- 加载/卸载/列出脚本；
-- 投递 `init` 和其他事件；
-- 记录并折叠脚本错误；
-- 按节流策略检查文件变化并热重载；
-- 保证已初始化脚本的 `init` 只自动投递一次；迟加载脚本收到带 `late: true` 的 `init`。
+- 按语言查找宿主，收集各宿主汇总的 `SubscribedEvents` 供 Phase 3 按需 Tap；
+- 加载/卸载/列出脚本，维护脚本与依赖模块文件（`require`/`import`）的映射关系；
+- 投递 `init`、`update`、输入消息及统一异步终态事件（`operation_completed`）；
+- 记录并折叠脚本错误（与 `Diagnostics` 保持单一权威视图）；
+- 按节流策略检查入口脚本与依赖模块文件变化并热重载（含 `Error` 态文件修复后的自动重试恢复）；
+- 保证已初始化脚本的 `init` 只自动投递一次；区分首次 `init` 与 `reload`；支持实体/资产归属标记（`ScriptOwned`）防止重载泄漏。
 
 `ScriptHub` 不应直接解析 Lua/JS 语法，也不应持有与语言无关的脚本内部状态。
 
-## 7. 调用来源与权限
+## 7. 调用来源与权限（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md) 修订）
 
 `Origin` 表示调用方身份：
 
@@ -177,46 +172,48 @@ First
 | `Host` | 引擎内部 | 不做脚本权限检查 |
 | `Rpc` | 本地可信操作者 | 不做脚本权限检查 |
 | `Cli` | 本地可信操作者 | 不做脚本权限检查 |
-| `Script { language, script }` | 受限脚本 | 检查 Capability 的 `permission` 标签 |
+| `Script { language, script }` | 受限脚本 | 检查 Capability 的调用来源准入与 `permission` 标签 |
 
-权限模型只限制脚本，不限制本地 CLI/RPC 操作者。未标注权限的能力默认允许脚本调用；带 `fs.read`、`fs.write`、`net`、`process`、`script`、`engine.control` 标签的能力必须在 `project.toml` 的 `[permissions] grants` 中显式授权。
+**控制面 vs 脚本权限边界（修订后，消除死权限与逃生漏洞）**：
 
-这意味着：权限不是 Capability 是否存在的开关，也不是类 Unix 的细粒度 ACL。它是“脚本逃生口”的最小授权机制。
+- `script.load/unload/reload/eval/clear_errors` 属于**控制面独占能力**，仅允许 `Host`/`Rpc`/`Cli` 调用，`Origin::Script` 一律拒绝（移除原不可达的 `script` 权限标签）；
+- 脚本仅可调用未打权限标签的玩法能力，或在 `project.toml` `[permissions] grants` 中显式授权以下有效标签：
+  - `fs.read`（文件树枚举/探测：`asset.files`、文件类 `asset.inspect`）；
+  - `fs.write`（受控输出写盘：`app.screenshot`、`scene.save`，硬禁止覆写 `project.toml`/`AGENTS.md`/`scripts/`/`assets/`）；
+  - `engine.control`（改变主循环/窗口/时间/渲染全局配置：`app.pause/resume/step/quit/set_window`、`time.set_*`、`render.set_*`）；
+  - `world.admin`（跨脚本全局破坏/覆写：`world.clear`、`world.set_resource`、`scene.restore`）；
+  - `input.inject`（合成输入伪造与 UI 激活：`input.key/mouse_*/release_all`、`ui.click`）；
+  - `net`、`process`（预留给 M6+ 外部能力）。
+- **引擎侧会话配额**：同时受 `[limits]`（实体上限、运行时资产数量与像素/网格字节预算）约束，防止脚本通过引擎侧原生分配绕过 `memory_mb` 上限。
 
 ## 8. Bridge 与重入规则
 
-脚本 VM 的回调由 C API 驱动，不能自然携带 Rust 上下文引用。因此帧循环通过线程局部变量发布当前 `EngineCtx`，脚本宿主在回调中通过 bridge 调用 Capability。
+脚本 VM 的回调由 C API 驱动，不能自然携带 Rust 上下文引用。因此帧循环通过线程局部变量发布当前活动上下文，脚本宿主在回调中通过 bridge 调用 Capability。
 
 设计约束：
 
 - 一个线程同一时刻只应有一个活动上下文；
-- `ActiveGuard` 必须先于 `EngineCtx` 所有者失效；
-- 脚本执行期间设置 `vm_busy`，禁止在脚本回调内调用 `script.*`，避免 VM 嵌套重-enter；
+- `ActiveGuard` 必须借助 RAII 保证先于 `EngineCtx` 所有者失效（哪怕发生 unwind）；
+- 脚本执行期间（`vm_busy = true`）bridge 只暴露不含 `ScriptHub` 可变指针的脚本安全视图，从类型层禁止 VM 嵌套重入 `script.*`；
 - bridge 调用仍必须经过统一的 `ctx.call_as(...)`，以便权限、统计和来源替换逻辑生效；
 - 脚本回调不存在活动上下文时，应返回 `INVALID_STATE`，而不是 panic。
 
-该机制需要用真实 Lua/QuickJS 回调、嵌套调用和异常路径进行集成验证；Miri 只能作为辅助手段，不能替代运行时测试。
+该机制需要用真实 Lua/QuickJS 回调、嵌套调用和异常/unwind 路径进行集成验证；Miri 只能作为辅助手段，不能替代运行时测试。
 
-## 9. Pending（跨帧挂起）语义
+## 9. Pending（跨帧挂起）与控制旁路语义
 
-有些操作无法在同一帧内完成：
+无法在单帧内完成的操作（`app.screenshot`、`app.step`、`asset.load`、`scene.spawn`）被建模为一等异步能力（`execution: async`）：
 
-- `app.screenshot`：等待渲染与截图读回；
-- `app.step`：等待指定帧真正运行；
-- `asset.load`：等待资产及递归依赖加载；
-- `scene.spawn`：等待场景资产加载完成后再生成实体。
+1. **双阶段契约**：注册表同时声明 `accepted_result` Schema（含会话内唯一 `op_id`）与 `final_result` Schema；
+2. **写/步进单 Pending 串行 + 旁路**：
+   - 状态变更与步进类跨帧操作仍维持**同一时刻最多一个活跃写 Pending**，RPC 后续请求按 FIFO 排队，确保顺序确定性；
+   - **只读诊断与取消旁路**：`system.ping`、`app.info`、`app.stats`、`log.tail`、`log.errors`、`operation.status`、`operation.cancel` 在 Phase 1 立即响应，不被阻塞队列饿死；
+3. **统一异步闭环（解决脚本失明）**：无论来自 RPC 还是脚本直连，操作均获得 `op_id`，状态依次为 `accepted → running → succeeded | failed | timed_out | cancelled`；终态在 Phase 6 发射统一 `operation_completed` 事件（并保留 `screenshot`/`asset_loaded`/`scene_spawned` 等领域事件），脚本可用 `op_id` 订阅或查询最终结果（如 `scene.spawn` 生成的 `entity` ID）；
+4. **脚本加载隔离**：脚本发起的非控制面 `asset.load` 进入独立资产跟踪表并行/异步推进，不抢占 RPC 操作者的主控 Pending 槽位；
+5. **超时与部分副作用**：截图、资产与场景加载默认 30 秒超时；`app.step` 采用 30 秒无进展超时（每完成一个模拟步刷新期限）。超时或 `operation.cancel` 中止时不伪称回滚，明确报告已完成步数与已知副作用；迟到回调按 `op_id`/`world_rev` 丢弃，不得误完成后续操作；
+6. **通知与内部操作**：无 `id` 通知与退出截图的错误记入诊断日志与运行报告，成功结果可通过文件或事件观察。
 
-这些操作被建模为 `Pending`：
-
-1. 请求先获得响应占位，但不立即发送最终结果；
-2. 后续请求进入 FIFO 收件箱；
-3. 每帧先推进当前 Pending，完成后再处理下一批请求；
-4. Pending 有统一超时（当前设计为 30 秒）；
-5. 同一时刻只允许一个 Pending；
-6. 新的跨帧操作在已有 Pending 时应返回 `INVALID_STATE`，并说明当前忙碌操作；
-7. 通知（无 `id`）和宿主内部操作（退出截图）没有可回复的请求 ID，失败只记录日志，成功结果可通过事件或文件观察。
-
-Pending 的响应顺序必须与请求顺序一致。任何新增强的异步能力都必须先定义：完成条件、失败条件、超时、是否可取消、是否阻塞后续请求。
+任何新增异步能力都必须显式声明：`accepted_result`、`final_result`、完成条件、失败条件、超时、取消行为与副作用原子性。
 
 ## 10. Bevy 复用边界
 
@@ -250,13 +247,15 @@ Pending 的响应顺序必须与请求顺序一致。任何新增强的异步能
 | 脚本组件与 Rust 类型名冲突或拼写近似 | 误建脚本组件或误报拼写错误 | 分类规则、相似度阈值和错误信息需测试覆盖 |
 | RPC stdout 被日志污染 | Agent 协议解析失败 | stdout 只写协议行；日志只能走 stderr 或进程内缓冲后由协议外通道输出 |
 
-## 12. 待评审决策
+## 12. 架构决策定稿状态（2026-12-16 评审后）
 
-1. **单 Pending 模型**：是否接受所有跨帧操作串行化，以换取请求顺序简单可靠？v1 建议接受；未来若要并行加载，需要重新设计完成通知与顺序保证。
-2. **时间控制位置**：是否接受 `engine_stage` 位于 Bevy 时间系统之前、`script_update` 位于其后，以保证单步与 `update` 的 delta 一致？
-3. **Session 取出模型**：是否接受将 `Session`/`ScriptHub` 从 World 临时取出以换取独占访问？该方案简单，但要求所有直接访问点都经过帧上下文。
-4. **`no_render` 能力边界**：哪些能力在无渲染模式应返回 `UNSUPPORTED`，哪些应降级为进程内等价行为？需在能力清单中逐项明确。
-5. **RPC 信任边界**：v1 是否确认仅本地 stdio，不提供网络监听？这是默认建议。
+以下原“待评审决策”已由 [ADR-0001](adr/0001-bevy-as-runtime-base.md)–[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md) 正式冻结为目标架构方向（代码中与新版设计存在差距的部分按 [architecture-review-followup.md](architecture-review-followup.md) 分阶段对齐）：
+
+1. **单 Pending 与旁路模型**：保持写/步进跨帧操作单 Pending 串行；增设只读诊断与 `operation.cancel` 控制旁路，并隔离脚本侧非控制加载；
+2. **七阶段主干管线**：以 [ADR-0005](adr/0005-agent-verification.md) 七阶段调度取代原 `First` 单阶段挤包模型，收敛为唯一主干，不做双轨；
+3. **上下文拆分与 Unwind 保证**：逻辑拆分 `Session` 为五个正交子模块，bridge 在 VM 回调期剥离 `ScriptHub` 访问，所有资源取出/守卫强绑定 RAII；
+4. **集中式 `requires` 门禁与显式隐藏集**：由注册表统一拦截 `window`/`render`/`assets`/`audio` 前提；以显式 `INTERNAL_COMPONENTS` 替代 `pureengine::` 前缀隐藏；
+5. **RPC 信任边界**：v1 仅本地 stdio（可信操作者），脚本侧执行严格的六标签权限矩阵、路径域隔离（禁止覆写 `project.toml`/`scripts/`）与会话配额。
 
 ## 13. 关键决策的理由、代价与推翻信号（索引）
 
@@ -266,14 +265,13 @@ Pending 的响应顺序必须与请求顺序一致。任何新增强的异步能
 |---|---|---|
 | 3. Crate 职责 | T-02 | 契约独立于 Bevy，工具链与文档才可轻量生成 |
 | 4. 运行模式 | T-06 | 三种环境（窗口/GPU验证/无GPU）都需要同一契约 |
-| 5. 帧循环顺序 | T-07 | 控制先行、update 后计量，保证单步与 delta 一致 |
-| 6.1 EngineCtx | T-08 | 独占帧内以副本换取零成本共享，代价是人工不变量 |
-| 7. Origin 与权限 | T-36 | 粗粒度标签管逃生口，细节路径由根边界另行约束 |
-| 8. Bridge | T-09 | C 回调无法传引用，用线程局部槽位复用统一调用路径 |
-| 9. Pending | T-10 | 串行换取顺序与完成语义简单，代价是阻塞 |
+| 5. 七阶段管线 | T-07 / T-11 / T-24 | 控制/时间/输入事件/模拟/传播/稳定点/读回形成单向闭环 |
+| 6. 上下文与拆分 | T-08 / T-09 | 类型级隔离 `ScriptHub` 重入，RAII 保证异常安全 |
+| 7. Origin 与权限 | T-36 / T-37 | 控制面独占脚本管理，六标签 + 路径域隔离 + 会话配额防提权 |
+| 9. Pending 与旁路 | T-10 | 写操作保持确定性串行，诊断/取消走控制旁路且统一异步事件 |
 
 若你认为其中任何一条的前提已经变化，请先在台账对应条目下记录新事实，再按 [evolution.md](evolution.md) 的流程发起讨论。
 
-## 15. 单步完成与会话结束
+## 14. 单步完成与会话结束
 
-单步 Pending 等待最后一个步进帧的时间更新和脚本 `update` 完成后才返回，后续 RPC 请求在之后处理。stdio EOF 后处理已排队请求和 Pending，再退出并冲刷输出。退出截图失败通过会话报告保留并导致非零退出码。
+单步 Pending 在最后一个步进帧完成脚本 `update`、受控 Rust 玩法系统与 `TransformPropagate` 后的 **Phase 6 稳定点**结算，并返回 `(session_id, sim_step, world_rev)` 与 `time.info`，后续排队的 RPC 请求随后处理。stdio EOF 后处理已排队请求和 Pending，再退出并冲刷输出。退出截图失败通过会话报告保留并导致非零退出码。

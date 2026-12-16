@@ -15,7 +15,7 @@ engine（宿主脚本、项目入口、热重载、错误折叠）
   └─ bridge → EngineCtx → Capability Registry
 ```
 
-当前状态：`ScriptHub` 与宿主协议已编码；`pureengine_lua`、`pureengine_js` 仍是占位 crate。本文件描述目标运行时，详细实现必须在 Lua/JS 宿主完成后重新验证。
+当前宿主及已验证范围见 [status.md](status.md)。本文包含目标设计和实现级描述，尚未冻结或未验证的条目会单独标注。
 
 ## 2. ScriptHost 契约
 
@@ -25,12 +25,13 @@ engine（宿主脚本、项目入口、热重载、错误折叠）
 trait ScriptHost {
     fn language(&self) -> Language;
     fn load(&mut self, ctx: &mut EngineCtx, id: &str, source: &str) -> Result<ScriptInfo, EngineError>;
-    fn unload(&mut self, id: &str) -> bool;
+    fn unload(&mut self, ctx: &mut EngineCtx, id: &str) -> bool; // 目标演进：允许传递上下文或通过 unload 钩子/ScriptOwned 清理归属资源
     fn list(&self) -> Vec<ScriptInfo>;
     fn eval(&mut self, ctx: &mut EngineCtx, code: &str, name: &str) -> Result<Value, EngineError>;
     fn emit(&mut self, ctx: &mut EngineCtx, event: &str, payload: Value);
     fn emit_to(&mut self, ctx: &mut EngineCtx, id: &str, event: &str, payload: Value) -> Result<(), EngineError>;
     fn source_matches(&self, id: &str, source: &str) -> bool;
+    fn watched_files(&self, id: &str) -> Vec<String>; // 目标新增：返回入口及已解析依赖模块路径
 }
 ```
 
@@ -80,15 +81,24 @@ trait ScriptHost {
 
 文档与模板必须明确这一点，避免用户把关键状态只放在 VM 闭包里。
 
-## 5. engine 对象
+## 5. `engine` 对象与语言层薄绑定规范（Thin Binding Spec）
 
-脚本中可用的 `engine` 对象由 Capability 注册表生成或映射：
+脚本中可用的 `engine` 对象由 Capability 注册表生成或映射，必须遵守与注册表同源的显式绑定规范（[ADR-0002](adr/0002-single-capability-registry.md)）：
 
 - 底层原语：`engine.call("world.spawn", params)`；
 - 分组代理：`engine.world.spawn(params)`、`engine.asset.load(params)`；
-- 事件订阅：`engine.on(event, handler)`；
+- 事件订阅：`engine.on(event, handler)`（同时同步 `SubscribedEvents` 集合供 Phase 3 按需 Tap）；
 - 日志：`engine.log.info(...)` 等薄封装；
-- 实体便利封装（设计中）：`entity:get(...)`、`entity:set(...)` 等，最终应映射到同一组 Capability，而不是宿主私有逻辑。
+- **实体便利代理（正式糖衣映射规范）**：
+  - `world.spawn` 返回的实体对象绑定了规范化的便利方法，其**唯一合法语义**为透传对应能力：
+    - `entity:get(compName | names[])`（Lua） / `entity.get(nameOrList)`（JS） → 调用 `world.get({ entity: id, components: ... })` 并对单组件调用解包返回该组件值；
+    - `entity:set(components)` → 调用 `world.set({ entity: id, components })`；
+    - `entity:remove(names)` → 调用 `world.remove({ entity: id, components })`；
+    - `entity:despawn(recursive?)` → 调用 `world.despawn({ entity: id, recursive })`；
+    - 保留实体 ID 字段 `entity.entity`（或 `entity.id`）；`world.query` 返回行中的 `entity` 字段与 `.d.ts` 类型声明保持一致；
+  - 所有便利方法共用完全相同的 `EngineError` 抛出与权限检查路径，不得新增注册表之外的私有行为。
+- **Lua 空表 `{}` 歧义消解规则（修订补充，待代码对齐）**：
+  - Lua 中 `{}` 无法区分 JSON `{}` 与 `[]`。转换器依据目标 Capability 的 `params` Schema（或显式辅助标记 `engine.array({})` / `engine.object({})`）决定编码形态：当目标字段 Schema 为 `array` 时把空表编码为 `[]`，为 `object` 时编码为 `{}`；在无明确 Schema 落脚点（如任意脚本组件根值）时默认编码为 `{}`，需要空数组时使用 `engine.array({})`。
 
 Lua 入口：
 
@@ -106,17 +116,22 @@ import { engine, type Entity } from "pureengine";
 
 ## 6. 事件模型
 
-### 6.1 引擎事件
+### 6.1 引擎与异步生命周期事件
 
 | 事件 | 载荷要点 | 投递时机 |
 |---|---|---|
-| `init` | 入口脚本加载后；迟加载带 `late: true` | 每脚本一次（正常路径） |
-| `update` | `dt`、`elapsed`、`frame` | 每帧；暂停且非单步时不投递 |
-| `screenshot` | 路径、尺寸、字节数、ASCII、主色 | 截图完成后 |
+| `init` | `{}`（首次）或 `{"late": true, "reload": false}` | 每脚本一次（正常路径） |
+| `reload`（规划，[architecture-review-followup.md](architecture-review-followup.md)） | `{"previous_ok": bool}` | 热重载成功后替代混淆式重发 `init`，未就绪脚本可回退 `init{late:true, reload:true}` |
+| `unload`（规划） | `{"reason": "reload" \| "unload"}` | 热重载切换或卸载前在旧 VM 调用（受短超时保护），允许脚本主动清理 |
+| `update` | `dt`、`elapsed`、`frame` | Phase 4；暂停且非单步时不投递 |
+| `screenshot` | 路径、尺寸、字节数、ASCII、主色、`(session_id, world_rev)` | 截图完成后 |
+| `operation_completed`（规划，[ADR-0005](adr/0005-agent-verification.md)） | `op_id`、`capability`、`status`、`result?`、`error?` | Phase 6；所有异步能力（含 `asset.load`、`scene.spawn`、`app.screenshot`、`app.step`）终态统一投递 |
+| `asset_loaded` / `asset_load_failed`（规划） | `op_id`、`path`、`asset_type`、`error?` | Phase 6；资产加载终态专用事件（替代已被移除的不可反射 `UntypedAssetLoadFailedEvent` Tap） |
+| `scene_spawned`（规划） | `op_id`、`path`、`entity` | Phase 6；使脚本在 `scene.spawn` 完成后能拿到根 `entity` ID |
 
 ### 6.2 Bevy 消息事件
 
-输入与资产相关消息会被 Tap 为 JSON，并可按消息类型名订阅，例如：
+输入与窗口相关消息按**活跃脚本订阅集合（`SubscribedEvents`）按需 Tap** 为 JSON，并可按消息类型名订阅（仅支持可反射的 9 类消息，参见 D-07 与 `events::tapped!`）：
 
 - `KeyboardInput`
 - `KeyboardFocusLost`
@@ -127,7 +142,8 @@ import { engine, type Entity } from "pureengine";
 - `CursorMoved`
 - `WindowEvent`
 - `GamepadEvent`
-- `AssetLoadFailed`
+
+> 注：原列于此处的 `AssetLoadFailed`（`UntypedAssetLoadFailedEvent`）因不可反射已从 Tap 移除（D-07）；资产加载失败统一通过 §6.1 `operation_completed` / `asset_load_failed` 异步事件向脚本报告。
 
 ### 6.3 便捷事件
 
@@ -171,11 +187,10 @@ import { engine, type Entity } from "pureengine";
 - TS 源码先由 oxc 的 parser/transformer/codegen 转为可执行 JS，再交给 QuickJS；
 - `.d.ts` 由注册表和组件类型卡片生成，但类型剥离不等于完整类型检查；类型错误应在 `pure check` 或编辑器中发现，运行时只保证语法转换后的执行。
 
-需要明确的边界：
+需要明确的边界与异步结算规则：
 
 - TS `enum`、参数属性、命名空间等需转译语法应以 oxc 能力为准，不能承诺完整 `tsc` 语义；
-- 动态 `import()`、顶层 await、生成器和 Promise 的事件循环模型需要单独定义；
-- 脚本中的异步回调不得在引擎帧边界之外无序修改世界，所有世界修改都应回到帧内执行路径。
+- **Promise / 微任务帧边界结算（目标规范）**：每次事件回调末尾在回调退出前执行一次受当前超时预算约束的微任务排空（`drain_jobs`），允许回调内部基于已解析 Promise 的链式处理；但**严禁未决 Promise / 定时器跨帧悬浮**或在桥接上下文失效后修改世界。所有跨帧发动机操作（`asset.load`、`scene.spawn`、`app.screenshot`）一律通过 `operation_completed` / 领域事件回报终态，或在 JS 宿主层以绑定到 `op_id` 事件的轻量回调语义驱动。
 
 ## 9. 超时、内存与错误
 
@@ -196,35 +211,26 @@ import { engine, type Entity } from "pureengine";
 
 `fatal` 字段应由宿主明确给出，不应由 Hub 根据消息字符串猜测。
 
-## 10. 热重载
+## 10. 热重载（目标生命周期修订，[architecture-review-followup.md](architecture-review-followup.md)）
 
-设计流程：
+以下重构修复了原设计中“热重载泄露旧实体”、“`error` 态脚本修正后永不重加载”与“修改依赖子模块不触发重载”的三处断点（当前已验证代码基线见 §14 注记）：
 
-1. 每帧最多按 250ms 节流检查；
-2. 只检查状态为 `Loaded` 的脚本；
-3. 读取项目根下对应文件；
-4. 由宿主比较源码是否变化；
-5. 变化时重新 `load`，并按已初始化语义向新实例投递迟到 `init`；
-6. 失败时保留错误记录，并发出警告日志。
+1. **节流与覆盖范围**：在 Phase 6 脚本非活跃边界每 250ms 节流检查；检查集合覆盖状态为 **`Loaded` 与 `Error` 两类脚本**（保证代码改错进入 `Error` 态后，修改源码保存可自动重新触发加载与恢复，仅在内容哈希变化时重试，避免无变化时每帧死循环报同一错误）；
+2. **依赖模块图追踪**：`ScriptHost` 每次加载/解析 `require`/`import` 时收集所有项目内模块路径并上报 `ScriptHub::watched_files(id)`，入口脚本或其任一静态依赖模块内容发生变化均触发该入口脚本重载；
+3. **原子候选验证与世界归属回收（规划演进）**：
+   - **安全编译切换**：候选源码先在独立临时上下文完成解析/编译/顶层定义；编译或加载失败时保持旧 VM 继续运行并记录错误，不摧毁尚能运转的旧脚本实例；
+   - **归属与卸载清理**：经脚本调用创建的实体与 `runtime:` 资产可选标记 `ScriptOwned(script_id)`（或由脚本在 `unload` 钩子主动清理）；当策略为 `clean_on_reload` 时，在旧 VM 调用 `unload` 后自动回收其独占归属的实体与未共享运行时资产，再向新 VM 投递 `reload`（或带 `reload: true` 的 `init`），防止每改一次代码场景实体翻倍复制；
+4. **路径安全与半写保护**：读取与重载统一经项目根路径检查（拒绝符号链接逃逸）；读文件失败或空文件写一半时跳过并保留旧实例与告警。
 
-待验证语义：
+## 11. 权限与 Capability 调用（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md) 修订）
 
-- 文件被删除时是否卸载脚本；
-- 保存瞬间读到半写入文件时是否回滚；
-- 入口脚本重载顺序与依赖脚本重载顺序；
-- 多文件同时变化时的错误隔离；
-- 入口变化导致模块图变化时，是否需要重启 VM 而不是原地替换。
-
-## 11. 权限与 Capability 调用
-
-脚本调用 Capability 时，Origin 为 Script，引擎检查权限标签：
+脚本调用 Capability 时，Origin 为 Script，引擎在调用层检查来源准入与权限标签：
 
 - 无标签能力默认允许；
-- 有标签能力必须在 `project.toml` 授权；
-- `script.*` 能力属于高权限逃生口，默认不应允许脚本套娃加载或执行任意新代码；
-- 脚本身份应包含语言与脚本 ID，便于日志和统计定位。
-
-脚本不得直接访问宿主文件系统、网络或子进程。所有外部影响应通过带权限标签的 Capability 完成。
+- 有标签能力（`fs.read`、`fs.write`、`engine.control`、`world.admin`、`input.inject`、`net`、`process`）必须在 `project.toml` 授权；
+- **`script.*` 控制面独占**：`script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors` 属于控制面操作，禁止由 `Origin::Script` 发起（已废除不可达的 `script` 权限标签）；
+- 脚本身份应包含语言与脚本 ID，便于日志、归属追踪与统计定位；
+- 脚本同时受 `[limits]` 会话实体/运行时资产配额与输出路径域硬保护约束，不得绕过 `memory_mb` 或覆写 `project.toml`/`scripts/`。
 
 ## 12. 脚本 API 示例（目标形态）
 
@@ -303,8 +309,8 @@ absent ──────────► loaded ──────────�
 
 - `absent`：宿主中无此 ID；
 - `loaded`：VM 存在，事件可投递；
-- `error`：宿主保留诊断信息但不可投递事件（`ScriptInfo.status = Error`，`error` 字段为首条错误消息）。热重载只对 `loaded` 脚本比对源码（现实现如此），**error 脚本的自动恢复策略待评审**：选项为“下次文件变化仍尝试重载”或“必须显式 load”；
-- 同 ID 再次 `load` = 替换：旧 VM 与闭包整体丢弃，不做合并。
+- `error`：宿主保留诊断信息且不投递业务事件（`ScriptInfo.status = Error`，`error` 字段为首条错误消息）。**目标修订（待代码对齐）**：热重载应对 `loaded` 与 `error` 态脚本同样比对入口及其依赖模块的内容哈希，文件变化时自动尝试重加载恢复（原实现仅检测 `loaded` 态，导致语法写错后无法自动恢复）；
+- 同 ID 再次 `load` = 替换：候选成功后再替换旧 VM，并按第 10 节策略执行 `unload` 与归属清理。
 
 ### 14.2 Hub 初始化
 

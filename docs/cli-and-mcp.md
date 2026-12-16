@@ -1,24 +1,24 @@
 # CLI、JSON-RPC 与 MCP 设计
 
-## 1. 总体原则
+## 1. 总体原则（Control Plane vs Data Plane）
 
-`pure` CLI、stdio JSON-RPC 和 MCP 不是三套命令系统，而是同一 Capability 注册表的三个前端：
+`pure` CLI、stdio JSON-RPC 和 MCP 共享同一架构边界（[ADR-0002](adr/0002-single-capability-registry.md)）：
 
 ```text
-pure 命令行 ─────────┐
-stdio JSON-RPC ─────┼→ Capability Registry → EngineCtx → Bevy World
-MCP 工具 ───────────┘
-脚本 engine 对象 ───┘
+Project Control Plane: pure init / check / test / types / run / MCP 会话控制
+                             │
+Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engine 对象
+                             ▼
+                     Capability Registry → EngineCtx → Bevy World
 ```
 
 因此：
 
-- 一个能力只要在注册表中存在，就必须能被发现；
-- 前端不得私自增加注册表之外的“隐藏命令”；
-- 工具参数、错误码、权限和危险等级都来自注册表元数据；
-- 传输层只负责输入输出、会话生命周期和格式化，不负责重新定义业务语义。
+- **Engine Data Plane** 中任何世界、资产、场景、时间、输入、查询能力，只要在注册表中存在就必须能被发现；前端不得私增注册表之外的隐藏引擎操作；
+- **Project Control Plane** 作用于磁盘项目与进程生命周期（`init`、`check`、`test`、`run`、MCP 会话启停与重置），由 CLI 与 MCP 控制面显式建模，不再伪装成世界能力；
+- 工具参数、错误码、权限和危险等级来自注册表元数据；传输层只负责输入输出、会话生命周期和格式化。
 
-当前状态：CLI、stdio reader 和 MCP 已实现。`pure mcp` 沿用单次调用，`pure mcp --session` 使用暂停启动的持久无渲染世界，`--session --headless` 使用离屏 GPU 世界。
+当前实现状态与目标修订：当前 CLI、stdio reader 和 MCP 已实现，其中当前已落地二进制仍保留 `pure mcp` 单次调用、需加 `--session` 才启用持久暂停世界（见 [status.md](status.md)）。**目标设计修订（待代码对齐）**：将**持久暂停会话**设为 `pure mcp` 默认行为（显式无状态单次调用改为 `--oneshot`），消除 Agent 跨工具调用时世界状态重置的违和感。
 
 ## 2. stdio JSON-RPC 传输
 
@@ -50,15 +50,15 @@ MCP 工具 ───────────┘
 {"jsonrpc":"2.0","id":3,"method":"call","params":{"capability":"system.ping","params":{}}}
 ```
 
-### 2.3 顺序与 Pending
+### 2.3 顺序、Pending 与控制旁路
 
-- 请求进入 FIFO 收件箱；
-- Pending 完成前暂停处理后续请求，以保证响应顺序；
-- Pending 有 30 秒超时设计值；
+- 写/步进型跨帧请求仍进入 FIFO 收件箱并保持单 Pending 串行顺序；
+- **控制面旁路**：`system.ping`、`app.info`、`app.stats`、`log.tail`、`log.errors`、`operation.status`、`operation.cancel` 在 Phase 1 立即响应，不被阻塞队列饿死 30 秒；
+- 截图及加载类 Pending 超时为 30 秒，`app.step` 采用 30 秒无进展超时（每完成一个模拟步刷新期限）；
 - 通知不产生响应，但可触发操作；
-- 宿主内部截图等无请求小号操作只通过日志、文件或脚本事件观察结果。
+- 宿主内部截图等无请求 ID 操作只通过日志、文件或脚本事件观察结果。
 
-评审关注点：单 Pending 串行模型简单且顺序稳定，但资产加载会阻塞后续观察请求。v1 可接受；若未来需要并行，应先设计按请求 ID 乱序完成和重复完成规则。
+> 架构说明：通过引入只读诊断与 `operation.cancel` 旁路、以及将脚本侧 `asset.load` 从 RPC 控制队列隔离，保留了单 Pending 的严格顺序性，同时消除了盲等假死痛点。
 
 ### 2.4 解析错误
 
@@ -142,11 +142,11 @@ MCP 工具 ───────────┘
 
 ## 4. MCP 设计
 
-### 4.1 工具策略
+### 4.1 工具策略与控制面工具
 
-为避免把 60+ Capability 全部展开为独立 MCP 工具造成上下文膨胀，建议两层工具面：
+为避免把 80+ Capability 全部展开为独立 MCP 工具造成上下文膨胀，采用两层工具面加上清晰标注的**项目控制面工具**：
 
-**元工具（始终提供）**
+**元工具（Data Plane，始终提供）**
 
 | 工具 | 映射 |
 |---|---|
@@ -154,19 +154,19 @@ MCP 工具 ───────────┘
 | `describe` | `system.describe` |
 | `call` | `system.call` |
 
-**常用专工具（按需提供）**
+**常用专工具与控制面工具**
 
-以设计评审结果为准选取，例如运行、暂停/单步、截图、查询、求值和检查。专工具的 inputSchema 应直接复用 Capability 参数 Schema，不能另行手写近似版本。
+`screenshot`、`query`、`eval`（Data Plane 专工具）的 `inputSchema` 字节级复用对应 Capability 参数 Schema；`run`、`check`（及会话生命周期重置）明确标注为 **Project Control Plane 工具**，不冒充世界能力。
 
 ### 4.2 会话与生命周期
 
-MCP Server 的生命周期与引擎进程绑定：
+目标默认行为（待代码从当前 `--session` 旗标切换为默认）：
 
-1. 客户端连接后，Server 启动或连接到 Engine；
-2. 工具调用进入与 JSON-RPC 相同的 Capability 调用路径；
-3. Pending、权限和 Origin 规则与 RPC 一致；
-4. 客户端断开时，不应留下仍在推进帧循环的孤儿进程；
-5. 多客户端并发策略在 v1 应明确为单会话排队或拒绝并发，而不是未定义地共享可变状态。
+1. 客户端连接后，`pure mcp` 默认启动**持久且初始暂停**的受控世界会话（支持 `--headless` 离屏 GPU 或 `--no-render` 纯逻辑模式；一次性无状态调用通过 `--oneshot` 显式开启）；
+2. 工具调用进入与 JSON-RPC 相同的 Capability 调用路径，每次观察与截图返回 `(session_id, sim_step, world_rev)`（见 [ADR-0005](adr/0005-agent-verification.md)）；
+3. Pending、控制旁路、权限和 Origin 规则与 RPC 一致；
+4. 客户端断开（EOF）时等待当前收尾与输出冲刷后优雅退出，不留孤儿进程；
+5. 单会话顺序处理，禁止多客户端并发未定义地共享可变世界。
 
 ### 4.3 资源与提示
 
@@ -203,13 +203,11 @@ MCP Server 的生命周期与引擎进程绑定：
 5. 子进程退出要等待 RPC 响应落盘和截图完成；
 6. Windows/macOS/Linux 的换行与信号处理应一致。
 
-## 7. 待决策项
+## 7. 架构决策落地注记（2026-12-16 评审后）
 
-- `pure caps/describe/schema` 是否完全不启动 Bevy App，还是以 `no_render` 模式启动获取运行时注册表；
-- CLI 参数采用 `--params <json>`、`--params @file` 还是 stdin 三种方式；
-- MCP 是否在同一进程内直连 Engine，还是通过子进程 stdio RPC 连接；
-- 专工具清单及命名；
-- 代码生成产物的存放路径和是否提交到仓库。
+- **自省命令边界**：`pure caps/describe/schema/guide` 只需 `pure_spec` 与 `no_render` 类型注册表，不启动图形渲染器；
+- **Control Plane vs Data Plane**：`run` 与 `check` 在 MCP 专工具中归属 Project Control Plane；Data Plane 专工具仅作注册表透传；
+- **默认持久会话**：目标规范下 `pure mcp` 默认持久会话（与现有 `--session` 对齐迁移时需提供短暂过渡提示），`--oneshot` 显式单次调用。
 ## 8. 命令线协议明细（实现冻结项）
 
 ### 8.1 参数来源优先级
@@ -248,11 +246,11 @@ MCP Server 的生命周期与引擎进程绑定：
 | `capabilities` | `system.capabilities` | 含过滤参数原样转发 |
 | `describe` | `system.describe` | 含裸名解析 |
 | `call` | `system.call` | 任意能力透传 |
-| `run` | 进程级（`app.quit`/`app.step` 组合） | 评审定：是长驻会话工具还是 spawn 子进程 |
-| `screenshot` | `app.screenshot` | 给定路径或默认路径 |
+| `run` | Project Control Plane（会话执行/批运行控制） | 明确标注为控制面工具（非世界 Capability） |
+| `screenshot` | `app.screenshot` | 给定路径（输出域）或默认路径，返回含 `world_rev` |
 | `query` | `world.query` | 参数同构 |
-| `eval` | `script.eval` | 需 `script` 权限语境 |
-| `check` | 静态检查等价物 | 与 `pure check` 同输出结构 |
+| `eval` | `script.eval` | 控制面通道（`Origin::Rpc/Cli`，不受脚本限制） |
+| `check` | Project Control Plane（静态检查等价物） | 与 `pure check` 同输出结构 |
 
 专工具的 `inputSchema` 必须与对应 Capability 参数 Schema **字节级一致**（同一生成函数产物），禁止手写副本。
 
@@ -271,4 +269,4 @@ MCP Server 的生命周期与引擎进程绑定：
 
 `pure test --frames N` 默认运行 30 次固定时间步更新，允许 1..10000。自动发现 `tests/` 中的 Lua、JS、TS 文件，每个文件在独立无渲染项目中加载并运行。未发现文件时运行项目冒烟。错误或未完成响应产生非零退出码，JSON 输出保留 `ok`、`script_errors`、`output` 并附 `cases`。每个用例报告实际更新次数和请求次数，脚本提前中止步进时测试失败。
 
-`pure mcp --session` 在同一世界中处理工具调用，初始暂停，支持 `app.step`、`app.resume`、`app.pause`。`--session --headless` 支持离屏截图。关闭 stdin 时服务器退出；调用 `app.quit` 时先发送响应，再以指定退出码结束会话。
+`pure mcp` 目标默认行为为持久暂停会话（当前代码实现需传 `--session` 启用），支持 `app.step`、`app.resume`、`app.pause` 及只读控制旁路。`--headless` 支持离屏截图。关闭 stdin 时服务器在完成收尾后退出；调用 `app.quit` 时先发送响应，再以指定退出码结束会话。
