@@ -1,6 +1,20 @@
 # 当前实现状态快照
 
-> 快照日期：2026-12-15。本文档按当前工作区盘点结果编写，不把草稿代码视为已验证功能。
+> 当前补强验证日期：2026-12-16。下方历史快照保留原有日期和证据边界。
+
+## 当前补强（2026-12-16）
+
+- 已新增 `collision.overlap_2d`、`ui.label`、`ui.button`、`ui.click`，注册表共 80 个能力。
+- 已修复单步最后一帧、RPC EOF、CLI 结构化错误与 null、JS 数组和省略参数，并补充回归测试。
+- `pure check` 检查脚本语法和时间字段。`pure test` 运行指定更新次数，并隔离执行 `tests/` 中的脚本。
+- 新增 `pure mcp --session` 共享世界，`--session --headless` 使用离屏 GPU；`app.quit` 在响应后按指定退出码结束会话。
+- 六套示例及模板包含相机、场景、交互 UI 和玩法测试。六个示例无渲染测试和两套 TS 严格类型检查已通过。
+- macOS arm64 实测 `cargo fmt --check`、`cargo check --offline --workspace --all-targets`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 和 `cargo test --offline --workspace` 通过。非 GPU 测试 109 项通过，另外 2 项 GPU 测试默认忽略。
+- `cargo test --offline --workspace --test frame_loop -- --ignored --test-threads=1` 的 2D、3D 截图断言通过。两种示例的离屏截图和 2D 窗口截图已实测，MCP 离屏会话截图通过。
+- 六套示例和六套新建项目均通过 `pure check` 与 `pure test`。两套 TS 示例及测试脚本经 `tsc --strict` 检查。
+- 尚未在 Windows 实机复验。窗口实际键鼠点击尚未自动化验证，按键注入、按钮激活和玩法逻辑已在无渲染测试中验证。
+
+下文保留 2026-12-15 历史快照。
 
 ## 1. 总览
 

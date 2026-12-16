@@ -9,6 +9,37 @@ use serde::{Deserialize, Serialize};
 
 use pure_spec::json;
 
+/// Resolve a script under the project root, rejecting absolute paths and symlink escapes.
+pub fn resolve_script_path(
+    root: &Path,
+    relative: &Path,
+) -> Result<PathBuf, pure_spec::EngineError> {
+    if !relative.is_relative()
+        || relative
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(pure_spec::EngineError::param_error(
+            "path",
+            "script paths must stay inside the project directory",
+            None,
+        ));
+    }
+    let root =
+        std::fs::canonicalize(root).map_err(|e| pure_spec::EngineError::io(root.display(), &e))?;
+    let candidate = root.join(relative);
+    let resolved = std::fs::canonicalize(&candidate)
+        .map_err(|e| pure_spec::EngineError::io(candidate.display(), &e))?;
+    if !resolved.starts_with(&root) {
+        return Err(pure_spec::EngineError::param_error(
+            "path",
+            "script path resolves outside the project directory",
+            None,
+        ));
+    }
+    Ok(resolved)
+}
+
 /// Which rendering setup the project is primarily written for. Both are always available;
 /// the value drives templates, the default camera and `pure init`.
 #[derive(
@@ -246,6 +277,34 @@ impl Default for TimeConfig {
     }
 }
 
+impl TimeConfig {
+    /// Validate values before passing them to Bevy's time resources.
+    pub fn validate(&self) -> Vec<(&'static str, &'static str)> {
+        let mut errors = Vec::new();
+        for (field, value) in [
+            ("max_delta", self.max_delta),
+            ("fixed_delta", self.fixed_delta),
+        ] {
+            if std::time::Duration::try_from_secs_f64(value).map_or(true, |v| v.is_zero()) {
+                errors.push((
+                    field,
+                    "must be positive, finite, and representable as a nonzero duration",
+                ));
+            }
+        }
+        if !self.time_scale.is_finite()
+            || self.time_scale < 0.0
+            || !(self.time_scale as f32).is_finite()
+        {
+            errors.push((
+                "time_scale",
+                "must be nonnegative, finite, and representable as f32",
+            ));
+        }
+        errors
+    }
+}
+
 fn default_max_delta() -> f64 {
     0.25
 }
@@ -400,6 +459,12 @@ impl Project {
     /// Static checks that need the files on disk: existence, language, permission tags.
     pub fn check(&self, root: &Path) -> Vec<ProjectProblem> {
         let mut problems = Vec::new();
+        for (field, message) in self.time.validate() {
+            problems.push(ProjectProblem::error(
+                "project.toml",
+                format!("invalid [time] {field}: {message}"),
+            ));
+        }
         for grant in self.permissions.unknown_grants() {
             problems.push(
                 ProjectProblem::warning(

@@ -329,13 +329,23 @@ impl ScriptHub {
 
     /// Reload every script whose on-disk content changed. Returns how many were reloaded.
     pub fn reload_changed(&mut self, ctx: &mut EngineCtx, root: &Path) -> usize {
-        let paths = root.to_path_buf();
         let sources: Vec<(String, String)> = self
             .list()
             .into_iter()
             .filter(|info| info.status == ScriptStatus::Loaded)
             .filter_map(|info| {
-                let path = paths.join(&info.id);
+                let path = match crate::project::resolve_script_path(root, Path::new(&info.id)) {
+                    Ok(path) => path,
+                    Err(err) => {
+                        if err.code == ErrorCode::InvalidParams {
+                            ctx.log(
+                                crate::log_buffer::LogLevel::Warn,
+                                format!("hot reload of `{}` rejected: {}", info.id, err),
+                            );
+                        }
+                        return None;
+                    }
+                };
                 let source = std::fs::read_to_string(&path).ok()?;
                 let unchanged = self.host_source_matches(&info.id, &source);
                 (!unchanged).then_some((info.id, source))

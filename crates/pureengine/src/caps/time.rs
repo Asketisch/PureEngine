@@ -106,7 +106,10 @@ pub struct MaxDelta {
 }
 
 fn set_max_delta(ctx: &mut EngineCtx, params: MaxDeltaParams) -> Result<MaxDelta> {
-    let secs = if params.secs.is_finite() && params.secs > 0.0 {
+    let secs = if params.secs.is_finite()
+        && params.secs > 0.0
+        && Duration::from_secs_f64(params.secs.min(10.0)) != Duration::ZERO
+    {
         params.secs.min(10.0)
     } else {
         0.25
@@ -132,7 +135,10 @@ pub struct FixedDelta {
 }
 
 fn set_fixed_delta(ctx: &mut EngineCtx, params: FixedDeltaParams) -> Result<FixedDelta> {
-    let secs = if params.secs.is_finite() && params.secs > 0.0 {
+    let secs = if params.secs.is_finite()
+        && params.secs > 0.0
+        && Duration::from_secs_f64(params.secs.min(1.0)) != Duration::ZERO
+    {
         params.secs.min(1.0)
     } else {
         1.0 / 60.0

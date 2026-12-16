@@ -158,3 +158,9 @@ cargo fmt --check
 ```
 
 GPU/窗口相关测试以 `#[ignore]` 隔离并在 CI 中单开任务；本地 M1 验收须显式运行并保存输出到任务记录。
+
+## 10. 2026-12-16 补强验证
+
+`cargo fmt --check`、`cargo check --offline --workspace --all-targets`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 和 `cargo test --offline --workspace` 通过。非 GPU 测试 109 项通过，2 项截图测试默认忽略。`cargo test --offline --workspace --test frame_loop -- --ignored --test-threads=1` 的两项 GPU 测试通过。六套示例与六套新建项目的 `pure check`、`pure test` 均通过，TS 示例及测试文件通过 `tsc --strict`。
+
+窗口截图和 MCP 离屏截图已实测。真实窗口键鼠点击与 Windows 实机尚未验证。

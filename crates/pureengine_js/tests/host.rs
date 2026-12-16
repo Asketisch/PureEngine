@@ -4,36 +4,11 @@ use pure_spec::json;
 use pureengine::{
     caps::TestCtx,
     engine::{Engine, EngineConfig, Hosts},
-    project::LoadedProject,
 };
 use pureengine_js::js_host;
 
 fn run_with_js(script: &str, id: &str, frames: u64) -> (i32, Vec<String>) {
-    let manifest = format!(
-        r#"
-[project]
-name = "js-test"
-entry = "{id}"
-dimension = "2d"
-
-[window]
-width = 128
-height = 96
-
-[scripts]
-watch = false
-
-[time]
-fixed_delta = 0.016666666666666666
-"#
-    );
-    let config = pureengine::project::Project::parse(&manifest).expect("parse");
-    let project = LoadedProject {
-        config,
-        root: std::env::temp_dir(),
-    };
     let mut engine_config = EngineConfig::no_render();
-    engine_config.apply_project(&project);
     engine_config.frames = Some(frames);
     engine_config.fixed_dt = Some(1.0 / 60.0);
     engine_config.rpc = true;
@@ -146,6 +121,48 @@ fn js_eval_and_entity_object() {
 }
 
 #[test]
+fn js_capabilities_preserve_arrays_and_optional_arguments() {
+    let mut ctx = TestCtx::new();
+    let value = ctx.with(|ctx, hub| {
+        hub.add_host(js_host(&pureengine::project::ScriptsConfig::default()));
+        ctx.with_vm(|ctx, hub| hub.eval(ctx, pureengine::project::Language::Js,
+            "Array.isArray(engine.input.state().keys) && engine.input.state().keys.includes('KeyW') === false && engine.world.query({with: []}).matches.map(x => x.entity).length >= 0",
+            "eval.js"))
+    }).expect("session").expect("eval");
+    assert_eq!(value, json!(true));
+
+    let value = ctx
+        .with(|ctx, hub| {
+            hub.add_host(js_host(&pureengine::project::ScriptsConfig::default()));
+            ctx.with_vm(|ctx, hub| {
+                hub.eval(
+                    ctx,
+                    pureengine::project::Language::Js,
+                    "const item={n:1}; ({length:7, values:[], first:item, second:item})",
+                    "eval.js",
+                )
+            })
+        })
+        .expect("session")
+        .expect("eval");
+    assert_eq!(
+        value,
+        json!({"length":7,"values":[],"first":{"n":1},"second":{"n":1}})
+    );
+}
+
+#[test]
+fn step_waits_for_the_last_script_update() {
+    let script = r#"let n = 0; engine.on('update', () => { if (++n === 3) throw new Error('third-update'); });"#;
+    let (_, out) = run_with_js(script, "scripts/step.js", 8);
+    let response = out
+        .iter()
+        .find(|line| line.contains("\"id\":3"))
+        .expect("error response");
+    assert!(response.contains("third-update"), "{out:?}");
+}
+
+#[test]
 fn js_sandbox_denies_bare_import() {
     let mut ctx = TestCtx::new();
     let result = ctx.with(|ctx, hub| {
@@ -209,6 +226,28 @@ fn js_timeout_interrupts_loop() {
         .with(|ctx, _| ctx.session().script_errors().len())
         .expect("session");
     assert!(errors >= 1, "timeout error recorded: {errors}");
+}
+
+#[test]
+fn js_callback_timeout_starts_for_each_callback() {
+    let config = pureengine::project::ScriptsConfig {
+        timeout_ms: 200,
+        ..Default::default()
+    };
+    let mut ctx = TestCtx::new();
+    let errors = ctx.with(|ctx, hub| {
+        hub.add_host(js_host(&config));
+        ctx.with_vm(|ctx, hub| {
+            hub.load(ctx, "scripts/timeout.js", "engine.on('update', () => { let sum=0; for(let i=0;i<300000;i++) sum+=i; engine.log.info('callback-ok '+sum); });")?;
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            hub.emit(ctx, "update", json!({"dt":0.01}));
+            Ok::<_, pure_spec::EngineError>(ctx.session().script_errors().to_vec())
+        })
+    }).unwrap().unwrap();
+    assert!(
+        errors.is_empty(),
+        "ordinary callback must get a fresh deadline: {errors:?}"
+    );
 }
 
 #[test]
@@ -362,4 +401,58 @@ fn js_hot_reload_picks_up_changed_file_and_skips_unchanged() {
         1,
         "v2 must run exactly once, got: {msgs:?}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn js_hot_reload_rejects_symlink_outside_project() {
+    use std::os::unix::fs::symlink;
+    let root = std::env::temp_dir().join(format!("pure-reload-boundary-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(project.join("scripts")).unwrap();
+    let id = "scripts/main.js";
+    let source = "engine.on('update', () => engine.log.info('safe-source'));";
+    let path = project.join(id);
+    let outside = root.join("outside.js");
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(
+        &outside,
+        "engine.on('update', () => engine.log.info('outside-source'));",
+    )
+    .unwrap();
+    let mut ctx = TestCtx::new();
+    let result = ctx
+        .with(|ctx, hub| {
+            hub.add_host(js_host(&pureengine::project::ScriptsConfig::default()));
+            ctx.with_vm(|ctx, hub| {
+                hub.load(ctx, id, source)?;
+                std::fs::remove_file(&path).unwrap();
+                symlink(&outside, &path).unwrap();
+                let count = hub.reload_changed(ctx, &project);
+                hub.emit(ctx, "update", json!({}));
+                let logs = ctx
+                    .session()
+                    .log
+                    .tail(20, pureengine::log_buffer::LogLevel::Info, None)
+                    .0;
+                Ok::<_, pure_spec::EngineError>((count, logs))
+            })
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.0, 0);
+    assert!(
+        result
+            .1
+            .iter()
+            .any(|entry| entry.message.contains("safe-source"))
+    );
+    assert!(
+        !result
+            .1
+            .iter()
+            .any(|entry| entry.message.contains("outside-source"))
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }

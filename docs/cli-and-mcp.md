@@ -18,7 +18,7 @@ MCP 工具 ───────────┘
 - 工具参数、错误码、权限和危险等级都来自注册表元数据；
 - 传输层只负责输入输出、会话生命周期和格式化，不负责重新定义业务语义。
 
-当前状态：CLI 全部子命令、stdio reader 线程与 MCP Server（最小版）均已实现并由 `pureengine_cli` 集成测试覆盖（caps/describe/call/eval/init→check→test、RPC 会话、MCP tools/list+call）。
+当前状态：CLI、stdio reader 和 MCP 已实现。`pure mcp` 沿用单次调用，`pure mcp --session` 使用暂停启动的持久无渲染世界，`--session --headless` 使用离屏 GPU 世界。
 
 ## 2. stdio JSON-RPC 传输
 
@@ -259,8 +259,16 @@ MCP Server 的生命周期与引擎进程绑定：
 ## 9. stdio reader 线程规格
 
 1. 独立线程逐行读取 stdin；空行丢弃；
-2. 每行先 `parse_request`：结构错误立即以协议错误行回写（id=null），不影响会话；
-3. 合法行经通道进入 `Session.inbox`，按到达顺序处理；
-4. stdin EOF 后不再注入新请求；已排队请求在帧上限逻辑下处理完或随进程退出丢弃，并在退出报告中计数；
+2. 每行先 `parse_request`：结构错误作为协议错误项（id=null）进入同一队列，不影响会话；
+3. 合法行和协议错误经通道入队，按到达顺序处理；
+4. stdin EOF 后不再注入新请求；处理完队列和 Pending 后有序退出；
 5. 写入端加锁串行，每行一次 `write_all + flush`；
 6. 读线程不记录业务日志到 stdout（仅 stderr 诊断）。
+
+## 10. 项目检查与测试
+
+`pure check` 检查清单、路径、入口和 `tests/` 中的脚本语法，不执行脚本顶层代码。Lua 通过 mlua 编译，JS/TS 经 oxc 解析和转译，完整 TypeScript 类型检查仍由 `tsc` 完成。
+
+`pure test --frames N` 默认运行 30 次固定时间步更新，允许 1..10000。自动发现 `tests/` 中的 Lua、JS、TS 文件，每个文件在独立无渲染项目中加载并运行。未发现文件时运行项目冒烟。错误或未完成响应产生非零退出码，JSON 输出保留 `ok`、`script_errors`、`output` 并附 `cases`。每个用例报告实际更新次数和请求次数，脚本提前中止步进时测试失败。
+
+`pure mcp --session` 在同一世界中处理工具调用，初始暂停，支持 `app.step`、`app.resume`、`app.pause`。`--session --headless` 支持离屏截图。关闭 stdin 时服务器退出；调用 `app.quit` 时先发送响应，再以指定退出码结束会话。

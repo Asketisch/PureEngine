@@ -1,6 +1,6 @@
 # Capability 全量规格
 
-本文档逐项定义全部 76 个 Capability（含后来实现的 `audio`、`script` 两组）。字段表直接对应源码参数/结果类型。
+本文档逐项定义全部 80 个 Capability（含 `audio`、`script`、`collision`、`ui` 组）。字段表直接对应源码参数/结果类型。
 
 ## 0. 通用约定
 
@@ -45,7 +45,7 @@
 | `app.stats` | — | `Stats` | `fps` 为墙钟 EMA（α=0.1，由 `script_update` 维护）；`delta_secs` 为上一帧游戏 delta；`entities` 为存活实体总数（含资源实体与内部实体） |
 | `app.pause` | — | `Paused` | 置 `paused=true`，不改变待步数；权限 `engine.control`；下一帧起时间策略为 0 |
 | `app.resume` | — | `Paused{false,0}` | 清零步数与 stepping 标记；若存在 `Pending::Step`，其下轮 advance 将直接完成（此时被调平的最终结果为正常 `time.info`） |
-| `app.step` | `frames: u32=1`（钳制 1..10000）、`dt?: number`（钳制 0..10 秒并写入固定时间步） | 挂起期间占位 `{status:"pending", frames}`；最终结果为 `time.info` | 先检查无 Pending（否则 `INVALID_STATE` 并说明忙碌类型）；置暂停、累加步数、登记 `Pending::Step`；权限 `engine.control` |
+| `app.step` | `frames: u32=1`（钳制 1..10000）、`dt?: number`（正的非零可表示时间步，上限 10 秒并写入固定时间步） | 挂起期间占位 `{status:"pending", frames}`；最终结果为 `time.info` | 先检查无 Pending（否则 `INVALID_STATE` 并说明忙碌类型）；置暂停、累加步数、登记 `Pending::Step`；权限 `engine.control` |
 | `app.quit` | `code: i32=0` | `{quitting:true, code}`（原样回显） | 置 `actions.quit`，帧末由 `run_control` 发 `AppExit` 消息；`Destructive` + `engine.control`。**实现修正**：退出码应在入口校验 0..=255，非该区间现状会被 `as u8` 截断 |
 | `app.window` | — | `WindowInfo` | `requires: window`；无主窗口 → `UNSUPPORTED` |
 | `app.set_window` | `title?、width?: u32(min 1)、height?: u32(min 1)、visible?`，均可缺省 | 更新后 `WindowInfo` | 宽高独立：只给其一时另一维保持现值，使用逻辑尺寸 `f32` 回读；`requires: window` |
@@ -151,8 +151,8 @@ HIDDEN 默认隐藏名单见 [reflect-json.md](../reflect-json.md) 第 11 节。
 |---|---|---|---|
 | `time.info` | — | `TimeInfo` | 字段来源：会话计数（frame/last_dt/fps/paused/stepping/steps）+ `Time`/`Time<Real>`/`Time<Virtual>`/`Time<Fixed>` 资源；缺失资源时时间类默认为 0、`time_scale` 为 1.0。**待修正**：资源获取必须用 `Time<T>` 泛型形式 |
 | `time.set_scale` | `scale: f64`（必填） | `{time_scale}` | 非有限数 → 1.0；有限则钳制 0..100；写 `Virtual::set_relative_speed`；不改变暂停状态 |
-| `time.set_max_delta` | `secs: f64`（必填） | `{max_delta}` | 非有限或 ≤0 → 0.25；上限 10 秒；写 `Virtual::set_max_delta` |
-| `time.set_fixed_delta` | `secs: f64`（必填） | `{fixed_delta, note}` | 非有限或 ≤0 → 1/60；上限 1 秒；写 `Fixed::set_timestep`；后续单步共用该步长 |
+| `time.set_max_delta` | `secs: f64`（必填） | `{max_delta}` | 非有限、≤0 或不足 1ns 时舍入为 0 → 0.25；上限 10 秒；写 `Virtual::set_max_delta` |
+| `time.set_fixed_delta` | `secs: f64`（必填） | `{fixed_delta, note}` | 非有限、≤0 或不足 1ns 时舍入为 0 → 1/60；上限 1 秒；写 `Fixed::set_timestep`；后续单步共用该步长 |
 
 注意：本组无权限标签（脚本默认可用），危险等级为 Mutating（变更时间资源）。
 
@@ -289,38 +289,19 @@ HIDDEN 默认隐藏名单见 [reflect-json.md](../reflect-json.md) 第 11 节。
 
 ---
 
-## 12. `audio`（目标契约，设计中）
+## 12. `audio`
 
-现状：模块与文件缺失，构建阻塞。建议契约（评审时冻结，本节为设计目标而非代码行为）：
+`audio.play` 接受资产 `path` 和可选 `entity`、`loop`、`volume`、`speed`、`paused`、`name`，返回实体和播放状态。`audio.stop`、`pause`、`resume`、`set_volume` 操作指定实体，`audio.list` 返回播放器列表。音量钳制 0..4，速度钳制 0.1..8。无渲染模式返回 `UNSUPPORTED`，sink 尚未创建时控制操作返回 `INVALID_STATE`。
 
-| 能力 | 参数（建议） | 结果（建议） | 语义与门槛 |
-|---|---|---|---|
-| `audio.play` | `entity`, `source`（路径/运行时键）, `volume?: number=1`, `loop?: bool=false`, `speed?: number=1`, `paused?: bool=false` | `{entity, source, playing:true}` | 在实体挂 `AudioPlayer<AudioSource>` + `PlaybackSettings`；已有播放器时替换来源并重置设置（还是报错，评审定）；无音频后端 → `UNSUPPORTED` |
-| `audio.stop` | `entity` | `{entity, playing:false}` | 移除播放器或停止 sink（二选一并文档化） |
-| `audio.pause` / `audio.resume` | `entity` | `{entity, paused}` | 作用于当前 sink；保留还是重置播放位置须定义 |
-| `audio.set_volume` | `entity?`（缺省全局）、`volume: number`（线性 0..N，钳制规则待定） | `{volume}` | 明确单实体与全局优先级 |
-| `audio.list` | — | `{playing: [{entity, source, state}]}` | 枚举带 AudioPlayer 的实体及状态 |
+## 13. `script`
 
-模式门槛：headless 无窗口下音频输出设备可能不存在，应降级为“可登记/可查询，实际无声”或 `UNSUPPORTED`，评审二选一并统一。
+`script.load` 接受 `path`，或 `source` 和 `id`。路径在规范化后必须位于项目根内，项目外符号链接会返回 `INVALID_PARAMS`。`script.unload` 接受 `id`，`script.reload` 无参数并返回重载和未变更数量。`script.eval` 接受 `code`、可选 `language` 和 `name`。`script.list`、`script.errors`、`script.clear_errors`、`script.events` 提供状态及事件清单。加载、卸载、重载和求值需要 `script` 权限，脚本回调期间禁止访问宿主。
 
----
+## 13.1 `collision` 与 `ui`
 
-## 13. `script`（目标契约，设计中）
+`PureCollider2d` 组件有 `size: [width,height]` 和 `offset: [x,y]`，缺省为零。查询时尺寸必须为正且所有值有限。`collision.overlap_2d` 接收 `entity`、可选 `with`、`without`、`offset`、`limit`，返回匹配总数 `count` 和按实体 ID 排序、分页的 `entities`。世界空间 AABB 使用当前实体和父级 Transform 计算，支持无渲染模式。
 
-现状：模块与文件缺失；引擎核心内部已按 `script.reload` 发起调用，但当前必然落空。建议契约：
-
-| 能力 | 参数（建议） | 结果（建议） | 权限 | 细节 |
-|---|---|---|---|---|
-| `script.load` | `id`（相对路径）、`source?`（缺省读盘） | `ScriptInfo` | `script` | 经 Hub 按扩展名选宿主；已初始化时自动迟到 `init` |
-| `script.unload` | `id` | 被卸载的 `ScriptInfo` | `script` | 不存在 → `NOT_FOUND(script)` |
-| `script.reload` | `id?`（缺省全部） | `{reloaded: [id...], failed: [{id,error}]}` | `script`（Host 内部直调不受限） | 读盘重载；局部状态重置须在描述中明示 |
-| `script.list` | — | `ScriptInfo[]` | 无 | 按 id 排序 |
-| `script.eval` | `language: lua\|js\|ts`、`code: string`、`name?: string` | 任意 JSON 值 | `script` | 隔离短生命周期上下文；结果须可序列化 |
-| `script.errors` | — | `ScriptError[]` | 无 | 会话折叠视图（权威来源见架构文档） |
-| `script.clear_errors` | — | `{removed}` | 无（或 `script`，评审定） | 清空会话错误表 |
-| `script.events` | — | 事件目录 JSON | 无 | = `events::catalog`（帧事件 + 便捷事件 + 消息卡片） |
-
-调用约束：脚本回调内（`vm_busy`）调用任一 `script.*` 返回 `INVALID_STATE`；该规则位于上下文层，前端不得绕过。
+`ui.label` 接收 `text`、`position`、可选 `font_size`、`color`、`camera`，返回 `entity`。`ui.button` 另接收 `size` 和可选 `background`，返回按钮 `entity` 与 `text_entity`。位置及尺寸单位是左上角原点的逻辑像素，缺省字号为 20，按钮背景为 `#375e93`。离屏模式缺省选用唯一相机，无相机或有多个相机时需先创建或显式指定相机。`ui.click` 接收按钮 `entity` 并返回 `{ok:true}`。用户点击或 `ui.click` 都会触发 `ui_click` 事件，其载荷为 `{entity}`，在下一轮事件分发时投递。
 
 ---
 

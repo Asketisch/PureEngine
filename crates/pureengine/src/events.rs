@@ -51,6 +51,7 @@ macro_rules! tapped {
 
 /// Convenience events derived from the raw messages: `(event, example payload)`.
 pub const SUGAR_EVENTS: &[(&str, &str)] = &[
+    ("ui_click", "{\"entity\": \"1v0\"}"),
     (
         "key_down",
         "{\"key\": \"KeyW\", \"logical\": \"w\", \"text\": \"w\", \"repeat\": false}",

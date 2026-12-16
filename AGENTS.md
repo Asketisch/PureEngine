@@ -1,6 +1,6 @@
 # PureEngine — Agent 工作入口
 
-> **本文件常驻。** 工作前先按第 2–3 节读指定文档，再读相关代码，不要全仓漫游。 当前处于**M1–M5 已落地、M6 扩展未启动**阶段（2026-12-15 实测：fmt/check/clippy `-D warnings` 全绿，73 个非 GPU 测试通过（11+41+2+4+7+8），76 能力注册）；规范在 `docs/`，代码在 `crates/`。
+> **本文件常驻。** 工作前先按第 2–3 节读指定文档，再读相关代码，不要全仓漫游。 当前处于 **M1–M5 已落地、M6 部分扩展进行中**阶段，当前测试证据和能力数量见 `docs/status.md`；规范在 `docs/`，代码在 `crates/`。
 > 把草稿行为写成“已完成”是错误的（反之亦然：勿把已验证代码仍写成未恢复草稿）。
 
 
@@ -14,8 +14,10 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 当前真实状态（详见 [docs/status.md](docs/status.md)）：
 
 - `pure_spec`：注册表/错误/RPC 类型，**11 个单测已验证通过**；
-- `pureengine`：M1–M5 已落地并验证（76 能力、Lua/JS 宿主、`pure` CLI、MCP、六示例、CI 配置）；
+- `pureengine`：M1–M5 已落地并验证（Lua/JS 宿主、`pure` CLI、MCP、六示例、CI 配置；新增 collision 和 UI 能力）；
   以 `docs/status.md` 与实测命令为准，不要把已知差距（见 README §11）写成已完成。
+
+示例的操作入口分别为 [2D Lua](examples/hello_2d_lua/AGENTS.md)、[2D JS](examples/hello_2d_js/AGENTS.md)、[2D TS](examples/hello_2d_ts/AGENTS.md)、[3D Lua](examples/hello_3d_lua/AGENTS.md)、[3D JS](examples/hello_3d_js/AGENTS.md) 和 [3D TS](examples/hello_3d_ts/AGENTS.md)。
 
 
 ## 2. 必读顺序（渐进披露，禁止一次全载）
@@ -26,7 +28,7 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 
 1. [README.md](README.md) — 愿景、原则、能力分组、里程碑；
 2. [docs/status.md](docs/status.md) — 当前真实状态、阻塞项（勿信 README 的旧状态表述，以本文为准）；
-3. [docs/README.md](docs/README.md) — 文档体系与状态用语；
+3. [docs/README.md](docs/README.md) — 文档体系与状态用语，并在开发前阅读 [LESSONS.md](LESSONS.md)；
 4. 与任务域匹配的下列**一份**详细文档（见第 3 节路由表）。
 
 ### 2.2 涉及改动时再展开
@@ -147,8 +149,8 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 ```bash
 cargo fmt --check && cargo check --workspace --all-targets && cargo clippy --workspace --all-targets
 cargo test -p pure_spec                         # 契约改动时
-cargo test -p pureengine --lib                  # 恢复编译后
-cargo test -p pureengine --test headless_2d -- --ignored  # GPU 环境时
+cargo test -p pureengine --lib
+cargo test -p pureengine --test frame_loop -- --ignored --test-threads=1  # GPU 环境时
 ```
 
 文档-only 改动：校验链接与围栏即可，命令必须真实可跑。

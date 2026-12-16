@@ -126,65 +126,65 @@ EngineCtx::call_as(origin, name, params)
 
 ## 6. 能力分组（目标清单与当前状态）
 
-下表的“已编码”指注册调用点已经存在于当前草稿代码中，不代表编译通过或测试通过。`audio` 与 `script` 模块文件目前缺失，是构建阻塞项。逐项参数、默认值、钳制、副作用与错误码见 [technical/capability-spec.md](technical/capability-spec.md)。
+各能力已注册，具体验证范围见 [status.md](status.md)。逐项参数、默认值、副作用与错误码见 [technical/capability-spec.md](technical/capability-spec.md)。
 
 ### 6.1 `system`
 
 | Capability | 说明 | 状态 |
 |---|---|---|
-| `system.capabilities` | 按组/关键词列出能力，可选择返回详情 | 已编码，未验证 |
-| `system.describe` | 返回单个能力契约、错误说明与同组能力 | 已编码，未验证 |
-| `system.schema` | 返回整份注册表 Schema 文档 | 已编码，未验证 |
-| `system.ping` | 返回存活状态、帧号、版本与模式 | 已编码，未验证 |
-| `system.call` | 以 `{capability, params}` 通用调用 | 已编码，未验证 |
-| `system.guide` | 返回简短 Markdown 操作手册 | 已编码，未验证 |
+| `system.capabilities` | 按组/关键词列出能力，可选择返回详情 | 已注册 |
+| `system.describe` | 返回单个能力契约、错误说明与同组能力 | 已注册 |
+| `system.schema` | 返回整份注册表 Schema 文档 | 已注册 |
+| `system.ping` | 返回存活状态、帧号、版本与模式 | 已注册 |
+| `system.call` | 以 `{capability, params}` 通用调用 | 已注册 |
+| `system.guide` | 返回简短 Markdown 操作手册 | 已注册 |
 
 ### 6.2 `app`
 
 | Capability | 说明 | 状态 |
 |---|---|---|
-| `app.info` | 引擎版本、模式、帧、项目、脚本、窗口、渲染器 | 已编码，未验证 |
-| `app.stats` | FPS、实体数、调用统计、脚本健康、日志量 | 已编码，未验证 |
-| `app.pause` | 暂停游戏时间 | 已编码，未验证 |
-| `app.resume` | 恢复游戏时间 | 已编码，未验证 |
-| `app.step` | 确定性推进 N 帧；跨帧 Pending | 已编码，未验证 |
-| `app.quit` | 在当前帧结束时退出 | 已编码，未验证 |
-| `app.window` | 读取主窗口状态 | 已编码，未验证 |
-| `app.set_window` | 修改窗口标题、尺寸、可见性 | 已编码，未验证 |
-| `app.screenshot` | 截图并等待完成，可含 ASCII 与主色 | 已编码，未验证 |
+| `app.info` | 引擎版本、模式、帧、项目、脚本、窗口、渲染器 | 已注册 |
+| `app.stats` | FPS、实体数、调用统计、脚本健康、日志量 | 已注册 |
+| `app.pause` | 暂停游戏时间 | 已注册 |
+| `app.resume` | 恢复游戏时间 | 已注册 |
+| `app.step` | 确定性推进 N 帧；跨帧 Pending | 已注册 |
+| `app.quit` | 在当前帧结束时退出 | 已注册 |
+| `app.window` | 读取主窗口状态 | 已注册 |
+| `app.set_window` | 修改窗口标题、尺寸、可见性 | 已注册 |
+| `app.screenshot` | 截图并等待完成，可含 ASCII 与主色 | 已注册 |
 
 ### 6.3 `registry`
 
 | Capability | 说明 | 状态 |
 |---|---|---|
-| `registry.components` | 列出组件/资源/消息类型，支持搜索、精选列表、分页 | 已编码，未验证 |
-| `registry.describe` | 返回单个类型的字段、文档、默认 JSON、需求组件和可用性 | 已编码，未验证 |
-| `registry.resources` | 列出资源类型 | 已编码，未验证 |
+| `registry.components` | 列出组件/资源/消息类型，支持搜索、精选列表、分页 | 已注册 |
+| `registry.describe` | 返回单个类型的字段、文档、默认 JSON、需求组件和可用性 | 已注册 |
+| `registry.resources` | 列出资源类型 | 已注册 |
 
 ### 6.4 `world`
 
 | Capability | 说明 | 状态 |
 |---|---|---|
-| `world.spawn` | 用组件映射创建实体，支持父级与名称简写 | 已编码，未验证 |
-| `world.get` | 读取一个或全部可见组件 | 已编码，未验证 |
-| `world.set` | 以补丁语义写入组件 | 已编码，未验证 |
-| `world.remove` | 删除组件；受必需组件关系限制 | 已编码，未验证 |
-| `world.query` | 按 `with`/`without` 查询并批量返回组件 | 已编码，未验证 |
-| `world.count` | 按组件过滤计数 | 已编码，未验证 |
-| `world.entities` | 列出实体、名称、父子关系和组件名 | 已编码，未验证 |
-| `world.despawn` | 删除实体，可递归删除后代 | 已编码，未验证 |
-| `world.reparent` | 挂载或分离实体 | 已编码，未验证 |
-| `world.clear` | 清理 Agent 创建的实体，可保留例外 | 已编码，未验证 |
-| `world.get_resource` | 读取全局资源 | 已编码，未验证 |
-| `world.set_resource` | 补丁式修改全局资源 | 已编码，未验证 |
+| `world.spawn` | 用组件映射创建实体，支持父级与名称简写 | 已注册 |
+| `world.get` | 读取一个或全部可见组件 | 已注册 |
+| `world.set` | 以补丁语义写入组件 | 已注册 |
+| `world.remove` | 删除组件；受必需组件关系限制 | 已注册 |
+| `world.query` | 按 `with`/`without` 查询并批量返回组件 | 已注册 |
+| `world.count` | 按组件过滤计数 | 已注册 |
+| `world.entities` | 列出实体、名称、父子关系和组件名 | 已注册 |
+| `world.despawn` | 删除实体，可递归删除后代 | 已注册 |
+| `world.reparent` | 挂载或分离实体 | 已注册 |
+| `world.clear` | 清理 Agent 创建的实体，可保留例外 | 已注册 |
+| `world.get_resource` | 读取全局资源 | 已注册 |
+| `world.set_resource` | 补丁式修改全局资源 | 已注册 |
 
 ### 6.5 `time`、`log`、`render`
 
 | 组 | Capability | 状态 |
 |---|---|---|
-| `time` | `info`、`set_scale`、`set_max_delta`、`set_fixed_delta` | 已编码，未验证 |
-| `log` | `tail`、`errors`、`write`、`clear` | 已编码，未验证 |
-| `render` | `info`、`set_clear_color`、`set_msaa`、`set_ambient` | 已编码，未验证 |
+| `time` | `info`、`set_scale`、`set_max_delta`、`set_fixed_delta` | 已注册 |
+| `log` | `tail`、`errors`、`write`、`clear` | 已注册 |
+| `render` | `info`、`set_clear_color`、`set_msaa`、`set_ambient` | 已注册 |
 
 README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.errors`。评审时应确认是否将其保留在公开契约中。
 
@@ -192,15 +192,15 @@ README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.er
 
 | Capability | 说明 | 状态 |
 |---|---|---|
-| `asset.files` | 列出资产根目录文件，支持扩展名/文本过滤与分页 | 已编码，未验证 |
-| `asset.load` | 发起文件资产加载，等待递归依赖完成 | 已编码，未验证 |
-| `asset.status` | 查询文件资产或运行时资产状态 | 已编码，未验证 |
-| `asset.list` | 列出运行时资产键 | 已编码，未验证 |
-| `asset.inspect` | 判断引用是文件还是运行时资产，并报告类型/存在性 | 已编码，未验证 |
-| `asset.create_mesh` | 创建程序化网格，返回 `runtime:` 键 | 已编码，未验证 |
-| `asset.create_texture` | 创建纯色纹理，返回 `runtime:` 键 | 已编码，未验证 |
-| `asset.create_material_2d` | 创建 2D 材质 | 已编码，未验证 |
-| `asset.create_material_3d` | 用 `StandardMaterial` 字段创建 3D 材质 | 已编码，未验证 |
+| `asset.files` | 列出资产根目录文件，支持扩展名/文本过滤与分页 | 已注册 |
+| `asset.load` | 发起文件资产加载，等待递归依赖完成 | 已注册 |
+| `asset.status` | 查询文件资产或运行时资产状态 | 已注册 |
+| `asset.list` | 列出运行时资产键 | 已注册 |
+| `asset.inspect` | 判断引用是文件还是运行时资产，并报告类型/存在性 | 已注册 |
+| `asset.create_mesh` | 创建程序化网格，返回 `runtime:` 键 | 已注册 |
+| `asset.create_texture` | 创建纯色纹理，返回 `runtime:` 键 | 已注册 |
+| `asset.create_material_2d` | 创建 2D 材质 | 已注册 |
+| `asset.create_material_3d` | 用 `StandardMaterial` 字段创建 3D 材质 | 已注册 |
 
 路径安全规则、支持的扩展名与模式限制见 [reflect-json.md](reflect-json.md) 和 [project-format.md](project-format.md)。
 
@@ -208,10 +208,10 @@ README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.er
 
 | Capability | 说明 | 状态 |
 |---|---|---|
-| `scene.snapshot` | 把实体与组件序列化为 JSON 快照 | 已编码，未验证 |
-| `scene.restore` | 将快照恢复为新实体并返回 ID 映射 | 已编码，未验证 |
-| `scene.spawn` | 加载 glTF 场景或 Bevy WorldAsset 场景 | 已编码，未验证 |
-| `scene.save` | 把快照写入 JSON 文件 | 已编码，未验证 |
+| `scene.snapshot` | 把实体与组件序列化为 JSON 快照 | 已注册 |
+| `scene.restore` | 将快照恢复为新实体并返回 ID 映射 | 已注册 |
+| `scene.spawn` | 加载 glTF 场景或 Bevy WorldAsset 场景 | 已注册 |
+| `scene.save` | 把快照写入 JSON 文件 | 已注册 |
 
 快照不是跨版本稳定存档格式。`format` 与 `version` 字段用于识别输入，但 v1 不承诺长期兼容；需要兼容策略时另加 ADR。
 
@@ -219,39 +219,23 @@ README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.er
 
 | Capability | 说明 | 状态 |
 |---|---|---|
-| `input.state` | 读取当前按键、鼠标按钮和累积运动 | 已编码，未验证 |
-| `input.key_codes` | 列出 `KeyCode` 名称 | 已编码，未验证 |
-| `input.key` | 按下或释放按键，并写入 Bevy 消息 | 已编码，未验证 |
-| `input.mouse_move` | 移动光标并累积运动 | 已编码，未验证 |
-| `input.mouse_button` | 按下或释放鼠标按钮 | 已编码，未验证 |
-| `input.mouse_wheel` | 注入滚轮滚动 | 已编码，未验证 |
-| `input.release_all` | 释放所有按键与鼠标按钮 | 已编码，未验证 |
+| `input.state` | 读取当前按键、鼠标按钮和累积运动 | 已注册 |
+| `input.key_codes` | 列出 `KeyCode` 名称 | 已注册 |
+| `input.key` | 按下或释放按键，并写入 Bevy 消息 | 已注册 |
+| `input.mouse_move` | 移动光标并累积运动 | 已注册 |
+| `input.mouse_button` | 按下或释放鼠标按钮 | 已注册 |
+| `input.mouse_wheel` | 注入滚轮滚动 | 已注册 |
+| `input.release_all` | 释放所有按键与鼠标按钮 | 已注册 |
 
 输入注入必须与真实窗口输入走同一消息路径，避免脚本收到与运行状态不一致的合成事件。
 
-### 6.9 `audio` 与 `script`（缺失，设计中）
+### 6.9 `audio` 与 `script`
 
-`caps/mod.rs` 已声明 `audio`、`script` 模块并在注册表中调用其 `register`，但对应文件尚不存在，因此当前工作区无法编译。这两组在评审前应补齐设计，再决定实现顺序。
+`audio` 提供播放、停止、暂停、恢复、音量和列表，`script` 提供加载、卸载、重载、求值、错误和事件清单。详细契约见 [technical/capability-spec.md](technical/capability-spec.md)。
 
-建议的目标能力如下，最终参数以评审后的契约测试为准：
+### 6.10 `collision` 与 `ui`
 
-| 组 | 建议 Capability | 设计要点 |
-|---|---|---|
-| `audio` | `audio.play` | 接收资产路径或 `runtime:` 键、目标实体、音量/循环/速度等播放设置；无音频后端时返回 `UNSUPPORTED` |
-| `audio` | `audio.stop` | 停止实体上的音频，区分“移除播放器”和“暂停” |
-| `audio` | `audio.pause`、`audio.resume` | 若底层 sink 支持，明确暂停是保留播放位置还是从头播放 |
-| `audio` | `audio.set_volume` | 同时定义作用对象：单实体播放、全局音量或指定 sink |
-| `audio` | `audio.list` | 列出可播放声音、当前播放实体和状态 |
-| `script` | `script.load` | 按脚本 ID/路径和源码加载；需要 `script` 权限 |
-| `script` | `script.unload` | 卸载指定脚本并清理其错误记录 |
-| `script` | `script.reload` | 重新加载一个或全部脚本；定义局部状态丢失语义 |
-| `script` | `script.list` | 返回语言、状态、钩子、加载耗时和错误 |
-| `script` | `script.eval` | 在指定语言中求值短片段；需要 `script` 权限 |
-| `script` | `script.errors` | 返回折叠后的脚本错误 |
-| `script` | `script.clear_errors` | 清理错误记录 |
-| `script` | `script.events` | 返回可订阅事件及示例载荷 |
-
-注：引擎核心已调用 `script.reload`，但在 `script` 能力组实现前，该调用必然失败。这是当前草稿的已知缺口，设计评审应明确它属于 M1 必备能力还是可延后能力。
+`collision.overlap_2d` 查询显式 `PureCollider2d` 组件的世界空间矩形重叠。`ui.label`、`ui.button` 创建屏幕文本和按钮，`ui.click` 激活按钮并投递 `ui_click` 事件。参见能力规格中的参数与模式说明。
 
 ## 7. 统计与可观测性
 
@@ -262,7 +246,7 @@ README 早期版本只写了 `log.tail/write/clear`；当前草稿另有 `log.er
 - 按 Capability 统计；
 - 最近一次错误（能力、错误码、消息、帧号）。
 
-脚本错误由 `Session` 与 `ScriptHub` 双层记录：语义上应明确哪一层是权威来源，避免 `script.errors` 与 `app.stats.script_errors` 计数不一致。建议以 `Session` 的折叠错误作为运行期权威视图，`ScriptHub` 只保留宿主报告的原始归并结果，最终实现时二选一或明确同步规则。
+脚本错误以 `Session` 的折叠错误为运行期权威视图，`ScriptHub` 的队列仅作宿主侧暂存。
 
 ## 8. 新增 Capability 的准入清单
 

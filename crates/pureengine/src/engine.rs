@@ -181,13 +181,15 @@ impl EngineConfig {
     }
 
     pub fn asset_root(&self) -> PathBuf {
-        if let Some(root) = &self.asset_root {
-            return root.clone();
-        }
-        match &self.project {
-            Some(project) => project.root.join("assets"),
-            None => PathBuf::from("assets"),
-        }
+        let path = if let Some(root) = &self.asset_root {
+            root.clone()
+        } else {
+            match &self.project {
+                Some(project) => project.root.join("assets"),
+                None => PathBuf::from("assets"),
+            }
+        };
+        std::path::absolute(&path).unwrap_or(path)
     }
 
     fn time(&self) -> crate::project::TimeConfig {
@@ -252,7 +254,18 @@ pub struct Engine {
     pub output: Arc<Mutex<Vec<u8>>>,
     /// The `Session` as it was when the run ended (headless / no-render runners only).
     pub report: Arc<Mutex<Option<Session>>>,
+    summary: RunSummaryResource,
 }
+
+#[derive(Debug, Clone, Default)]
+pub struct RunSummary {
+    pub frame: u64,
+    pub script_errors: Vec<crate::script::ScriptError>,
+    pub exit_screenshot_error: Option<pure_spec::EngineError>,
+}
+
+#[derive(Resource, Clone, Default)]
+struct RunSummaryResource(Arc<Mutex<RunSummary>>);
 
 impl std::fmt::Debug for Engine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -292,9 +305,27 @@ pub struct Hosts {
 impl Engine {
     /// Assemble the app. Nothing runs until [`Engine::run`].
     pub fn build(config: EngineConfig, hosts: Hosts) -> Result<Engine, pure_spec::EngineError> {
+        if let Some((field, message)) = config.time().validate().first() {
+            return Err(pure_spec::EngineError::param_error(
+                format!("time.{field}"),
+                *message,
+                None,
+            ));
+        }
+        if let Some(dt) = config.fixed_dt
+            && std::time::Duration::try_from_secs_f64(dt).is_err()
+        {
+            return Err(pure_spec::EngineError::param_error(
+                "fixed_dt",
+                "must be nonnegative, finite, and representable as a duration",
+                None,
+            ));
+        }
         let registry = Arc::new(caps::build_registry());
         let output = Arc::new(Mutex::new(Vec::new()));
         let mut app = App::new();
+        let summary = RunSummaryResource::default();
+        app.insert_resource(summary.clone());
 
         // One log buffer, shared by the tracing layer and the session.
         let log = LogBuffer::new(crate::log_buffer::DEFAULT_CAPACITY);
@@ -434,7 +465,9 @@ impl Engine {
         if config.mode.renders() {
             let mut image = app.world_mut().resource_mut::<Assets<Image>>();
             let handle = image.add(crate::screenshot::make_target(config.width, config.height));
-            app.insert_resource(HeadlessTarget(handle));
+            if config.mode == Mode::Headless {
+                app.insert_resource(HeadlessTarget(handle));
+            }
             app.insert_resource(RenderDefaults {
                 msaa: config.msaa(),
             });
@@ -468,6 +501,7 @@ impl Engine {
             config,
             output,
             report,
+            summary,
         })
     }
 
@@ -479,6 +513,35 @@ impl Engine {
             AppExit::Success => 0,
             AppExit::Error(code) => code.get() as i32,
         }
+    }
+
+    /// Prepare a manually driven engine and run its startup schedules.
+    pub fn start_manual(&mut self, paused: bool) {
+        if let Some(mut session) = self.app.world_mut().get_resource_mut::<Session>() {
+            session.paused = paused;
+        }
+        while self.app.plugins_state() != PluginsState::Cleaned {
+            if self.app.plugins_state() == PluginsState::Ready {
+                self.app.finish();
+                self.app.cleanup();
+            }
+            bevy::tasks::tick_global_task_pools_on_main_thread();
+        }
+        self.tick();
+    }
+
+    /// Advance one frame in a manually driven session.
+    pub fn tick(&mut self) {
+        self.app.update();
+        wait_for_gpu(self.app.world());
+    }
+
+    /// Return the requested process exit code, if the manually driven app has exited.
+    pub fn exit_code(&self) -> Option<i32> {
+        self.app.should_exit().map(|exit| match exit {
+            AppExit::Success => 0,
+            AppExit::Error(code) => i32::from(code.get()),
+        })
     }
 
     /// Queue a request as if it had arrived over RPC; served on the first frame.
@@ -501,6 +564,11 @@ impl Engine {
     /// The `Session` captured when the run ended.
     pub fn take_report(&self) -> Option<Session> {
         self.report.lock().expect("report lock").take()
+    }
+
+    /// Snapshot available for every runner, including native windows.
+    pub fn summary(&self) -> RunSummary {
+        self.summary.0.lock().expect("summary lock").clone()
     }
 }
 
@@ -577,6 +645,13 @@ fn with_frame<R>(
         let _guard = bridge::activate(&mut ctx);
         f(&mut ctx, &mut hub)
     };
+    if let Some(summary) = world.get_resource::<RunSummaryResource>()
+        && let Ok(mut summary) = summary.0.lock()
+    {
+        summary.frame = session.frame;
+        summary.script_errors = session.script_errors().to_vec();
+        summary.exit_screenshot_error = session.exit_screenshot_error.clone();
+    }
     world.insert_resource(session);
     world.insert_non_send(hub);
     Some(result)
@@ -593,12 +668,13 @@ fn load_project_scripts(world: &mut World) {
             return;
         };
         for entry in project.config.script_entries() {
-            let path = project.root.join(&entry);
             let id = entry.to_string_lossy().replace('\\', "/");
-            match std::fs::read_to_string(&path) {
-                Ok(source) => sources.push((id, source)),
-                Err(err) => bevy::log::error!("cannot read script `{id}`: {err}"),
-            }
+            let source =
+                crate::project::resolve_script_path(&project.root, &entry).and_then(|path| {
+                    std::fs::read_to_string(&path)
+                        .map_err(|e| pure_spec::EngineError::io(path.display(), &e))
+                });
+            sources.push((id, source));
         }
     }
     if sources.is_empty() {
@@ -606,6 +682,26 @@ fn load_project_scripts(world: &mut World) {
     }
     with_frame(world, |ctx, _hub| {
         for (id, source) in sources {
+            let source = match source {
+                Ok(source) => source,
+                Err(err) => {
+                    let language = crate::project::Language::from_path(std::path::Path::new(&id))
+                        .unwrap_or(crate::project::Language::Lua);
+                    ctx.report_script_failure(
+                        &id,
+                        language,
+                        &crate::script::ScriptFailure {
+                            event: "load".to_string(),
+                            message: format!("cannot read script `{id}`: {err}"),
+                            line: None,
+                            column: None,
+                            source_line: None,
+                            fatal: true,
+                        },
+                    );
+                    continue;
+                }
+            };
             match ctx.with_vm(|ctx, hub| hub.load(ctx, &id, &source)) {
                 Ok(info) => {
                     ctx.log(
@@ -685,6 +781,7 @@ fn script_update(world: &mut World) {
         if ctx.session().paused && !ctx.session().stepping {
             return;
         }
+        ctx.session().update_frames += 1;
         let payload = update_payload(dt, elapsed, ctx.frame());
         let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, crate::script::EVENT_UPDATE, payload));
     });
@@ -763,6 +860,7 @@ fn limit_reached(ctx: &mut EngineCtx, frame: u64, limit: u64) {
             Err(err) => {
                 ctx.log(LogLevel::Warn, format!("exit screenshot failed: {err}"));
                 ctx.session().exit_screenshot_done = true;
+                ctx.session().exit_screenshot_error = Some(err);
             }
         }
     }
@@ -778,12 +876,16 @@ fn limit_reached(ctx: &mut EngineCtx, frame: u64, limit: u64) {
             "exit screenshot not produced within 120 frames past the limit; exiting anyway",
         );
         ctx.session().exit_screenshot_done = true;
+        ctx.session().exit_screenshot_error = Some(pure_spec::EngineError::timeout(
+            "exit screenshot not produced within frame limit",
+        ));
         ctx.session().pending = None;
     }
     let settled = exit_shot.is_none() || ctx.session().exit_screenshot_done;
     let busy = ctx.session().busy();
     if frame >= limit && settled && !busy {
-        ctx.session().actions.quit = Some(0);
+        let exit_code = i32::from(ctx.session().exit_screenshot_error.is_some());
+        ctx.session().actions.quit = Some(exit_code);
     }
 }
 
@@ -832,6 +934,7 @@ fn register_world_components(app: &mut App) {
         Text,
         MeshMaterial3d<StandardMaterial>,
         MeshMaterial2d<ColorMaterial>,
+        crate::caps::collision::PureCollider2d,
     );
 }
 
@@ -885,6 +988,7 @@ pub fn register_types(app: &mut App) {
         Handle<Mesh>,
         Handle<StandardMaterial>,
         Handle<ColorMaterial>,
+        crate::caps::collision::PureCollider2d,
     );
     register_world_components(app);
     // Assets usable without a renderer: procedural meshes, materials and textures still work.

@@ -18,7 +18,7 @@ use pure_spec::{
 };
 use pureengine::{
     caps::build_registry,
-    ctx::{RpcIn, RpcOut},
+    ctx::{RpcIn, RpcInput, RpcOut},
     engine::{Engine, EngineConfig, Hosts, Mode},
     project::{Dimension, Language, LoadedProject, manifest_template},
 };
@@ -90,7 +90,12 @@ enum Command {
         out: Option<PathBuf>,
     },
     /// Start the MCP server on stdio.
-    Mcp,
+    Mcp {
+        #[arg(long)]
+        session: bool,
+        #[arg(long, requires = "session")]
+        headless: bool,
+    },
 }
 
 #[derive(clap::Args)]
@@ -163,7 +168,7 @@ fn run(cli: Cli) -> i32 {
         ),
         Command::Test(args) => cmd_test(cli.project.as_deref(), args, json_mode),
         Command::Types { out } => cmd_types(out, json_mode),
-        Command::Mcp => mcp::serve(cli.project.as_deref()),
+        Command::Mcp { session, headless } => mcp::serve(cli.project.as_deref(), session, headless),
     }
 }
 
@@ -326,12 +331,13 @@ fn find_project(explicit: Option<&Path>) -> Result<LoadedProject, String> {
     Err(format!("no project.toml found from {}", start.display()))
 }
 
-fn load_project_opt(arg: Option<&Path>) -> Option<LoadedProject> {
+fn load_project_opt(arg: Option<&Path>) -> Result<Option<LoadedProject>, String> {
     match find_project(arg) {
-        Ok(p) => Some(p),
+        Ok(p) => Ok(Some(p)),
+        Err(e) if arg.is_some() => Err(e),
         Err(e) => {
             eprintln!("{e} (continuing without a project)");
-            None
+            Ok(None)
         }
     }
 }
@@ -352,18 +358,22 @@ fn cmd_init(name: &str, lang: &str, dim: &str, json_mode: bool) -> i32 {
     }
     let entry = format!("scripts/main.{ext}");
     let script = entry_script(lang, dimension);
+    let test_script = template_test_script(lang, dimension);
     let agents = format!(
-        "# {name} — PureEngine project\n\nDrive the engine only through capabilities: `pure caps`, `pure describe <name>`, `pure call <capability> --params '{{...}}'`, or the `engine` object in scripts. Start with `pure guide`.\n"
+        "# {name} — PureEngine project\n\nUse capabilities through `pure caps`, `pure describe <name>`, `pure call <capability> --params '{{...}}'`, or the script `engine` object. Start with `pure guide`.\n\nRun `pure check` and `pure test` to verify scripts and gameplay. Use `pure run --windowed` to play or `pure run --headless --frames 60 --screenshot-at-exit shot.png` for an image. The 2D game uses WASD or arrow keys, and the 3D cube uses Space to reverse rotation. Both have a Reset button.\n"
     );
     let result = (|| -> Result<(), String> {
         std::fs::create_dir_all(root.join("scripts")).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(root.join("assets")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(root.join("tests")).map_err(|e| e.to_string())?;
         std::fs::write(
             root.join("project.toml"),
             manifest_template(name, &entry, dimension),
         )
         .map_err(|e| e.to_string())?;
         std::fs::write(root.join(&entry), &script).map_err(|e| e.to_string())?;
+        std::fs::write(root.join(format!("tests/game.{ext}")), test_script)
+            .map_err(|e| e.to_string())?;
         std::fs::write(root.join("AGENTS.md"), agents).map_err(|e| e.to_string())?;
         Ok(())
     })();
@@ -385,17 +395,25 @@ fn cmd_init(name: &str, lang: &str, dim: &str, json_mode: bool) -> i32 {
 }
 
 fn entry_script(lang: &str, dim: Dimension) -> String {
-    match dim {
-        Dimension::D2 => match lang {
-            "lua" => "-- PureEngine entry script. `engine` is built from the capability registry.\nengine.on(\"init\", function()\n  engine.world.spawn({ components = { Name = \"hero\", Transform = { translation = { 0, 0, 0 } }, Sprite = { color = \"#4da3ff\" } } })\nend)\n".into(),
-            "ts" => "// PureEngine entry script. Types come from the generated pureengine.d.ts (`pure types`).\nengine.on(\"init\", () => {\n  engine.world.spawn({ components: { Name: \"hero\", Transform: { translation: [0, 0, 0] }, Sprite: { color: \"#4da3ff\" } } });\n});\n".into(),
-            _ => "// PureEngine entry script. `engine` is built from the capability registry.\nengine.on(\"init\", () => {\n  engine.world.spawn({ components: { Name: \"hero\", Transform: { translation: [0, 0, 0] }, Sprite: { color: \"#4da3ff\" } } });\n});\n".into(),
-        },
-        Dimension::D3 => match lang {
-            "lua" => "-- PureEngine entry script. `engine` is built from the capability registry.\nengine.on(\"init\", function()\n  engine.world.spawn({ components = { Name = \"hero\", Transform = { translation = { 0, 0, 3 } } } })\nend)\n".into(),
-            "ts" => "// PureEngine entry script. Types come from the generated pureengine.d.ts (`pure types`).\nengine.on(\"init\", () => {\n  engine.world.spawn({ components: { Name: \"hero\", Transform: { translation: [0, 0, 3] } } });\n});\n".into(),
-            _ => "// PureEngine entry script. `engine` is built from the capability registry.\nengine.on(\"init\", () => {\n  engine.world.spawn({ components: { Name: \"hero\", Transform: { translation: [0, 0, 3] } } });\n});\n".into(),
-        },
+    match (lang, dim) {
+        ("lua", Dimension::D2) => include_str!("../../../examples/hello_2d_lua/scripts/main.lua"),
+        ("lua", Dimension::D3) => include_str!("../../../examples/hello_3d_lua/scripts/main.lua"),
+        ("ts", Dimension::D2) => include_str!("../../../examples/hello_2d_ts/scripts/main.ts"),
+        ("ts", Dimension::D3) => include_str!("../../../examples/hello_3d_ts/scripts/main.ts"),
+        (_, Dimension::D2) => include_str!("../../../examples/hello_2d_js/scripts/main.js"),
+        (_, Dimension::D3) => include_str!("../../../examples/hello_3d_js/scripts/main.js"),
+    }
+    .to_string()
+}
+
+fn template_test_script(lang: &str, dim: Dimension) -> &'static str {
+    match (lang, dim) {
+        ("lua", Dimension::D2) => include_str!("../../../examples/hello_2d_lua/tests/game.lua"),
+        ("lua", Dimension::D3) => include_str!("../../../examples/hello_3d_lua/tests/game.lua"),
+        ("ts", Dimension::D2) => include_str!("../../../examples/hello_2d_ts/tests/game.ts"),
+        ("ts", Dimension::D3) => include_str!("../../../examples/hello_3d_ts/tests/game.ts"),
+        (_, Dimension::D2) => include_str!("../../../examples/hello_2d_js/tests/game.js"),
+        (_, Dimension::D3) => include_str!("../../../examples/hello_3d_js/tests/game.js"),
     }
 }
 
@@ -407,7 +425,64 @@ fn cmd_check(project_arg: Option<&Path>, json_mode: bool) -> i32 {
             return 1;
         }
     };
-    let problems = project.config.check(&project.root);
+    let mut problems = project.config.check(&project.root);
+    let mut seen = std::collections::HashSet::new();
+    let mut entries = project.config.script_entries();
+    match project_test_files(&project.root) {
+        Ok(paths) => entries.extend(paths.into_iter().map(PathBuf::from)),
+        Err(err) => problems.push(pureengine::project::ProjectProblem::error("tests", err)),
+    }
+    for entry in entries {
+        let name = entry.to_string_lossy().to_string();
+        if !seen.insert(entry.clone()) {
+            problems.push(pureengine::project::ProjectProblem::error(
+                &name,
+                "duplicate script entry",
+            ));
+            continue;
+        }
+        if entry.is_absolute()
+            || entry
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            problems.push(pureengine::project::ProjectProblem::error(
+                &name,
+                "script path must stay inside the project directory",
+            ));
+            continue;
+        }
+        let resolved = match pureengine::project::resolve_script_path(&project.root, &entry) {
+            Ok(path) => path,
+            Err(err) => {
+                problems.push(pureengine::project::ProjectProblem::error(
+                    &name,
+                    err.message,
+                ));
+                continue;
+            }
+        };
+        let source = match std::fs::read_to_string(resolved) {
+            Ok(source) => source,
+            Err(err) => {
+                problems.push(pureengine::project::ProjectProblem::error(
+                    &name,
+                    format!("cannot read script: {err}"),
+                ));
+                continue;
+            }
+        };
+        let result = match Language::from_path(&entry) {
+            Some(Language::Lua) => pureengine_lua::check_syntax(&source, &name),
+            Some(Language::Js | Language::Ts) => pureengine_js::transpile(&source, &name)
+                .map(|_| ())
+                .map_err(|e| e.message),
+            None => continue,
+        };
+        if let Err(message) = result {
+            problems.push(pureengine::project::ProjectProblem::error(name, message));
+        }
+    }
     let has_error = problems.iter().any(|p| p.severity == "error");
     if json_mode {
         println!(
@@ -461,7 +536,13 @@ fn base_config(project: Option<&LoadedProject>, mode: Mode) -> EngineConfig {
 }
 
 fn cmd_run(project_arg: Option<&Path>, args: RunArgs, json_mode: bool) -> i32 {
-    let project = load_project_opt(project_arg);
+    let project = match load_project_opt(project_arg) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
     let mode = if args.windowed {
         Mode::Windowed
     } else if args.no_render {
@@ -470,7 +551,11 @@ fn cmd_run(project_arg: Option<&Path>, args: RunArgs, json_mode: bool) -> i32 {
         Mode::Headless
     };
     let mut cfg = base_config(project.as_ref(), mode);
-    cfg.frames = args.frames.or(if args.rpc { None } else { Some(60) });
+    cfg.frames = args.frames.or(if args.rpc || args.windowed {
+        None
+    } else {
+        Some(60)
+    });
     cfg.fixed_dt = args.fixed_dt;
     cfg.rpc = args.rpc;
     cfg.screenshot_at_exit = args.screenshot_at_exit.clone();
@@ -485,14 +570,12 @@ fn cmd_run(project_arg: Option<&Path>, args: RunArgs, json_mode: bool) -> i32 {
     }
     let mut h = hosts_for(project.as_ref());
     if args.rpc {
-        let (tx, rx) = mpsc::channel::<Request>();
-        h.rpc_in = Some(RpcIn::new(rx));
-        h.rpc_out = Some(std::sync::Arc::new(RpcOut::new(
-            Box::new(std::io::stdout()),
-        )));
+        let (tx, rx) = mpsc::channel::<RpcInput>();
+        h.rpc_in = Some(RpcIn::new_ordered(rx));
+        let rpc_out = std::sync::Arc::new(RpcOut::new(Box::new(std::io::stdout())));
+        h.rpc_out = Some(rpc_out.clone());
         std::thread::spawn(move || {
             let stdin = std::io::stdin();
-            let mut out = std::io::stdout();
             for line in stdin.lock().lines() {
                 let Ok(line) = line else { break };
                 if line.trim().is_empty() {
@@ -500,14 +583,15 @@ fn cmd_run(project_arg: Option<&Path>, args: RunArgs, json_mode: bool) -> i32 {
                 }
                 match parse_request(&line) {
                     Ok(Some(req)) => {
-                        if tx.send(req).is_err() {
+                        if tx.send(RpcInput::Request(req)).is_err() {
                             break;
                         }
                     }
                     Ok(None) => {}
                     Err(resp) => {
-                        let _ = out.write_all(resp.to_line().as_bytes());
-                        let _ = out.flush();
+                        if tx.send(RpcInput::ProtocolError(resp)).is_err() {
+                            break;
+                        }
                     }
                 }
             }
@@ -520,22 +604,29 @@ fn cmd_run(project_arg: Option<&Path>, args: RunArgs, json_mode: bool) -> i32 {
             return 1;
         }
     };
-    let code = engine.run();
+    let mut code = engine.run();
     if !args.rpc {
         for line in engine.take_output() {
-            if json_mode {
-                println!("{line}");
-            } else {
+            if !json_mode {
                 eprintln!("{line}");
             }
         }
     }
-    if let Some(session) = engine.take_report() {
-        let n = session.script_errors().len();
-        if n > 0 && code == 0 {
-            eprintln!("{n} script error(s) recorded (see script.errors)");
-            return 1;
-        }
+    let report = engine.summary();
+    let errors = &report.script_errors;
+    if !errors.is_empty() && code == 0 {
+        code = 1;
+    }
+    if json_mode && !args.rpc {
+        println!(
+            "{}",
+            json!({"ok":code == 0, "exit_code":code, "frames":report.frame, "mode":mode.as_str(), "script_errors": errors, "screenshot": args.screenshot_at_exit, "screenshot_error":report.exit_screenshot_error.as_ref().map(|e| e.to_value())})
+        );
+    } else if !errors.is_empty() {
+        eprintln!(
+            "{} script error(s) recorded (see script.errors)",
+            errors.len()
+        );
     }
     code
 }
@@ -565,6 +656,7 @@ struct OneShotResult {
     error: Option<Value>,
     output: Vec<String>,
     script_errors: usize,
+    update_frames: u64,
 }
 
 fn run_one_shot(
@@ -585,6 +677,7 @@ fn run_one_shot(
                 error: Some(e.to_value()),
                 output: vec![],
                 script_errors: 0,
+                update_frames: 0,
             };
         }
     };
@@ -596,31 +689,35 @@ fn run_one_shot(
     let mut value = None;
     let mut error = None;
     for line in &output {
-        if let Ok(resp) = serde_json::from_str::<Response>(line) {
-            if resp.id != Some(RequestId::Number(1)) {
+        if let Ok(resp) = serde_json::from_str::<Value>(line) {
+            if resp.get("id") != Some(&json!(1)) {
                 continue;
             }
-            if let Some(res) = resp.result {
-                value = Some(res);
+            if let Some(res) = resp.get("result") {
+                value = Some(res.clone());
             }
-            if let Some(err) = resp.error {
+            if let Some(err) = resp.get("error") {
                 error = Some(
-                    err.data
-                        .and_then(|d| d.get("error").cloned())
-                        .unwrap_or_else(|| json!({"message": err.message})),
+                    err.get("data")
+                        .and_then(|d| d.get("error").or(Some(d)))
+                        .cloned()
+                        .unwrap_or_else(|| json!({"message": err["message"]})),
                 );
             }
         }
     }
-    let script_errors = engine
-        .take_report()
+    let report = engine.take_report();
+    let script_errors = report
+        .as_ref()
         .map(|s| s.script_errors().len())
         .unwrap_or(0);
+    let update_frames = report.as_ref().map(|s| s.update_frames).unwrap_or(0);
     OneShotResult {
         value,
         error,
         output,
         script_errors,
+        update_frames,
     }
 }
 
@@ -638,7 +735,13 @@ fn cmd_call(project_arg: Option<&Path>, args: CallArgs, json_mode: bool) -> i32 
         Ok(v) => v,
         Err(e) => return usage_err(&e),
     };
-    let project = load_project_opt(project_arg);
+    let project = match load_project_opt(project_arg) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
     let mode = if args.windowed {
         Mode::Windowed
     } else if args.headless {
@@ -668,7 +771,13 @@ fn cmd_eval(
     name: Option<&str>,
     json_mode: bool,
 ) -> i32 {
-    let project = load_project_opt(project_arg);
+    let project = match load_project_opt(project_arg) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
     let lang_str = language.unwrap_or("lua");
     let lang = match lang_str {
         "js" => Language::Js,
@@ -732,58 +841,163 @@ fn print_one_shot(res: &OneShotResult, json_mode: bool) -> i32 {
     }
 }
 
+fn project_test_files(root: &Path) -> Result<Vec<String>, String> {
+    fn visit(
+        root: &Path,
+        canonical_root: &Path,
+        dir: &Path,
+        visited: &mut std::collections::HashSet<PathBuf>,
+        files: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let resolved = std::fs::canonicalize(dir)
+            .map_err(|e| format!("cannot resolve {}: {e}", dir.display()))?;
+        if !resolved.starts_with(canonical_root) {
+            return Err(format!(
+                "test directory resolves outside the project: {}",
+                dir.display()
+            ));
+        }
+        if !visited.insert(resolved) {
+            return Ok(());
+        }
+        for entry in
+            std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+        {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if kind.is_dir() || (kind.is_symlink() && path.is_dir()) {
+                visit(root, canonical_root, &path, visited, files)?;
+            } else if (kind.is_file() || kind.is_symlink())
+                && Language::from_path(&path).is_some()
+                && !path.to_string_lossy().ends_with(".d.ts")
+            {
+                files.push(
+                    path.strip_prefix(root)
+                        .map_err(|e| e.to_string())?
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    let dir = root.join("tests");
+    if dir.is_dir() {
+        let canonical_root = std::fs::canonicalize(root)
+            .map_err(|e| format!("cannot resolve {}: {e}", root.display()))?;
+        visit(
+            root,
+            &canonical_root,
+            &dir,
+            &mut std::collections::HashSet::new(),
+            &mut files,
+        )?;
+    }
+    files.sort();
+    Ok(files)
+}
+
 fn cmd_test(project_arg: Option<&Path>, args: TestArgs, json_mode: bool) -> i32 {
-    let project = match find_project(project_arg) {
-        Ok(p) => Some(p),
+    let mut project = match find_project(project_arg) {
+        Ok(p) => p,
         Err(e) => {
             eprintln!("{e}");
             return 1;
         }
     };
-    let reqs = vec![
-        Request {
+    let frames = args.frames.unwrap_or(30);
+    if !(1..=10_000).contains(&frames) {
+        return usage_err("test frames must be between 1 and 10000");
+    }
+    project.config.scripts.watch = false;
+    let files = match project_test_files(&project.root) {
+        Ok(files) => files,
+        Err(err) => {
+            eprintln!("{err}");
+            return 1;
+        }
+    };
+    let cases: Vec<Option<String>> = if files.is_empty() {
+        vec![None]
+    } else {
+        files.into_iter().map(Some).collect()
+    };
+    let mut results = Vec::new();
+    let mut all_output = Vec::new();
+    let mut errors = 0usize;
+    let mut ok = true;
+    for case in cases {
+        let request = |id, method: &str, params| Request {
             jsonrpc: "2.0".into(),
-            id: Some(RequestId::Number(1)),
-            method: "system.ping".into(),
-            params: Some(json!({})),
-        },
-        Request {
-            jsonrpc: "2.0".into(),
-            id: Some(RequestId::Number(2)),
-            method: "script.list".into(),
-            params: Some(json!({})),
-        },
-        Request {
-            jsonrpc: "2.0".into(),
-            id: Some(RequestId::Number(3)),
-            method: "script.errors".into(),
-            params: Some(json!({})),
-        },
-        quit_req(),
-    ];
-    let res = run_one_shot(
-        project.as_ref(),
-        reqs,
-        Mode::NoRender,
-        args.frames.or(Some(30)),
-    );
-    let ok = res.error.is_none() && res.script_errors == 0;
+            id: Some(RequestId::Number(id)),
+            method: method.into(),
+            params: Some(params),
+        };
+        let mut reqs = vec![request(1, "app.pause", json!({}))];
+        if let Some(path) = &case {
+            reqs.push(request(2, "script.load", json!({"path": path})));
+        }
+        reqs.push(request(3, "app.step", json!({"frames": frames})));
+        reqs.push(request(4, "script.errors", json!({})));
+        reqs.push(request(5, "app.quit", json!({})));
+        let res = run_one_shot(Some(&project), reqs, Mode::NoRender, Some(frames + 10));
+        let responses: Vec<Value> = res
+            .output
+            .iter()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let case_ok = res.error.is_none()
+            && res.script_errors == 0
+            && res.update_frames == frames
+            && responses.iter().all(|r| r.get("error").is_none())
+            && responses
+                .iter()
+                .any(|r| r.get("id") == Some(&json!(3)) && r.get("result").is_some());
+        let mut case_errors: Vec<Value> = responses
+            .iter()
+            .filter_map(|r| r.get("error").cloned())
+            .collect();
+        if let Some(script_errors) = responses
+            .iter()
+            .find(|r| r.get("id") == Some(&json!(4)))
+            .and_then(|r| r.get("result"))
+            .and_then(|r| r.get("errors"))
+            .and_then(Value::as_array)
+        {
+            case_errors.extend(script_errors.iter().cloned());
+        }
+        if let Some(err) = &res.error
+            && case_errors.is_empty()
+        {
+            case_errors.push(err.clone());
+        }
+        if !case_ok && case_errors.is_empty() {
+            case_errors
+                .push(json!({"message":"test did not complete the requested update frames"}));
+        }
+        ok &= case_ok;
+        errors += res.script_errors;
+        results.push(json!({"path": case, "ok": case_ok, "frames": res.update_frames, "requested_frames":frames, "script_errors": res.script_errors, "errors":case_errors}));
+        all_output.extend(res.output);
+    }
     if json_mode {
         println!(
             "{}",
             serde_json::to_string_pretty(
-                &json!({"ok": ok, "script_errors": res.script_errors, "output": res.output})
+                &json!({"ok": ok, "script_errors": errors, "output": all_output, "cases": results})
             )
             .unwrap()
         );
     } else {
-        for line in &res.output {
+        for line in &all_output {
             eprintln!("{line}");
         }
         if ok {
             eprintln!("test passed");
         } else {
-            eprintln!("test failed: {} script error(s)", res.script_errors);
+            eprintln!("test failed: {} script error(s)", errors);
         }
     }
     if ok { 0 } else { 1 }
@@ -835,8 +1049,35 @@ fn usage_err(msg: &str) -> i32 {
 mod mcp {
     use super::*;
 
-    pub fn serve(project_arg: Option<&Path>) -> i32 {
+    pub fn serve(project_arg: Option<&Path>, persistent: bool, headless: bool) -> i32 {
         let registry = build_registry();
+        let mut engine = if persistent {
+            let project = match load_project_opt(project_arg) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return 1;
+                }
+            };
+            let mode = if headless {
+                Mode::Headless
+            } else {
+                Mode::NoRender
+            };
+            let mut cfg = base_config(project.as_ref(), mode);
+            cfg.rpc = true;
+            let mut engine = match Engine::build(cfg, hosts_for(project.as_ref())) {
+                Ok(engine) => engine,
+                Err(err) => {
+                    eprintln!("engine build failed: {err}");
+                    return 1;
+                }
+            };
+            engine.start_manual(true);
+            Some(engine)
+        } else {
+            None
+        };
         let mut tools = Vec::new();
         tools.push(tool_meta(&registry, "capabilities", "system.capabilities"));
         tools.push(tool_meta(&registry, "describe", "system.describe"));
@@ -848,10 +1089,36 @@ mod mcp {
         ] {
             tools.push(tool_meta(&registry, desc, cap));
         }
-        let stdin = std::io::stdin();
         let mut stdout = std::io::stdout();
-        for line in stdin.lock().lines() {
-            let Ok(line) = line else { break };
+        let (line_tx, line_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                if line_tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        loop {
+            let line = match line_rx.recv_timeout(std::time::Duration::from_millis(16)) {
+                Ok(Ok(line)) => line,
+                Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(engine) = &mut engine {
+                        let running = engine
+                            .app
+                            .world()
+                            .get_resource::<pureengine::ctx::Session>()
+                            .is_some_and(|s| !s.paused);
+                        if running {
+                            engine.tick();
+                        }
+                        if let Some(code) = finish_exit(engine) {
+                            return code;
+                        }
+                    }
+                    continue;
+                }
+            };
             if line.trim().is_empty() {
                 continue;
             }
@@ -885,11 +1152,14 @@ mod mcp {
                 "tools/call" => {
                     let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
                     let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-                    Some(call_tool(name, arguments, project_arg))
+                    Some(call_tool(name, arguments, project_arg, engine.as_mut()))
                 }
                 _ => None,
             };
             if is_notification {
+                if let Some(code) = engine.as_mut().and_then(finish_exit) {
+                    return code;
+                }
                 continue;
             }
             let result = result.unwrap_or(Value::Null);
@@ -897,8 +1167,24 @@ mod mcp {
             let text = format!("{}\n", serde_json::to_string(&resp).unwrap_or_default());
             let _ = stdout.write_all(text.as_bytes());
             let _ = stdout.flush();
+            if let Some(code) = engine.as_mut().and_then(finish_exit) {
+                return code;
+            }
         }
         0
+    }
+
+    fn finish_exit(engine: &mut Engine) -> Option<i32> {
+        if engine.exit_code().is_none()
+            && engine
+                .app
+                .world()
+                .get_resource::<pureengine::ctx::Session>()
+                .is_some_and(|s| s.actions.quit.is_some())
+        {
+            engine.tick();
+        }
+        engine.exit_code()
     }
 
     fn tool_meta(registry: &pureengine::ctx::CapabilityRegistry, tool: &str, cap: &str) -> Value {
@@ -913,7 +1199,12 @@ mod mcp {
         })
     }
 
-    fn call_tool(name: &str, arguments: Value, project_arg: Option<&Path>) -> Value {
+    fn call_tool(
+        name: &str,
+        arguments: Value,
+        project_arg: Option<&Path>,
+        session: Option<&mut Engine>,
+    ) -> Value {
         let (cap, params) = match name {
             "capabilities" => ("system.capabilities", arguments),
             "describe" => ("system.describe", arguments),
@@ -924,7 +1215,7 @@ mod mcp {
                     .unwrap_or("")
                     .to_string();
                 let p = arguments.get("params").cloned().unwrap_or(json!({}));
-                return run_capability(&c, p, project_arg, Mode::NoRender);
+                return run_capability(&c, p, project_arg, Mode::NoRender, session);
             }
             "screenshot" => ("app.screenshot", arguments),
             "query" => ("world.query", arguments),
@@ -938,21 +1229,65 @@ mod mcp {
         } else {
             Mode::NoRender
         };
-        run_capability(cap, params, project_arg, mode)
+        run_capability(cap, params, project_arg, mode, session)
     }
 
-    fn run_capability(cap: &str, params: Value, project_arg: Option<&Path>, mode: Mode) -> Value {
-        let project = load_project_opt(project_arg);
+    fn run_capability(
+        cap: &str,
+        params: Value,
+        project_arg: Option<&Path>,
+        mode: Mode,
+        session: Option<&mut Engine>,
+    ) -> Value {
+        let project = if session.is_some() {
+            None
+        } else {
+            match load_project_opt(project_arg) {
+                Ok(p) => p,
+                Err(e) => return json!({"content":[{"type":"text", "text":e}],"isError":true}),
+            }
+        };
         let req = Request {
             jsonrpc: "2.0".into(),
             id: Some(RequestId::Number(1)),
             method: "call".into(),
             params: Some(json!({"capability": cap, "params": params})),
         };
-        let res = run_one_shot(project.as_ref(), vec![req, quit_req()], mode, Some(30));
+        let res = if let Some(engine) = session {
+            engine.push_request(req);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35);
+            let mut response = None;
+            while std::time::Instant::now() < deadline {
+                engine.tick();
+                for line in engine.take_output() {
+                    if let Ok(value) = serde_json::from_str::<Value>(&line)
+                        && value.get("id") == Some(&json!(1))
+                    {
+                        response = Some(value);
+                    }
+                }
+                if response.is_some() {
+                    break;
+                }
+            }
+            let value = response.as_ref().and_then(|r| r.get("result")).cloned();
+            let error = response
+                .as_ref()
+                .and_then(|r| r.get("error"))
+                .map(|e| e.get("data").cloned().unwrap_or_else(|| e.clone()));
+            OneShotResult {
+                value,
+                error,
+                output: Vec::new(),
+                script_errors: 0,
+                update_frames: 0,
+            }
+        } else {
+            run_one_shot(project.as_ref(), vec![req, quit_req()], mode, Some(30))
+        };
         match (&res.error, &res.value) {
             (Some(e), _) => {
-                json!({"content": [{"type": "text", "text": e.get("message").and_then(|v| v.as_str()).unwrap_or("call failed").to_string()}], "isError": true})
+                json!({"content": [{"type": "text", "text": serde_json::to_string(e).unwrap_or_default()}], "isError": true})
             }
             (None, Some(v)) => {
                 json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(v).unwrap_or_default()}]})

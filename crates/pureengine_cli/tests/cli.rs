@@ -42,6 +42,338 @@ fn call_ping_and_eval() {
 }
 
 #[test]
+fn cli_preserves_null_and_structured_errors() {
+    let (code, out, err) = pure(&["--json", "eval", "null", "--language", "js"]);
+    assert_eq!(code, 0, "{out} {err}");
+    let result: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(result["result"], serde_json::Value::Null);
+    let (code, out, _) = pure(&[
+        "--json",
+        "call",
+        "world.get",
+        "--params",
+        r#"{"entity":"123456v0"}"#,
+    ]);
+    assert_ne!(code, 0);
+    let result: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(result["error"]["code"], "STALE_ENTITY");
+}
+
+#[test]
+fn js_cyclic_values_return_script_error() {
+    let (code, out, err) = pure(&[
+        "--json",
+        "eval",
+        "const x = {}; x.self = x; x",
+        "--language",
+        "js",
+    ]);
+    assert_eq!(
+        code, 1,
+        "engine must return a regular error: stdout={out} stderr={err}"
+    );
+    let result: serde_json::Value = serde_json::from_str(&out).expect("JSON error");
+    assert_eq!(result["error"]["code"], "SCRIPT_ERROR");
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("cyclic")
+    );
+}
+
+#[test]
+fn js_nonfinite_values_return_script_error() {
+    let (code, out, err) = pure(&["--json", "eval", "NaN", "--language", "js"]);
+    assert_eq!(code, 1, "stdout={out} stderr={err}");
+    let result: serde_json::Value = serde_json::from_str(&out).expect("JSON error");
+    assert_eq!(result["error"]["code"], "SCRIPT_ERROR");
+}
+
+#[test]
+fn run_json_has_summary_and_rejects_invalid_explicit_project() {
+    let (code, output, stderr) = pure(&["--json", "run", "--no-render", "--frames", "3"]);
+    assert_eq!(code, 0, "{stderr}");
+    let summary: serde_json::Value = serde_json::from_str(&output).expect("one JSON summary");
+    assert_eq!(summary["ok"], true);
+    assert_eq!(summary["frames"], 3);
+    let (code, _, _) = pure(&[
+        "--project",
+        "project-does-not-exist",
+        "run",
+        "--no-render",
+        "--frames",
+        "1",
+    ]);
+    assert_ne!(code, 0);
+}
+
+#[test]
+fn check_rejects_invalid_time_values() {
+    let dir = std::env::temp_dir().join(format!("pure-time-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["init", "game"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let project = dir.join("game");
+    let path = project.join("project.toml");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("fixed_delta = 0.016666666666666666", "fixed_delta = 0.0");
+    std::fs::write(&path, text).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["--json", "check"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn run_reports_missing_project_script() {
+    let dir = std::env::temp_dir().join(format!("pure-missing-script-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["init", "game"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let project = dir.join("game");
+    std::fs::remove_file(project.join("scripts/main.lua")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["--json", "run", "--no-render", "--frames", "3"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn lua_project_top_level_loop_times_out() {
+    use std::time::{Duration, Instant};
+    let dir = std::env::temp_dir().join(format!("pure-lua-load-timeout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_pure"))
+            .args(["init", "game"])
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let project = dir.join("game");
+    std::fs::write(project.join("scripts/main.lua"), "while true do end").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["--json", "run", "--no-render", "--frames", "2"])
+        .current_dir(&project)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while child.try_wait().unwrap().is_none() && started.elapsed() < Duration::from_secs(4) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if child.try_wait().unwrap().is_none() {
+        child.kill().unwrap();
+        let _ = child.wait();
+        panic!("Lua top-level loop did not time out");
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        !output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        result["script_errors"].to_string().contains("timeout"),
+        "{result}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn script_symlink_outside_project_is_rejected() {
+    use std::os::unix::fs::symlink;
+    let dir = std::env::temp_dir().join(format!("pure-script-boundary-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["init", "game"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let project = dir.join("game");
+    let outside = dir.join("outside.lua");
+    std::fs::write(&outside, "error('outside script executed')").unwrap();
+    symlink(&outside, project.join("scripts/outside.lua")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args([
+            "--json",
+            "call",
+            "script.load",
+            "--params",
+            r#"{"path":"scripts/outside.lua"}"#,
+        ])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["error"]["code"], "INVALID_PARAMS", "{result}");
+    symlink(&outside, project.join("tests/outside.lua")).unwrap();
+    for cmd in ["check", "test"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+            .args(["--json", cmd])
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "{cmd} silently skipped an escaping test link"
+        );
+    }
+    std::fs::remove_file(project.join("tests/outside.lua")).unwrap();
+    std::fs::remove_file(project.join("scripts/main.lua")).unwrap();
+    symlink(&outside, project.join("scripts/main.lua")).unwrap();
+    for cmd in ["check", "run"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pure"));
+        command.args(["--json", cmd]).current_dir(&project);
+        if cmd == "run" {
+            command.args(["--no-render", "--frames", "3"]);
+        }
+        let out = command.output().unwrap();
+        assert!(
+            !out.status.success(),
+            "{cmd}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(
+            !String::from_utf8_lossy(&out.stderr).contains("outside script executed"),
+            "outside code ran"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn check_rejects_invalid_script_syntax() {
+    let dir = std::env::temp_dir().join(format!("pure-syntax-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (lang, invalid) in [
+        ("lua", "function ("),
+        ("js", "const x = ;"),
+        ("ts", "const x: = 1;"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pure"))
+            .args(["init", lang, "--lang", lang])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let project = dir.join(lang);
+        std::fs::write(project.join(format!("scripts/main.{lang}")), invalid).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_pure"))
+            .args(["--json", "check"])
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "{lang}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn test_runs_requested_updates_and_fails_on_the_last_one() {
+    let dir = std::env::temp_dir().join(format!("pure-frames-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["init", "game", "--lang", "lua"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let project = dir.join("game");
+    std::fs::remove_dir_all(project.join("tests")).unwrap();
+    std::fs::write(project.join("scripts/main.lua"), "local n=0; engine.on('update',function() n=n+1; if n==3 then error('third-update') end end)").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["--json", "test", "--frames", "3"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("third-update"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn test_reports_incomplete_steps_when_script_resumes_early() {
+    let dir = std::env::temp_dir().join(format!("pure-test-resume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["init", "game"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let project = dir.join("game");
+    std::fs::remove_dir_all(project.join("tests")).unwrap();
+    let manifest = project.join("project.toml");
+    let source = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("grants = []", "grants = [\"engine.control\"]");
+    std::fs::write(manifest, source).unwrap();
+    std::fs::write(
+        project.join("scripts/main.lua"),
+        "engine.on('update',function() engine.app.resume() end)",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["--json", "test", "--frames", "5"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(result["cases"][0]["frames"].as_u64().unwrap() < 5);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn init_check_test_roundtrip() {
     let dir = std::env::temp_dir().join(format!("pure-cli-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -118,6 +450,73 @@ fn rpc_session_answers_in_order() {
 }
 
 #[test]
+fn rpc_eof_finishes_queued_requests_and_exits() {
+    use std::time::{Duration, Instant};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["run", "--no-render", "--rpc"])
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(
+        stdin,
+        "{{\"id\":1,\"method\":\"app.step\",\"params\":{{\"frames\":3}}}}"
+    )
+    .unwrap();
+    writeln!(stdin, "{{\"id\":2,\"method\":\"system.ping\"}}").unwrap();
+    drop(stdin);
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if child.try_wait().unwrap().is_none() {
+        child.kill().unwrap();
+        let _ = child.wait();
+        panic!("RPC did not exit on EOF");
+    }
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("\"id\":1") && stdout.contains("\"id\":2"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn rpc_parse_errors_follow_previous_pending_response() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["run", "--no-render", "--rpc"])
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(
+        stdin,
+        "{{\"id\":1,\"method\":\"app.step\",\"params\":{{\"frames\":3000}}}}"
+    )
+    .unwrap();
+    writeln!(stdin, "{{invalid").unwrap();
+    writeln!(stdin, "{{\"id\":2,\"method\":\"system.ping\"}}").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let rows: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 3, "{stdout}");
+    assert_eq!(rows[0]["id"], 1, "{stdout}");
+    assert_eq!(rows[1]["error"]["code"], -32700, "{stdout}");
+    assert_eq!(rows[2]["id"], 2, "{stdout}");
+}
+
+#[test]
 fn mcp_tools_list_and_call() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_pure"))
         .args(["mcp"])
@@ -145,6 +544,72 @@ fn mcp_tools_list_and_call() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("\"tools\""), "{stdout}");
     assert!(stdout.contains("world.spawn"), "{stdout}");
+}
+
+#[test]
+fn mcp_session_keeps_world_between_tool_calls() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["mcp", "--session"])
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, "{{\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"call\",\"arguments\":{{\"capability\":\"world.spawn\",\"params\":{{\"components\":{{\"Name\":\"persistent\"}}}}}}}}}}").unwrap();
+    writeln!(stdin, "{{\"id\":2,\"method\":\"tools/call\",\"params\":{{\"name\":\"query\",\"arguments\":{{\"name\":\"persistent\",\"components\":[\"Name\"]}}}}}}").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let lines: Vec<serde_json::Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let text = lines[1]["result"]["content"][0]["text"].as_str().unwrap();
+    let query: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(query["count"], 1, "{lines:?}");
+}
+
+#[test]
+fn mcp_session_quit_ends_process_after_response() {
+    use std::time::{Duration, Instant};
+    for code in [0, 7] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pure"))
+            .args(["mcp", "--session"])
+            .current_dir(std::env::temp_dir())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(stdin, "{{\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"call\",\"arguments\":{{\"capability\":\"app.quit\",\"params\":{{\"code\":{code}}}}}}}}}").unwrap();
+        stdin.flush().unwrap();
+        let started = Instant::now();
+        while child.try_wait().unwrap().is_none() && started.elapsed() < Duration::from_secs(4) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if child.try_wait().unwrap().is_none() {
+            child.kill().unwrap();
+            let _ = child.wait();
+            panic!("MCP session did not quit");
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(code));
+        let line: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(line["id"], 1);
+        assert!(
+            line["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("quitting")
+        );
+    }
 }
 
 #[test]
@@ -258,4 +723,30 @@ fn generated_dts_typechecks_example() {
         count >= 19,
         "expected >=19 type errors in bad.ts, got {count}:\n{err}"
     );
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    for dimension in ["2d", "3d"] {
+        let root = examples.join(format!("hello_{dimension}_ts"));
+        let output = Command::new("tsc")
+            .args([
+                "--strict",
+                "--noEmit",
+                "--target",
+                "ES2022",
+                "--module",
+                "ESNext",
+                "--moduleResolution",
+                "bundler",
+            ])
+            .arg(fix.join("pureengine.d.ts"))
+            .arg(root.join("scripts/main.ts"))
+            .arg(root.join("tests/game.ts"))
+            .output()
+            .expect("tsc template");
+        assert!(
+            output.status.success(),
+            "{dimension} template: {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

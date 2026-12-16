@@ -116,6 +116,78 @@ fn no_render_runs_fixed_frames_and_reports() {
 }
 
 #[test]
+fn step_response_contains_final_elapsed_time() {
+    let mut config = EngineConfig::no_render();
+    config.frames = Some(8);
+    config.rpc = true;
+    let mut engine = Engine::build(config, Hosts::default()).unwrap();
+    engine.push_request(request(1, "app.pause", json!({})));
+    engine.push_request(request(2, "app.step", json!({"frames":3,"dt":0.05})));
+    assert_eq!(engine.run(), 0);
+    let response = engine
+        .take_output()
+        .into_iter()
+        .map(|line| serde_json::from_str::<serde_json::Value>(&line).unwrap())
+        .find(|r| r["id"] == 2)
+        .unwrap();
+    let elapsed = response["result"]["elapsed_secs"].as_f64().unwrap();
+    assert!((elapsed - 0.15).abs() < 1e-6, "{response}");
+}
+
+#[test]
+fn unsupported_exit_screenshot_is_a_failure() {
+    let mut config = EngineConfig::no_render();
+    config.frames = Some(3);
+    config.screenshot_at_exit = Some(std::env::temp_dir().join("pure-no-render-shot.png"));
+    let mut engine = Engine::build(config, Hosts::default()).unwrap();
+    assert_ne!(
+        engine.run(),
+        0,
+        "an unsupported screenshot must fail the run"
+    );
+}
+
+#[test]
+fn relative_project_asset_root_is_absolute() {
+    let mut config = EngineConfig::no_render();
+    let mut project = project();
+    project.root = std::path::PathBuf::from("relative-game");
+    config.apply_project(&project);
+    assert!(
+        config.asset_root().is_absolute(),
+        "{:?}",
+        config.asset_root()
+    );
+}
+
+#[test]
+fn invalid_project_time_returns_error_instead_of_panicking() {
+    for (field, value) in [
+        ("fixed", 0.0),
+        ("fixed", 1e-30),
+        ("max", -1.0),
+        ("max", 1e300),
+        ("scale", f64::MAX),
+    ] {
+        let mut project = project();
+        match field {
+            "fixed" => project.config.time.fixed_delta = value,
+            "max" => project.config.time.max_delta = value,
+            _ => project.config.time.time_scale = value,
+        }
+        let mut config = EngineConfig::no_render();
+        config.apply_project(&project);
+        assert!(
+            Engine::build(config, Hosts::default()).is_err(),
+            "{field}={value}"
+        );
+    }
+    let mut config = EngineConfig::no_render();
+    config.fixed_dt = Some(-1.0);
+    assert!(Engine::build(config, Hosts::default()).is_err());
+}
+
+#[test]
 #[ignore = "needs a GPU: run with --ignored on a GPU machine"]
 fn headless_renders_2d_and_screenshots() {
     let dir = std::env::temp_dir().join("pureengine-headless-2d");

@@ -43,19 +43,7 @@ fn read_entry(ctx: &mut EngineCtx, relative: &str) -> Result<(String, String)> {
             "a project is required to load scripts by path (pass `source` instead)",
         )
     })?;
-    let candidate = Path::new(relative);
-    if candidate.is_absolute()
-        || candidate
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err(EngineError::param_error(
-            "path",
-            "script paths must be relative to the project directory",
-            None,
-        ));
-    }
-    let path = root.join(relative);
+    let path = crate::project::resolve_script_path(&root, Path::new(relative))?;
     let text =
         std::fs::read_to_string(&path).map_err(|err| EngineError::io(path.display(), &err))?;
     Ok((relative.replace('\\', "/"), text))

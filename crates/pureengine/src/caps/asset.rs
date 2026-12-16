@@ -410,7 +410,23 @@ fn dimension(value: Option<f64>, fallback: f64, field: &str) -> Result<f32> {
     Ok(value.min(1e6) as f32)
 }
 
-fn create_mesh(ctx: &mut EngineCtx, params: CreateMeshParams) -> Result<Value> {
+#[derive(Debug, Serialize, JsonSchema)]
+struct CreatedMesh {
+    #[serde(rename = "ref")]
+    reference: String,
+    shape: String,
+    vertices: usize,
+    indices: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct CreatedMaterial {
+    #[serde(rename = "ref")]
+    reference: String,
+    asset_type: &'static str,
+}
+
+fn create_mesh(ctx: &mut EngineCtx, params: CreateMeshParams) -> Result<CreatedMesh> {
     let size = dimension(params.size, 1.0, "size")?;
     let radius = dimension(params.radius, 0.5, "radius")?;
     let half_width = dimension(params.half_width, 0.5, "half_width")?;
@@ -452,7 +468,12 @@ fn create_mesh(ctx: &mut EngineCtx, params: CreateMeshParams) -> Result<Value> {
     let vertices = mesh.count_vertices();
     let indices = mesh.indices().map(|indices| indices.len()).unwrap_or(0);
     let reference = register_asset(ctx, "mesh", mesh);
-    Ok(json!({ "ref": reference, "shape": params.shape, "vertices": vertices, "indices": indices }))
+    Ok(CreatedMesh {
+        reference,
+        shape: params.shape,
+        vertices,
+        indices,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -501,7 +522,10 @@ pub struct CreateMaterial2dParams {
     pub texture: Option<String>,
 }
 
-fn create_material_2d(ctx: &mut EngineCtx, params: CreateMaterial2dParams) -> Result<Value> {
+fn create_material_2d(
+    ctx: &mut EngineCtx,
+    params: CreateMaterial2dParams,
+) -> Result<CreatedMaterial> {
     let types = types(ctx.world());
     let mut json = json!({});
     if let Some(color) = &params.color {
@@ -512,7 +536,10 @@ fn create_material_2d(ctx: &mut EngineCtx, params: CreateMaterial2dParams) -> Re
     }
     let material: ColorMaterial = components::build_typed(ctx.world(), &types, &json, "fields")?;
     let reference = register_asset(ctx, "material2d", material);
-    Ok(json!({ "ref": reference, "asset_type": "ColorMaterial" }))
+    Ok(CreatedMaterial {
+        reference,
+        asset_type: "ColorMaterial",
+    })
 }
 
 /// The fields are `StandardMaterial`'s own: `base_color`, `emissive`, `metallic`,
@@ -529,13 +556,19 @@ pub struct CreateMaterial3dParams {
     pub fields: BTreeMap<String, Value>,
 }
 
-fn create_material_3d(ctx: &mut EngineCtx, params: CreateMaterial3dParams) -> Result<Value> {
+fn create_material_3d(
+    ctx: &mut EngineCtx,
+    params: CreateMaterial3dParams,
+) -> Result<CreatedMaterial> {
     let types = types(ctx.world());
     let fields = Value::Object(params.fields.into_iter().collect());
     let material: StandardMaterial =
         components::build_typed(ctx.world(), &types, &fields, "fields")?;
     let reference = register_asset(ctx, "material", material);
-    Ok(json!({ "ref": reference, "asset_type": "StandardMaterial" }))
+    Ok(CreatedMaterial {
+        reference,
+        asset_type: "StandardMaterial",
+    })
 }
 
 pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
@@ -580,7 +613,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(load);
 
     registry
-        .capability::<CreateMeshParams, Value>("asset.create_mesh", "Make a primitive mesh and get its `runtime:` key")
+        .capability::<CreateMeshParams, CreatedMesh>("asset.create_mesh", "Make a primitive mesh and get its `runtime:` key")
         .description("Use the key as the `Mesh3d` / `Mesh2d` component. Scale and position come from `Transform`.")
         .example("a unit cube", json!({ "shape": "cube" }))
         .example("a ball", json!({ "shape": "sphere", "radius": 0.5 }))
@@ -595,14 +628,14 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(create_texture);
 
     registry
-        .capability::<CreateMaterial2dParams, Value>(
+        .capability::<CreateMaterial2dParams, CreatedMaterial>(
             "asset.create_material_2d",
             "Make a 2D material (color, optional texture)",
         )
         .handler(create_material_2d);
 
     registry
-        .capability::<CreateMaterial3dParams, Value>("asset.create_material_3d", "Make a PBR material from `StandardMaterial` fields")
+        .capability::<CreateMaterial3dParams, CreatedMaterial>("asset.create_material_3d", "Make a PBR material from `StandardMaterial` fields")
         .description("Fields are `StandardMaterial`'s own, passed FLAT (no wrapping `fields` object): `registry.describe { \"name\": \"StandardMaterial\" }` lists them; unknown fields are rejected with suggestions. The key goes into `MeshMaterial3d<StandardMaterial>`.")
         .example("matte red", json!({ "base_color": "#ff0000", "perceptual_roughness": 0.9 }))
         .handler(create_material_3d);

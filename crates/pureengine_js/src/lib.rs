@@ -15,14 +15,14 @@
 use std::{
     collections::BTreeMap,
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use pure_spec::{EngineError, ErrorCode, Value as JsonValue};
 use rquickjs::{
-    Context, Ctx, Error as JsError, Object, Runtime, Value as JsValue,
-    function::{Function, Rest},
+    Array, Context, Ctx, Error as JsError, Object, Runtime, Value as JsValue,
+    function::{Function, Opt, Rest},
     loader::{ImportAttributes, Loader, Resolver},
     module::{Declared, Module},
 };
@@ -40,6 +40,7 @@ struct LoadedScript {
     #[allow(dead_code)]
     runtime: Runtime,
     context: Context,
+    deadline: Arc<Mutex<Instant>>,
     hooks: Vec<String>,
     source: String,
     load_ms: u64,
@@ -89,13 +90,20 @@ impl JsHost {
         &self,
         timeout_ms: u64,
         sources: BTreeMap<String, String>,
-    ) -> Result<(Runtime, Context), EngineError> {
+    ) -> Result<(Runtime, Context, Arc<Mutex<Instant>>), EngineError> {
         let runtime = Runtime::new()
             .map_err(|e| EngineError::internal(format!("cannot create JS runtime: {e}")))?;
         runtime.set_memory_limit((self.memory_mb as usize) * 1024 * 1024);
         runtime.set_max_stack_size(1024 * 1024);
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
+        let deadline = Arc::new(Mutex::new(
+            Instant::now() + Duration::from_millis(timeout_ms),
+        ));
+        let interrupt_deadline = deadline.clone();
+        runtime.set_interrupt_handler(Some(Box::new(move || {
+            interrupt_deadline
+                .lock()
+                .map_or(true, |deadline| Instant::now() > *deadline)
+        })));
         runtime.set_loader(
             PureResolver,
             PureLoader {
@@ -104,7 +112,7 @@ impl JsHost {
         );
         let context = Context::full(&runtime)
             .map_err(|e| EngineError::internal(format!("cannot create JS context: {e}")))?;
-        Ok((runtime, context))
+        Ok((runtime, context, deadline))
     }
 }
 
@@ -124,10 +132,11 @@ impl ScriptHost for JsHost {
         let js_source = transpile(source, id)?;
         let mut sources = BTreeMap::new();
         sources.insert(id.to_string(), js_source.clone());
-        let (runtime, context) = self.make_runtime(self.timeout_ms, sources)?;
+        let (runtime, context, deadline) = self.make_runtime(self.timeout_ms, sources)?;
         let mut load_error: Option<String> = None;
         let load_result: Result<(), EngineError> = context.with(|ctx| {
-            install_engine(&ctx, origin.clone())?;
+            install_engine(&ctx, origin.clone(), deadline.clone(), self.timeout_ms)?;
+            reset_deadline(&deadline, self.timeout_ms);
             match Module::evaluate(ctx.clone(), id, js_source) {
                 Ok(promise) => {
                     // Drive pending jobs so top-level code and promise rejections surface synchronously.
@@ -152,12 +161,14 @@ impl ScriptHost for JsHost {
             };
             self.report(ctx, id, failure);
         }
+        reset_deadline(&deadline, self.timeout_ms);
         let hooks = read_hooks(&context);
         let load_ms = started.elapsed().as_millis() as u64;
         let script = LoadedScript {
             id: id.to_string(),
             runtime,
             context,
+            deadline,
             hooks,
             source: source.to_string(),
             load_ms,
@@ -189,10 +200,11 @@ impl ScriptHost for JsHost {
         let language = Language::from_path(Path::new(name)).unwrap_or(Language::Js);
         let js_source = transpile(code, name)?;
         let _ = language;
-        let (runtime, context) = self.make_runtime(self.timeout_ms, BTreeMap::new())?;
+        let (runtime, context, deadline) = self.make_runtime(self.timeout_ms, BTreeMap::new())?;
         let _ = runtime;
         let result = context.with(|ctx| {
-            install_engine(&ctx, origin)?;
+            install_engine(&ctx, origin, deadline.clone(), self.timeout_ms)?;
+            reset_deadline(&deadline, self.timeout_ms);
             let value: JsValue = ctx
                 .eval(js_source.as_str())
                 .map_err(|e| js_engine_err(&ctx, &e))?;
@@ -232,21 +244,29 @@ impl ScriptHost for JsHost {
         event: &str,
         payload: JsonValue,
     ) -> Result<(), EngineError> {
-        let (context, has_error) = match self.scripts.get(id) {
-            Some(s) => (s.context.clone(), s.error.is_some()),
+        let (context, deadline, has_error) = match self.scripts.get(id) {
+            Some(s) => (s.context.clone(), s.deadline.clone(), s.error.is_some()),
             None => return Err(EngineError::not_found("script", id)),
         };
         if has_error {
             return Ok(());
         }
+        reset_deadline(&deadline, self.timeout_ms);
         let failures = context.with(|ctx| {
             let payload_value = json_to_js(&ctx, &payload);
             let dispatch: Function = match ctx.globals().get("__pure_dispatch") {
                 Ok(f) => f,
                 Err(_) => return Vec::new(),
             };
-            let _call: Result<JsValue<'_>, JsError> = dispatch.call((event, payload_value));
-            take_failures(&ctx)
+            let call: Result<JsValue<'_>, JsError> = dispatch.call((event, payload_value));
+            let mut failures = take_failures(&ctx);
+            if let Err(err) = call {
+                failures.push(ScriptFailure {
+                    message: js_error_message(&ctx, &err),
+                    ..Default::default()
+                });
+            }
+            failures
         });
         for mut f in failures {
             if f.event.is_empty() {
@@ -299,7 +319,18 @@ fn take_failures(ctx: &Ctx<'_>) -> Vec<ScriptFailure> {
     out
 }
 
-fn install_engine<'js>(ctx: &Ctx<'js>, origin: Origin) -> Result<(), EngineError> {
+fn reset_deadline(deadline: &Mutex<Instant>, timeout_ms: u64) {
+    if let Ok(mut deadline) = deadline.lock() {
+        *deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    }
+}
+
+fn install_engine<'js>(
+    ctx: &Ctx<'js>,
+    origin: Origin,
+    deadline: Arc<Mutex<Instant>>,
+    timeout_ms: u64,
+) -> Result<(), EngineError> {
     let globals = ctx.globals();
     let je_ctx = ctx.clone();
     let je = move |e: JsError| js_engine_err(&je_ctx, &e);
@@ -307,8 +338,17 @@ fn install_engine<'js>(ctx: &Ctx<'js>, origin: Origin) -> Result<(), EngineError
     let origin_call = origin.clone();
     let call_fn = Function::new(
         ctx.clone(),
-        move |c: Ctx<'js>, name: String, params: JsValue<'js>| -> Result<JsValue<'js>, JsError> {
-            let params = js_value_to_json(&params).unwrap_or(JsonValue::Null);
+        move |c: Ctx<'js>,
+              name: String,
+              params: Opt<JsValue<'js>>|
+              -> Result<JsValue<'js>, JsError> {
+            let params = params
+                .0
+                .as_ref()
+                .map(js_value_to_json)
+                .transpose()
+                .map_err(|e| map_err(&c, e))?
+                .unwrap_or(json!({}));
             let result =
                 bridge::call_as(origin_call.clone(), &name, params).map_err(|e| map_err(&c, e))?;
             Ok(json_to_js(&c, &result))
@@ -393,12 +433,25 @@ fn install_engine<'js>(ctx: &Ctx<'js>, origin: Origin) -> Result<(), EngineError
         for short in shorts {
             let full = format!("{group}.{short}");
             let origin_fn = origin.clone();
-            let f = Function::new(ctx.clone(), move |c: Ctx<'js>, params: JsValue<'js>| {
-                let params = js_value_to_json(&params).unwrap_or(JsonValue::Null);
-                let result = bridge::call_as(origin_fn.clone(), &full, params)
-                    .map_err(|e| map_err(&c, e))?;
-                wrap_result(&c, &result)
-            })
+            let f = Function::new(
+                ctx.clone(),
+                move |c: Ctx<'js>, params: Opt<JsValue<'js>>| {
+                    let params = params
+                        .0
+                        .as_ref()
+                        .map(js_value_to_json)
+                        .transpose()
+                        .map_err(|e| map_err(&c, e))?
+                        .unwrap_or(json!({}));
+                    let result = bridge::call_as(origin_fn.clone(), &full, params)
+                        .map_err(|e| map_err(&c, e))?;
+                    if full == "world.spawn" {
+                        wrap_result(&c, &result)
+                    } else {
+                        Ok(json_to_js(&c, &result))
+                    }
+                },
+            )
             .map_err(&je)?;
             table.set(short.as_str(), f).map_err(&je)?;
         }
@@ -422,6 +475,7 @@ fn install_engine<'js>(ctx: &Ctx<'js>, origin: Origin) -> Result<(), EngineError
                         Ok(f) => f,
                         Err(_) => continue,
                     };
+                    reset_deadline(&deadline, timeout_ms);
                     if let Err(e) = f.call::<_, JsValue>((payload.clone(),)) {
                         let cur: u32 = failures.get("length").unwrap_or(0);
                         let _ = failures.set(cur, js_error_message(&c, &e));
@@ -462,7 +516,7 @@ fn wrap_result<'js>(ctx: &Ctx<'js>, result: &JsonValue) -> Result<JsValue<'js>, 
         obj.set("get", get_fn)?;
         let set_id = entity.to_string();
         let set_fn = Function::new(ctx.clone(), move |c: Ctx<'js>, params: JsValue<'js>| {
-            let params = js_value_to_json(&params).unwrap_or(JsonValue::Null);
+            let params = js_value_to_json(&params).map_err(|e| map_err(&c, e))?;
             bridge::call(
                 "world.set",
                 json!({ "entity": set_id, "components": params }),
@@ -488,13 +542,13 @@ fn wrap_result<'js>(ctx: &Ctx<'js>, result: &JsonValue) -> Result<JsValue<'js>, 
 
 fn json_to_js<'js>(ctx: &Ctx<'js>, value: &JsonValue) -> JsValue<'js> {
     match value {
-        JsonValue::Null => JsValue::new_undefined(ctx.clone()),
+        JsonValue::Null => JsValue::new_null(ctx.clone()),
         JsonValue::Bool(b) => JsValue::new_bool(ctx.clone(), *b),
         JsonValue::Number(n) => {
             if let Some(i) = n.as_i64() {
-                JsValue::new_int(ctx.clone(), i as i32)
+                JsValue::new_number(ctx.clone(), i as f64)
             } else if let Some(u) = n.as_u64() {
-                JsValue::new_int(ctx.clone(), u as i32)
+                JsValue::new_number(ctx.clone(), u as f64)
             } else {
                 JsValue::new_float(ctx.clone(), n.as_f64().unwrap_or(0.0))
             }
@@ -504,11 +558,10 @@ fn json_to_js<'js>(ctx: &Ctx<'js>, value: &JsonValue) -> JsValue<'js> {
             Err(_) => JsValue::new_undefined(ctx.clone()),
         },
         JsonValue::Array(items) => {
-            let arr = Object::new(ctx.clone()).expect("array object");
+            let arr = Array::new(ctx.clone()).expect("array object");
             for (i, item) in items.iter().enumerate() {
-                let _ = arr.set(i as u32, json_to_js(ctx, item));
+                let _ = arr.set(i, json_to_js(ctx, item));
             }
-            let _ = arr.set("length", items.len() as u32);
             arr.into()
         }
         JsonValue::Object(map) => {
@@ -521,55 +574,94 @@ fn json_to_js<'js>(ctx: &Ctx<'js>, value: &JsonValue) -> JsValue<'js> {
     }
 }
 
-fn js_value_to_json(value: &JsValue<'_>) -> Result<JsonValue, EngineError> {
-    if value.is_undefined() || value.is_null() {
-        return Ok(JsonValue::Null);
-    }
-    if let Some(b) = value.as_bool() {
-        return Ok(JsonValue::Bool(b));
-    }
-    if let Some(i) = value.as_int() {
-        return Ok(json!(i));
-    }
-    if let Some(f) = value.as_float() {
-        return Ok(json!(f));
-    }
-    if let Some(s) = value.as_string() {
-        return Ok(JsonValue::String(s.to_string().unwrap_or_default()));
-    }
-    if value.is_big_int() {
-        return Err(EngineError::internal("bigint params are not supported"));
-    }
-    // Objects (including arrays represented as objects with length + numeric keys).
-    let obj: Object<'_> = match value.clone().into_object() {
-        Some(o) => o,
-        None => return Err(EngineError::internal("unsupported JS value in params")),
-    };
-    let len: u32 = obj.get("length").unwrap_or(0);
-    let has_index0 = obj.get::<u32, JsValue<'_>>(0).is_ok();
-    if len > 0 && has_index0 {
-        let mut items = Vec::new();
-        for i in 0..len {
-            let item: JsValue = obj
-                .get(i)
-                .map_err(|e| EngineError::internal(format!("array access: {e}")))?;
-            items.push(js_value_to_json(&item)?);
+fn js_value_to_json<'js>(value: &JsValue<'js>) -> Result<JsonValue, EngineError> {
+    fn convert<'js>(
+        value: &JsValue<'js>,
+        ancestors: &mut Vec<JsValue<'js>>,
+    ) -> Result<JsonValue, EngineError> {
+        if value.is_undefined() || value.is_null() {
+            return Ok(JsonValue::Null);
         }
-        return Ok(JsonValue::Array(items));
-    }
-    let mut map = JsonMap::new();
-    if let Ok(keys) = obj.keys().collect::<Result<Vec<String>, _>>() {
-        for key in keys {
-            if key == "length" {
-                continue;
+        if let Some(b) = value.as_bool() {
+            return Ok(JsonValue::Bool(b));
+        }
+        if let Some(i) = value.as_int() {
+            return Ok(json!(i));
+        }
+        if let Some(f) = value.as_float() {
+            return serde_json::Number::from_f64(f)
+                .map(JsonValue::Number)
+                .ok_or_else(|| {
+                    EngineError::new(
+                        ErrorCode::ScriptError,
+                        "non-finite numbers cannot be converted to JSON",
+                    )
+                });
+        }
+        if let Some(s) = value.as_string() {
+            return Ok(JsonValue::String(s.to_string().unwrap_or_default()));
+        }
+        if value.is_big_int() || value.is_function() {
+            return Err(EngineError::new(
+                ErrorCode::ScriptError,
+                "functions and bigint values cannot be converted to JSON",
+            ));
+        }
+        if ancestors.len() >= 128 {
+            return Err(EngineError::new(
+                ErrorCode::ScriptError,
+                "JSON value nesting exceeds 128 levels",
+            ));
+        }
+        if ancestors.contains(value) {
+            return Err(EngineError::new(
+                ErrorCode::ScriptError,
+                "cyclic values cannot be converted to JSON",
+            ));
+        }
+        let obj: Object<'_> = match value.clone().into_object() {
+            Some(o) => o,
+            None => {
+                return Err(EngineError::new(
+                    ErrorCode::ScriptError,
+                    "unsupported JS value in JSON",
+                ));
             }
-            let v: JsValue = obj
-                .get(key.as_str())
-                .map_err(|e| EngineError::internal(format!("field access: {e}")))?;
-            map.insert(key, js_value_to_json(&v)?);
-        }
+        };
+        ancestors.push(value.clone());
+        let converted = (|| {
+            if value.is_array() {
+                let len: u32 = obj.get("length").map_err(|e| {
+                    EngineError::new(ErrorCode::ScriptError, format!("array length: {e}"))
+                })?;
+                let mut items = Vec::new();
+                for i in 0..len {
+                    let item: JsValue = obj.get(i).map_err(|e| {
+                        EngineError::new(ErrorCode::ScriptError, format!("array access: {e}"))
+                    })?;
+                    items.push(convert(&item, ancestors)?);
+                }
+                return Ok(JsonValue::Array(items));
+            }
+            let mut map = JsonMap::new();
+            let keys = obj
+                .keys()
+                .collect::<Result<Vec<String>, _>>()
+                .map_err(|e| {
+                    EngineError::new(ErrorCode::ScriptError, format!("object keys: {e}"))
+                })?;
+            for key in keys {
+                let v: JsValue = obj.get(key.as_str()).map_err(|e| {
+                    EngineError::new(ErrorCode::ScriptError, format!("field access: {e}"))
+                })?;
+                map.insert(key, convert(&v, ancestors)?);
+            }
+            Ok(JsonValue::Object(map))
+        })();
+        ancestors.pop();
+        converted
     }
-    Ok(JsonValue::Object(map))
+    convert(value, &mut Vec::new())
 }
 
 fn js_display(value: &JsValue<'_>) -> String {
@@ -598,6 +690,12 @@ fn js_error_message(ctx: &Ctx<'_>, e: &JsError) -> String {
     match e {
         JsError::Exception => {
             let v = ctx.catch();
+            if v.is_null() || v.is_undefined() {
+                return format!(
+                    "{} (the exception has no details; memory allocation may have failed)",
+                    js_display(&v)
+                );
+            }
             if let Some(s) = v.as_string() {
                 return s.to_string().unwrap_or_else(|_| "unknown JS error".into());
             }

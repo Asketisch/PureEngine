@@ -9,6 +9,7 @@
 pub mod app;
 pub mod asset;
 pub mod audio;
+pub mod collision;
 pub(crate) mod components;
 pub mod input;
 pub mod log;
@@ -18,6 +19,7 @@ pub mod scene;
 pub mod script;
 pub mod system;
 pub mod time;
+pub mod ui;
 pub mod world;
 
 use std::sync::Arc;
@@ -52,6 +54,8 @@ pub fn build_registry() -> CapabilityRegistry {
     scene::register(&mut registry);
     input::register(&mut registry);
     audio::register(&mut registry);
+    collision::register(&mut registry);
+    ui::register(&mut registry);
     script::register(&mut registry);
     registry
 }
@@ -648,5 +652,151 @@ mod behavior_tests {
             !escape.exists(),
             "no file may be written outside the project root"
         );
+    }
+}
+
+#[cfg(test)]
+mod collision_tests {
+    use super::TestCtx;
+    use pure_spec::json;
+
+    #[test]
+    fn overlap_detects_current_transforms() {
+        let mut ctx = TestCtx::new();
+        let a = ctx.call("world.spawn", json!({"components":{"Transform":{"translation":[0,0,0]},"PureCollider2d":{"size":[2,2]}}})).unwrap();
+        let b = ctx.call("world.spawn", json!({"components":{"Transform":{"translation":[1,0,0]},"PureCollider2d":{"size":[2,2]}}})).unwrap();
+        let hit = ctx
+            .call("collision.overlap_2d", json!({"entity":a["entity"]}))
+            .unwrap();
+        assert_eq!(hit["count"], 1);
+        assert_eq!(hit["entities"][0], b["entity"]);
+        ctx.call(
+            "world.set",
+            json!({"entity":b["entity"],"components":{"Transform":{"translation":[9,0,0]}}}),
+        )
+        .unwrap();
+        assert_eq!(
+            ctx.call("collision.overlap_2d", json!({"entity":a["entity"]}))
+                .unwrap()["count"],
+            0
+        );
+    }
+
+    #[test]
+    fn ui_button_click_queues_event() {
+        let mut ctx = TestCtx::new();
+        let button = ctx
+            .call(
+                "ui.button",
+                json!({"text":"Reset", "position":[10,10], "size":[100,40]}),
+            )
+            .unwrap();
+        ctx.call("ui.click", json!({"entity":button["entity"]}))
+            .unwrap();
+        let events = ctx
+            .with(|ctx, _| {
+                ctx.world()
+                    .resource::<crate::events::EventQueue>()
+                    .0
+                    .clone()
+            })
+            .unwrap();
+        assert!(
+            events.iter().any(
+                |(event, payload)| event == "ui_click" && payload["entity"] == button["entity"]
+            ),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn overlap_uses_current_parent_transforms_and_filters() {
+        let mut ctx = TestCtx::new();
+        let a = ctx
+            .call(
+                "world.spawn",
+                json!({"components":{"Transform":{},"PureCollider2d":{"size":[2,2]}}}),
+            )
+            .unwrap();
+        let parent = ctx
+            .call(
+                "world.spawn",
+                json!({"components":{"Transform":{"translation":[10,0,0]}}}),
+            )
+            .unwrap();
+        let child = ctx.call("world.spawn", json!({"parent":parent["entity"],"components":{"Transform":{"translation":[1,0,0]},"PureCollider2d":{"size":[2,2]},"Health":{"value":true}}})).unwrap();
+        let query = json!({"entity":a["entity"],"with":["Health"]});
+        assert_eq!(
+            ctx.call("collision.overlap_2d", query.clone()).unwrap()["count"],
+            0
+        );
+        ctx.call(
+            "world.set",
+            json!({"entity":parent["entity"],"components":{"Transform":{"translation":[0,0,0]}}}),
+        )
+        .unwrap();
+        let result = ctx.call("collision.overlap_2d", query).unwrap();
+        assert_eq!(result["entities"][0], child["entity"]);
+        assert_eq!(
+            ctx.call(
+                "collision.overlap_2d",
+                json!({"entity":a["entity"],"without":["Health"]})
+            )
+            .unwrap()["count"],
+            0
+        );
+        ctx.call(
+            "world.set",
+            json!({"entity":child["entity"],"components":{"PureCollider2d":{"size":[0,1]}}}),
+        )
+        .unwrap();
+        assert!(
+            ctx.call("collision.overlap_2d", json!({"entity":a["entity"]}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn headless_ui_uses_single_camera_by_default() {
+        let mut ctx = TestCtx::new();
+        ctx.with(|ctx, _| ctx.session().mode = crate::engine::Mode::Headless)
+            .unwrap();
+        let camera = ctx
+            .call("world.spawn", json!({"components":{"Camera2d":{}}}))
+            .unwrap();
+        let label = ctx
+            .call("ui.label", json!({"text":"score","position":[0,0]}))
+            .unwrap();
+        ctx.with(|ctx, _| {
+            let entity = crate::entity_id::resolve(ctx.world(), &label["entity"]).unwrap();
+            let target = ctx
+                .world()
+                .get::<bevy::ui::UiTargetCamera>(entity)
+                .expect("UI target");
+            assert_eq!(crate::entity_id::encode(target.entity()), camera["entity"]);
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn step_rejects_zero_duration_with_parameter_error() {
+        let mut ctx = TestCtx::new();
+        let error = ctx
+            .call("app.step", json!({"frames":1,"dt":0.0}))
+            .unwrap_err();
+        assert_eq!(error.code, pure_spec::ErrorCode::InvalidParams);
+    }
+
+    #[test]
+    fn tiny_time_durations_use_defaults_without_panicking() {
+        let mut ctx = TestCtx::new();
+        let fixed = ctx
+            .call("time.set_fixed_delta", json!({"secs":1e-30}))
+            .unwrap();
+        assert!((fixed["fixed_delta"].as_f64().unwrap() - 1.0 / 60.0).abs() < 1e-9);
+        let max = ctx
+            .call("time.set_max_delta", json!({"secs":1e-30}))
+            .unwrap();
+        assert_eq!(max["max_delta"], 0.25);
     }
 }

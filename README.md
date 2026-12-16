@@ -215,7 +215,7 @@ Lua / TS 里的 `Velocity`、`Health` 背后没有 Rust 类型。约定是：**�
 
 ### 5.1 能力分组
 
-状态（2026-12-15 实测）：✅ 全部 12 组 76 个能力已注册并有行为/契约测试覆盖（见 §10–§11）。逐项参数、默认值、错误和模式行为见 [docs/technical/capability-spec.md](docs/technical/capability-spec.md)。
+状态：原有 12 组 76 个能力已验证。本轮新增 collision 和 ui 两组，当前验证结果见 [docs/status.md](docs/status.md)。逐项参数、默认值、错误和模式行为见 [docs/technical/capability-spec.md](docs/technical/capability-spec.md)。
 
 | 组 | 能力 | 作用 | 状态 |
 |---|---|---|---|
@@ -231,6 +231,8 @@ Lua / TS 里的 `Velocity`、`Health` 背后没有 Rust 类型。约定是：**�
 | `input` | `state` `key` `key_codes` `mouse_move` `mouse_button` `mouse_wheel` `release_all` | 注入与观察输入（Agent 驱动的测试） | ✅ |
 | `audio` | `play` `stop` `pause` `resume` `set_volume` `list` | 播放控制 | ✅ |
 | `script` | `load` `unload` `reload` `list` `eval` `errors` `clear_errors` `events` | 脚本生命周期、求值、错误、可订阅事件清单 | ✅ |
+| `collision` | `overlap_2d` | 根据组件和 Transform 查询二维矩形重叠 | 本轮新增 |
+| `ui` | `label` `button` `click` | 创建文本和按钮、激活按钮 | 本轮新增 |
 
 ### 5.2 JSON-RPC 协议
 
@@ -328,7 +330,7 @@ engine.on("update", ({ dt }) => { /* … */ });
 | `pure init <name> --lang lua\|js\|ts --dim 2d\|3d` | 生成项目与 `AGENTS.md` |
 | `pure check` | 校验清单、脚本语法、TS 类型剥离、权限标签；不启动渲染器 |
 | `pure run [--headless \| --no-render] [--frames N] [--fixed-dt S] [--screenshot P] [--rpc]` | 运行；结束输出 JSON 摘要，脚本出错时退出码非 0 |
-| `pure test` | 跑项目里的测试脚本 |
+| `pure test` | 独立运行 `tests/` 中的脚本，或执行项目多帧冒烟 |
 | `pure call <capability> [--params JSON] [--no-render]` | 一次性调用，打印结果 |
 | `pure eval <code> [--language lua\|js\|ts]` | 求值一段脚本 |
 | `pure types [--out pureengine.d.ts]` | 从注册表生成 TS 声明与 Lua 注解 |
@@ -497,9 +499,9 @@ PureEngine/
 | **M3 CLI 与协议** | `pure` 全部子命令；JSON-RPC 会话 | `pure init/check/run/call/eval/test` 与 stdio RPC 会话均有端到端冒烟；paused/step/screenshot 由帧循环集成测试覆盖 | ✅ |
 | **M4 MCP 与代码生成** | MCP 服务器；从注册表生成 TS 声明、Lua 注解、`api.json`、`llms.txt` | `pure types` 生成四件产物；MCP `initialize/tools/list/tools/call` 有集成测试。注：`.d.ts` 已达字段级精度（命名接口/必填/枚举/结果类型），经 tsc 正反例校验；关键组件字段已类型化（见 §11 已知差距的剩余边界） | ✅ |
 | **M5 示例与文档** | 每种语言的 2D / 3D 模板；README / AGENTS.md / 决策记录；CI | 六示例（2D/3D × Lua/JS/TS）`check`+`test` 全过；GitHub Actions 三平台矩阵已配置（ubuntu/macos/windows；Windows 腿未实跑，见 §11） | ✅ |
-| **M6 扩展** | 物理（avian）、UI / 音频便捷能力、WebSocket 传输、打包导出 | 另行规划 | ⬜ |
+| **M6 扩展** | 二维重叠查询、UI 便捷能力、后续物理、WebSocket 与导出 | 碰撞查询与 UI 本轮新增，其他项目另行规划 | 进行中 |
 
-> M0–M5 已落地并验证（见第 11 节实测命令）；M6 为后续扩展。gpu headless 截图集成测试需在 GPU 机器上以 `--ignored` 运行。
+> M0–M5 已落地并验证（见第 11 节实测命令）；M6 的碰撞查询和 UI 已开始，其余扩展留待规划。gpu headless 截图集成测试需在 GPU 机器上以 `--ignored` 运行。
 
 ---
 
@@ -526,10 +528,10 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
   cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings  # 通过
 ```
 
-- **能力面**：76 个 Capability（`pure caps`），经 `system.capabilities` / JSON-RPC / MCP / 脚本 `engine` 对象四前端同源。
+- **能力面**：80 个 Capability（`pure caps`），经 `system.capabilities` / JSON-RPC / MCP / 脚本 `engine` 对象四前端同源。
 - **脚本**：Lua（mlua 5.4，子集库+最小 `os`）与 JS/TS（QuickJS + oxc 类型剥离）各独立 VM；超时中断、错误折叠、沙箱拒绝裸导入均有测试。
 - **CLI**：`pure caps/describe/schema/guide/init/check/run/call/eval/test/types/mcp` 全部可用；`pure run --rpc` 为 stdio JSON-RPC 会话。
-- **示例**：`examples/hello_{2d,3d}_{lua,js,ts}` 六个，`pure check` + `pure test` 全过（3D 示例的 init 只用 Transform+脚本组件以便 no-render 测试；Mesh3d 需 headless/windowed）。
+- **示例**：`examples/hello_{2d,3d}_{lua,js,ts}` 六个，`pure check` + `pure test` 全过（示例包含相机、程序化立方体、UI 和玩法测试）。
 
 **本轮补强（像素主色断言，2026-12-15 实测过程）**
 

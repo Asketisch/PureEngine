@@ -258,12 +258,18 @@ fn step(ctx: &mut EngineCtx, params: StepParams) -> Result<Value> {
     }
     let frames = params.frames.clamp(1, 10_000);
     if let Some(dt) = params.dt {
-        let dt = dt.clamp(0.0, 10.0);
+        let dt = dt.min(10.0);
+        let duration = std::time::Duration::try_from_secs_f64(dt)
+            .ok()
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| {
+                EngineError::param_error("dt", "must be a positive, finite duration", None)
+            })?;
         if let Some(mut fixed) = ctx
             .world()
             .get_resource_mut::<bevy::time::Time<bevy::time::Fixed>>()
         {
-            fixed.set_timestep(std::time::Duration::from_secs_f64(dt));
+            fixed.set_timestep(duration);
         }
     }
     let id = ctx.session().current_request.clone();

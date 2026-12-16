@@ -35,6 +35,16 @@ use pureengine::{
     script::{ScriptFailure, ScriptHost, ScriptInfo, ScriptStatus},
 };
 
+/// Compile a Lua chunk without executing its top-level code.
+pub fn check_syntax(source: &str, name: &str) -> Result<(), String> {
+    Lua::new()
+        .load(source)
+        .set_name(name)
+        .into_function()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// One loaded Lua script: its VM plus the Lua-side handler table.
 struct LoadedScript {
     id: String,
@@ -143,18 +153,14 @@ impl ScriptHost for LuaHost {
         install_engine(&lua, origin.clone(), self.timeout_ms)?;
         let chunk = lua.load(source).set_name(id);
         let mut failure: Option<ScriptFailure> = None;
-        match chunk.exec() {
+        let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
+        match self.run_guarded(&lua, deadline, || chunk.exec()) {
             Ok(()) => {}
-            Err(err) => {
-                let (line, column, source_line, message) = lua_error_context(source, &err);
-                failure = Some(ScriptFailure {
-                    event: "load".to_string(),
-                    message,
-                    line,
-                    column,
-                    source_line,
-                    fatal: true,
-                });
+            Err(mut err) => {
+                err.event = "load".to_string();
+                err.fatal = true;
+                refine_failure(source, &mut err);
+                failure = Some(err);
             }
         }
         let load_ms = started.elapsed().as_millis() as u64;
@@ -263,9 +269,9 @@ impl ScriptHost for LuaHost {
         let value = lua
             .to_value(&payload)
             .map_err(|e| EngineError::internal(format!("payload encode failed: {e}")))?;
-        let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
         for handler in handlers {
             let timeout_ms = self.timeout_ms;
+            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
             let outcome = run_guarded_host(&lua, deadline, timeout_ms, || {
                 handler.call::<LuaValue>(value.clone())
             });
@@ -507,7 +513,11 @@ fn install_group_proxies(
                         bridge::call_as(origin_fn.clone(), &full_name, params).map_err(|e| {
                             mlua::Error::runtime(format!("{:?}: {}", e.code, e.message))
                         })?;
-                    wrap_result(lua, &result)
+                    if full_name == "world.spawn" {
+                        wrap_result(lua, &result)
+                    } else {
+                        lua.to_value(&result)
+                    }
                 })
                 .map_err(lua_err)?;
             table.set(short, f).map_err(lua_err)?;

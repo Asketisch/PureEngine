@@ -33,7 +33,7 @@
 成功：`{"jsonrpc":"2.0","id":<原样>,"result":<值>}`，无 error 字段。
 失败：`{"jsonrpc":"2.0","id":<原样>,"error":{"code":<int>,"message":"<code_label>: <消息>","data":<EngineError JSON>}}`。
 
-通知不产生响应（见 capability-spec 第 9 节的边界说明）。协议解析错误 `id` 为 null。
+通知不产生响应（见 capability-spec 第 9 节的边界说明）。协议解析错误 `id` 为 null，与请求一同排队，以保持先前 Pending 的响应顺序。
 
 ### 1.4 时序
 
@@ -68,8 +68,8 @@ client                    engine(frame)
 
 见 [capability-spec.md](capability-spec.md) 第 10 节。补充约束：
 
-- `format` 必须精确等于 `pureengine.snapshot`，`version` 当前为 1；恢复时应拒绝未知 format（现实现仅检查 entities 数组，**待修正**为严格校验）；
-- `entities` 按生成顺序排列，父行应在子行之前（现恢复逻辑依赖此序）；
+- `format` 当前写出 `pureengine.snapshot`，`version` 写出 1；恢复目前只校验 `entities`，尚未严格校验 format/version；
+- `entities` 按生成顺序排列，恢复分两遍处理，因此父行可以出现在子行之后；
 - 实体 ID 是快照内临时键，不具跨恢复稳定性；ID 语义仅用于映射和父子关系；
 - 句柄值沿用 codec 输出（路径或 `runtime:` 键）。运行时键跨进程恢复必然失效，这是已知限制，文档需在模板中警示；
 - 文件落盘为格式化 JSON（2 空格缩进），结尾不强制换行。
@@ -85,7 +85,7 @@ client                    engine(frame)
 | 必填 `project.name/entry` 缺失 | 解析 | 同上 |
 | 入口文件不存在/扩展名不支持/绝对路径 | `check` | error（附相对路径要求） |
 | 权限标签未知 | `check` | warning（合法标签列表） |
-| 数值范围（time/window） | **待补**：目前仅靠运行时钳制，无解析期范围错误 | 建议在 check 中报错而非静默钳制 |
+| 时间数值范围 | `check` | 正有限的 `fixed_delta`/`max_delta` 和非负有限的 `time_scale` |
 
 ## 5. 脚本事件线格式
 
@@ -96,6 +96,7 @@ client                    engine(frame)
 | `init` | `{}`（正常）或 `{"late": true}`（迟加载） |
 | `update` | `{"dt": f64, "elapsed": f64, "frame": u64}` |
 | `screenshot` | 与 `ScreenshotInfo` 相同结构 |
+| `ui_click` | `{ "entity": "1v0" }` |
 | `key_down` | `{"key": "KeyW", "logical": <值或展开后的字符>, "text"?: string, "repeat": bool}`；`logical` 对 Character 变体展开为字符串，否则保留反射 JSON（如 `{"Character":"w"}` 已展开、其余变体原样） |
 | `key_up` | `{"key": "KeyW"}`（不带 text） |
 | `mouse_move` | `{"x","y","dx","dy"}`，delta 缺失时为 0 |

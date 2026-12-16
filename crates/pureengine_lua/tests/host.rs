@@ -4,34 +4,32 @@ use pure_spec::json;
 use pureengine::{
     caps::TestCtx,
     engine::{Engine, EngineConfig, Hosts},
-    project::LoadedProject,
 };
 use pureengine_lua::lua_host;
 
-fn run_with_lua(script: &str, frames: u64) -> (i32, Vec<String>) {
-    let manifest = r#"
-[project]
-name = "lua-test"
-entry = "scripts/main.lua"
-dimension = "2d"
-
-[window]
-width = 128
-height = 96
-
-[scripts]
-watch = false
-
-[time]
-fixed_delta = 0.016666666666666666
-"#;
-    let config = pureengine::project::Project::parse(manifest).expect("parse");
-    let project = LoadedProject {
-        config,
-        root: std::env::temp_dir(),
+#[test]
+fn lua_each_handler_gets_its_own_timeout_budget() {
+    let config = pureengine::project::ScriptsConfig {
+        timeout_ms: 200,
+        ..Default::default()
     };
+    let mut ctx = TestCtx::new();
+    let errors = ctx.with(|ctx, hub| {
+        hub.add_host(lua_host(&config));
+        ctx.with_vm(|ctx, hub| {
+            hub.load(ctx, "scripts/budgets.lua", "local function work() local until_time=os.clock()+0.12; while os.clock()<until_time do end end; engine.on('update',work); engine.on('update',work)")?;
+            hub.emit(ctx, "update", json!({}));
+            Ok::<_, pure_spec::EngineError>(ctx.session().script_errors().to_vec())
+        })
+    }).unwrap().unwrap();
+    assert!(
+        errors.is_empty(),
+        "handlers should each get 200ms: {errors:?}"
+    );
+}
+
+fn run_with_lua(script: &str, frames: u64) -> (i32, Vec<String>) {
     let mut engine_config = EngineConfig::no_render();
-    engine_config.apply_project(&project);
     engine_config.frames = Some(frames);
     engine_config.fixed_dt = Some(1.0 / 60.0);
     engine_config.rpc = true;

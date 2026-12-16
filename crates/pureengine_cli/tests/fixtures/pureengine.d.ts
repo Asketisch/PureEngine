@@ -10,6 +10,7 @@ interface Engine {
   app: EngineGroup_app;
   asset: EngineGroup_asset;
   audio: EngineGroup_audio;
+  collision: EngineGroup_collision;
   input: EngineGroup_input;
   registry: EngineGroup_registry;
   render: EngineGroup_render;
@@ -17,6 +18,7 @@ interface Engine {
   script: EngineGroup_script;
   system: EngineGroup_system;
   time: EngineGroup_time;
+  ui: EngineGroup_ui;
   world: EngineGroup_world;
 }
 interface ProjectInfo { name: string; root: string; entry: string; dimension: string; version: string; }
@@ -30,8 +32,10 @@ interface SetWindowParams { title?: string | null; width?: number | null; height
 interface Stats { frame: number; fps: number; delta_secs: number; paused: boolean; entities: number; capability_calls: number; capability_errors: number; scripts: number; script_errors: number; runtime_assets: number; log_entries: number; }
 interface StepParams { frames?: number; dt?: number | null; }
 interface CreateMaterial2dParams { color?: string | [number, number, number] | [number, number, number, number]; texture?: string | null; }
+interface CreatedMaterial { ref: string; asset_type: string; }
 type CreateMaterial3dParams = Record<string, unknown>;
 interface CreateMeshParams { shape: string; size?: number | null; radius?: number | null; half_width?: number | null; half_height?: number | null; height?: number | null; tube_radius?: number | null; sides?: number; }
+interface CreatedMesh { ref: string; shape: string; vertices: number; indices: number; }
 interface CreateTextureParams { width: number; height: number; color?: string | [number, number, number] | [number, number, number, number]; }
 interface FilesParams { extension?: string | null; search?: string | null; limit?: number; offset?: number; }
 interface FilesResult { root: string; count: number; files: string[]; }
@@ -48,6 +52,8 @@ type EntityRef = string | number;
 interface EntityParams { entity: EntityRef; }
 interface PlayParams { path: string; entity?: EntityRef | null; loop?: boolean; volume?: number; speed?: number; paused?: boolean; name?: string | null; }
 interface SetVolumeParams { entity: EntityRef; volume: number; }
+interface OverlapParams { entity: EntityRef; with?: string[]; without?: string[]; offset?: number; limit?: number; }
+interface OverlapResult { count: number; entities: string[]; }
 interface KeyParams { key: string; down?: boolean; text?: string | null; }
 interface MouseButtonParams { button: string; down?: boolean; }
 interface MouseMoveParams { x: number; y: number; delta?: number[] | null; }
@@ -107,6 +113,10 @@ interface FixedDelta { fixed_delta: number; note: string; }
 interface MaxDelta { max_delta: number; }
 interface ScaleParams { scale: number; }
 interface Scale { time_scale: number; }
+interface ButtonParams { text: string; position: number[]; size: number[]; font_size?: number; color?: string | [number, number, number] | [number, number, number, number]; background?: unknown; camera?: EntityRef | null; }
+interface ButtonResult { entity: string; text_entity: string; }
+interface LabelParams { text: string; position: number[]; font_size?: number; color?: string | [number, number, number] | [number, number, number, number]; camera?: EntityRef | null; }
+interface LabelResult { entity: string; }
 interface ClearParams { except?: EntityRef[]; }
 interface Despawned { despawned: number; }
 interface CountParams { with?: string[]; without?: string[]; }
@@ -1056,9 +1066,9 @@ interface EngineGroup_app {
   window(params?: Record<string, never>): WindowInfo; // Current window title, size and flags
 }
 interface EngineGroup_asset {
-  create_material_2d(params?: CreateMaterial2dParams): unknown; // Make a 2D material (color, optional texture)
-  create_material_3d(params?: CreateMaterial3dParams): unknown; // Make a PBR material from `StandardMaterial` fields
-  create_mesh(params: CreateMeshParams): unknown; // Make a primitive mesh and get its `runtime:` key
+  create_material_2d(params?: CreateMaterial2dParams): CreatedMaterial; // Make a 2D material (color, optional texture)
+  create_material_3d(params?: CreateMaterial3dParams): CreatedMaterial; // Make a PBR material from `StandardMaterial` fields
+  create_mesh(params: CreateMeshParams): CreatedMesh; // Make a primitive mesh and get its `runtime:` key
   create_texture(params: CreateTextureParams): unknown; // Make a solid-color texture and get its `runtime:` key
   files(params?: FilesParams): FilesResult; // List asset files under the project's assets folder
   inspect(params: InspectParams): unknown; // What a reference is: a file (and whether it exists) or a runtime asset
@@ -1073,6 +1083,9 @@ interface EngineGroup_audio {
   resume(params: EntityParams): unknown; // Resume a paused sound
   set_volume(params: SetVolumeParams): unknown; // Set the volume of a playing sound
   stop(params: EntityParams): unknown; // Stop a sound and remove its player
+}
+interface EngineGroup_collision {
+  overlap_2d(params: OverlapParams): OverlapResult; // Find overlapping 2D collider rectangles
 }
 interface EngineGroup_input {
   key(params: KeyParams): unknown; // Press or release a key
@@ -1129,6 +1142,11 @@ interface EngineGroup_time {
   set_fixed_delta(params: FixedDeltaParams): FixedDelta; // Set the fixed-timestep length
   set_max_delta(params: FixedDeltaParams): MaxDelta; // Cap the delta a single frame may report
   set_scale(params: ScaleParams): Scale; // Speed game time up or slow it down
+}
+interface EngineGroup_ui {
+  button(params: ButtonParams): ButtonResult; // Create a clickable screen-space button
+  click(params: EntityParams): OkResult; // Activate a UI button
+  label(params: LabelParams): LabelResult; // Create a screen-space text label
 }
 interface EngineGroup_world {
   clear(params?: ClearParams): Despawned; // Delete every entity the agent created

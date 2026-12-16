@@ -342,9 +342,9 @@ PreStartup: load_project_scripts
    - Pending → 停止本帧处理
 ```
 
-`serve`：方法别名映射（`capabilities/describe/schema/ping` → `system.*`，`call` → 两段式），其余方法直查能力名。发出前记录 `current_request`（供 handler 绑定 Pending），发出后仅当 Pending 的 id 与当前请求 id 匹配才视为挂起。
+`serve`：方法别名映射（`capabilities/describe/schema/ping` → `system.*`，`call` → 两段式），其余方法直查能力名。发出前记录 `current_request`（供 handler 绑定 Pending），发出后只要产生 Pending 就停止处理，其余请求和解析错误保持队列顺序。
 
-**边界问题（待修正）**：通知类请求（id=None）触发 Pending 时，Pending.id 也是 None，按匹配规则被判定为挂起，且回复被吞。语义上可接受（通知不回响应），但宿主退出截图与通知截图共用同一通道，文档需明确；建议区分 `for_exit` 与通知截图。
+通知可以发起 Pending，完成后不发送响应。退出截图以 `for_exit` 区分，失败写入运行报告。
 
 ### 4.3 响应规则
 
@@ -436,3 +436,7 @@ PreStartup: load_project_scripts
 | 脚本隔离/宿主抽象 | T-26 / T-27 | 规模或语言数变化时复审 |
 | 事件双层模型 | T-28 | 派生规则变更必须更新事件目录测试 |
 | 超时/内存与热重载 | T-29 / T-30 | 信任模型变化时优先升级隔离等级 |
+
+## 10. 本轮补强
+
+`PureCollider2d` 与 `collision.overlap_2d` 使用实体及祖先的当前 Transform 计算 AABB。UI 能力基于 Bevy 节点和按钮，激活事件进入事件队列。帧循环在最后一个步进帧的脚本更新完成后结算 Pending，RPC 输入关闭时等待队列结算。手动驱动接口供 MCP 长会话使用。

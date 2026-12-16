@@ -136,21 +136,64 @@ impl RpcOut {
     }
 }
 
+/// One ordered item read from a JSON-RPC stream.
+#[derive(Debug)]
+pub enum RpcInput {
+    Request(pure_spec::rpc::Request),
+    ProtocolError(pure_spec::rpc::Response),
+}
+
+#[derive(Debug)]
+enum RpcReceiver {
+    Requests(mpsc::Receiver<pure_spec::rpc::Request>),
+    Ordered(mpsc::Receiver<RpcInput>),
+}
+
 /// Read end of the JSON-RPC stdin channel (filled by a reader thread).
 #[derive(Debug)]
-pub struct RpcIn(Mutex<mpsc::Receiver<pure_spec::rpc::Request>>);
+pub struct RpcIn(Mutex<RpcReceiver>);
 
 impl RpcIn {
     pub fn new(receiver: mpsc::Receiver<pure_spec::rpc::Request>) -> Self {
-        Self(Mutex::new(receiver))
+        Self(Mutex::new(RpcReceiver::Requests(receiver)))
+    }
+
+    /// Include parse errors in the same queue as valid requests.
+    pub fn new_ordered(receiver: mpsc::Receiver<RpcInput>) -> Self {
+        Self(Mutex::new(RpcReceiver::Ordered(receiver)))
     }
 
     /// Drain everything that arrived since the last call.
-    pub fn drain(&self) -> Vec<pure_spec::rpc::Request> {
-        self.0
-            .lock()
-            .map(|r| r.try_iter().collect())
-            .unwrap_or_default()
+    pub fn drain(&self) -> (Vec<pure_spec::rpc::Request>, bool) {
+        let (items, closed) = self.drain_ordered();
+        (
+            items
+                .into_iter()
+                .filter_map(|item| match item {
+                    RpcInput::Request(request) => Some(request),
+                    RpcInput::ProtocolError(_) => None,
+                })
+                .collect(),
+            closed,
+        )
+    }
+
+    pub(crate) fn drain_ordered(&self) -> (Vec<RpcInput>, bool) {
+        let Ok(receiver) = self.0.lock() else {
+            return (Vec::new(), true);
+        };
+        let mut requests = Vec::new();
+        loop {
+            let next = match &*receiver {
+                RpcReceiver::Requests(r) => r.try_recv().map(RpcInput::Request),
+                RpcReceiver::Ordered(r) => r.try_recv(),
+            };
+            match next {
+                Ok(request) => requests.push(request),
+                Err(mpsc::TryRecvError::Empty) => return (requests, false),
+                Err(mpsc::TryRecvError::Disconnected) => return (requests, true),
+            }
+        }
     }
 }
 
@@ -169,6 +212,8 @@ pub struct Session {
     pub stats: CallStats,
     pub started: Instant,
     pub frame: u64,
+    /// Number of frames on which script update was dispatched.
+    pub update_frames: u64,
     pub paused: bool,
     /// Set by the frame loop on a frame that advances a paused app by one step.
     pub stepping: bool,
@@ -183,6 +228,7 @@ pub struct Session {
     pub rpc_out: Option<Arc<RpcOut>>,
     /// Requests taken off the wire but not answered yet (processed in order).
     pub inbox: std::collections::VecDeque<pure_spec::rpc::Request>,
+    pub(crate) wire_inbox: std::collections::VecDeque<RpcInput>,
     /// The request being served right now, so capabilities can attach pending work to it.
     pub current_request: Option<pure_spec::rpc::RequestId>,
     /// Work that needs more frames before it can be answered (screenshots, stepping, loads).
@@ -196,6 +242,7 @@ pub struct Session {
     pub fixed_dt: Option<f64>,
     pub exit_screenshot: Option<std::path::PathBuf>,
     pub exit_screenshot_done: bool,
+    pub exit_screenshot_error: Option<EngineError>,
     pub asset_root: std::path::PathBuf,
     /// Script errors, folded by (script, event, message).
     errors: Vec<ScriptError>,
@@ -223,6 +270,7 @@ impl Session {
             stats: CallStats::default(),
             started: Instant::now(),
             frame: 0,
+            update_frames: 0,
             paused: false,
             stepping: false,
             fps: 0.0,
@@ -233,6 +281,7 @@ impl Session {
             rpc_in: None,
             rpc_out: None,
             inbox: std::collections::VecDeque::new(),
+            wire_inbox: std::collections::VecDeque::new(),
             current_request: None,
             pending: None,
             default_origin: Origin::Cli,
@@ -243,6 +292,7 @@ impl Session {
             fixed_dt: None,
             exit_screenshot: None,
             exit_screenshot_done: false,
+            exit_screenshot_error: None,
             asset_root: std::path::PathBuf::from("assets"),
             errors: Vec::new(),
             max_errors: 50,
@@ -259,7 +309,7 @@ impl Session {
     pub fn busy(&self) -> bool {
         // Note: an unsettled exit screenshot alone does not make the session "busy"
         // for the purpose of *starting* it; limit_reached tracks settlement separately.
-        self.pending.is_some() || !self.inbox.is_empty()
+        self.pending.is_some() || !self.inbox.is_empty() || !self.wire_inbox.is_empty()
     }
 
     pub fn elapsed_secs(&self) -> f64 {

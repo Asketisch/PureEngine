@@ -30,7 +30,7 @@ use pure_spec::{
 
 use crate::{
     caps::components,
-    ctx::{EngineCtx, Origin},
+    ctx::{EngineCtx, Origin, RpcInput},
     screenshot::{self, Capture, PendingCaptures},
 };
 
@@ -104,13 +104,13 @@ enum Outcome {
 
 /// Run once per frame from `engine_stage`.
 pub fn pump(ctx: &mut EngineCtx) {
-    let incoming = ctx
+    let (incoming, closed) = ctx
         .session()
         .rpc_in
         .as_ref()
-        .map(|input| input.drain())
+        .map(|input| input.drain_ordered())
         .unwrap_or_default();
-    ctx.session().inbox.extend(incoming);
+    ctx.session().wire_inbox.extend(incoming);
 
     if let Some(pending) = ctx.session().pending.clone() {
         match advance(ctx, &pending) {
@@ -130,8 +130,25 @@ pub fn pump(ctx: &mut EngineCtx) {
     // frame-limit exit forever: if it times out in advance() above, pending is cleared
     // there. The loop below only runs when nothing is pending.
     while ctx.session().pending.is_none() {
-        let Some(request) = ctx.session().inbox.pop_front() else {
+        let item = ctx
+            .session()
+            .inbox
+            .pop_front()
+            .map(RpcInput::Request)
+            .or_else(|| ctx.session().wire_inbox.pop_front());
+        let Some(item) = item else {
             break;
+        };
+        let request = match item {
+            RpcInput::Request(request) => request,
+            RpcInput::ProtocolError(response) => {
+                if let Some(out) = ctx.session().rpc_out.clone()
+                    && let Err(err) = out.send_line(&response.to_line())
+                {
+                    bevy::log::error!("rpc: cannot write protocol error: {err}");
+                }
+                continue;
+            }
         };
         let notification = request.is_notification();
         match serve(ctx, &request) {
@@ -146,6 +163,14 @@ pub fn pump(ctx: &mut EngineCtx) {
             Outcome::Done(result) => reply(ctx, request.id.clone(), result),
             Outcome::Pending => break,
         }
+    }
+    if closed
+        && ctx.session().pending.is_none()
+        && ctx.session().inbox.is_empty()
+        && ctx.session().wire_inbox.is_empty()
+        && ctx.session().actions.quit.is_none()
+    {
+        ctx.session().actions.quit = Some(0);
     }
 }
 
@@ -191,11 +216,11 @@ fn serve(ctx: &mut EngineCtx, request: &Request) -> Outcome {
     ctx.session().current_request = request.id.clone();
     let origin = ctx.session().default_origin.clone();
     let result = ctx.call_as(origin, name, params);
-    let went_pending = ctx.session().pending.as_ref().and_then(Pending::id) == request.id.as_ref();
+    let went_pending = ctx.session().pending.is_some();
+    ctx.session().current_request = None;
     if went_pending {
         return Outcome::Pending;
     }
-    ctx.session().current_request = None;
     Outcome::Done(result)
 }
 
@@ -220,13 +245,15 @@ fn advance(ctx: &mut EngineCtx, pending: &Pending) -> Progress {
                     });
             let Some(capture) = capture else {
                 if started.elapsed() > PENDING_TIMEOUT {
-                    if *for_exit {
-                        ctx.session().exit_screenshot_done = true;
-                    }
-                    return Progress::Failed(EngineError::timeout(format!(
+                    let err = EngineError::timeout(format!(
                         "screenshot `{}` was not produced",
                         path.display()
-                    )));
+                    ));
+                    if *for_exit {
+                        ctx.session().exit_screenshot_done = true;
+                        ctx.session().exit_screenshot_error = Some(err.clone());
+                    }
+                    return Progress::Failed(err);
                 }
                 return Progress::Waiting;
             };
@@ -241,6 +268,7 @@ fn advance(ctx: &mut EngineCtx, pending: &Pending) -> Progress {
                 Err(err) => {
                     if *for_exit {
                         ctx.session().exit_screenshot_done = true;
+                        ctx.session().exit_screenshot_error = Some(err.clone());
                     }
                     Progress::Failed(err)
                 }
@@ -249,7 +277,7 @@ fn advance(ctx: &mut EngineCtx, pending: &Pending) -> Progress {
         Pending::Step { .. } => {
             // Stepping ends when the requested frames have run — or when something resumed
             // the app, which clears the remaining steps.
-            if ctx.session().paused && ctx.session().actions.steps > 0 {
+            if ctx.session().paused && (ctx.session().actions.steps > 0 || ctx.session().stepping) {
                 return Progress::Waiting;
             }
             let result = ctx.call_as(Origin::Host, "time.info", Value::Null);
