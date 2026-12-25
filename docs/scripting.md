@@ -229,7 +229,7 @@ import { engine, type Entity } from "pureengine";
 以下重构修复了原设计中“热重载泄露旧实体”、“`error` 态脚本修正后永不重加载”与“修改依赖子模块不触发重载”的三处断点（当前已验证代码基线见 §14 注记）：
 
 1. **节流与覆盖范围**：在 Phase 6 脚本非活跃边界每 250ms 节流检查；检查集合覆盖状态为 **`Loaded` 与 `Error` 两类脚本**（保证代码改错进入 `Error` 态后，修改源码保存可自动重新触发加载与恢复，仅在内容哈希变化时重试，避免无变化时每帧死循环报同一错误）；
-2. **依赖模块图追踪（已实现，Hub 侧实现方式）**：`script::collect_modules(root, entry_id, source)` 静态扫描 `require("…")`/`import … from "…"` 的相对或裸名说明符（经 `project::resolve_script_path` 限定在项目根内，Lua 缺扩展名时补 `.lua`），把内容快照存进 `ScriptHub.loaded_modules`；`reload_changed` 同时比对入口与快照，任一变化即重载该入口。宿主侧以同一份快照提供模块加载：Lua 注入受限 `require`（`primeengine` + 快照），JS 把快照填进 loader 的 `sources`。**限制**：只做一层（入口的直接依赖）扫描，嵌套依赖的相对解析不完整；`script.eval` 不带模块快照；
+2. **依赖模块图追踪（已实现，Hub 侧实现方式）**：`script::collect_modules(root, entry_id, source)` 递归防环扫描 `require("…")`/`import … from "…"` 的相对或裸名说明符（经 `project::resolve_script_path` 限定在项目根内，补齐 `.lua`/`.ts`/`.mts`/`.cts`/`.js`/`.mjs`/`.cjs` 扩展名），以**归一化项目相对路径**为键把内容快照存进 `ScriptHub.loaded_modules`（避免多子目录同名 `./utils` 冲突）；`reload_changed` 同时比对入口与快照，任一变化即重载该入口。宿主侧以同一份快照提供模块加载：Lua 注入受限 `require`（`pureengine` + 基于 `inspect_stack(1)` 的调用方相对解析与快照），JS `PureResolver` 基于 `base` 路径归一化并补全扩展名后从 `sources` 加载（`.ts`/`.mts`/`.cts` 均先经 `oxc` 转译）。**限制**：`script.eval` 不带模块快照；
 3. **原子候选验证与世界归属回收（规划演进）**：
    - **安全编译切换（Step5 冻结候选隔离）**：候选源码先在独立临时上下文完成解析/编译；顶层执行在**候选沙箱**中进行，候选顶层调用 `engine.world.spawn` 等世界写操作时只写候选暂存集（不落真实世界），验证通过切换时再按序应用，失败则整集丢弃——顶层即副作用，故「先校验后切换」必须含世界写隔离，旧 VM 在切换前继续运行；
    - **事务边界三条**：① 候选失败零副作用——旧 VM、其错误折叠视图与订阅集合均不置位、不清除；② 归属引用计数——`ScriptOwned` 为引用计数标记，两脚本共建实体计数>1 时任一侧重载不删，仅计数归零且 `clean_on_reload=true` 时回收；③ `unload` 钩子抛错不阻断切换（记诊断后继续），钩子受短超时保护；

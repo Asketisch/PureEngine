@@ -14,3 +14,17 @@
 
 - 2026-12-16 第二轮架构自省中两次 Edit 因凭记忆书写锚点失败：一次把 tradeoffs 总表 T-17 行的列内容记错（把"主要代价"列当成"一句话理由"列），一次把 project-format `[limits]` 标题的"会话资源配额"写成"会话配额"。改用 grep 取回原文后均一次成功。
 - Seen 2× (2026-12-16)。
+
+## Lua 空表标记与代理路径
+
+**所有 Lua→引擎入口都须经过 `strip_markers`，且 `__pure_array`/`__pure_object` 必须强制空容器类型。**
+
+- 2026-12-25 多类型游戏压测中发现：`pureengine_lua` 的 `install_group_proxies` 漏调 `strip_markers`（E-17），导致 `engine.data.set` 写入字面 `__pure_array`/`__pure_object`；新增回归测试又捕获 `strip_markers` 对 `engine.array({})` 仅剥离外层而保留 `mlua` 产出的 `JsonValue::Object({})`（E-17b）。现在 `strip_markers` 显式把空对象转 `[]`（`__pure_array`）、空数组转 `{}`（`__pure_object`）。
+- Seen 1× (2026-12-25)。
+
+## Workspace 增量验证
+
+**多 crate 依次执行 `cargo test -p <crate>` 会因 feature 统一集合不同重复编译 Bevy。**
+
+- 2026-12-25 在 4 vCPU VM 上，先改 `Cargo.toml`（如 `float_roundtrip`）再依次跑 `pureengine_js`/`pureengine_lua`/`pureengine` 会触发多次 Bevy 重编；应合并单次构建命令或尽量在单轮统一跑完。
+- Seen 1× (2026-12-25)。

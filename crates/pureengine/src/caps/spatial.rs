@@ -179,6 +179,58 @@ fn ray_sphere_3d(
     }
 }
 
+fn ray_capsule_3d(
+    origin: Vec3,
+    dir: Vec3,
+    center: Vec3,
+    radius: f32,
+    height: f32,
+    max_t: f32,
+) -> Option<(f32, Vec3)> {
+    let half_h = ((height - 2.0 * radius).max(0.0)) * 0.5;
+    if half_h <= 1e-6 {
+        return ray_sphere_3d(origin, dir, center, radius, max_t);
+    }
+    let bot = center - Vec3::Y * half_h;
+    let top = center + Vec3::Y * half_h;
+    let mut best: Option<(f32, Vec3)> = None;
+    let mut consider = |hit: (f32, Vec3)| {
+        if best.as_ref().is_none_or(|b| hit.0 < b.0) {
+            best = Some(hit);
+        }
+    };
+
+    let ox = origin.x - center.x;
+    let oz = origin.z - center.z;
+    let a = dir.x * dir.x + dir.z * dir.z;
+    if a > 1e-8 {
+        let b = ox * dir.x + oz * dir.z;
+        let c = ox * ox + oz * oz - radius * radius;
+        let disc = b * b - a * c;
+        if disc >= 0.0 {
+            let root = disc.sqrt();
+            for t in [(-b - root) / a, (-b + root) / a] {
+                if t >= 0.0 && t <= max_t {
+                    let y = origin.y + dir.y * t;
+                    if y >= bot.y && y <= top.y {
+                        let p = origin + dir * t;
+                        let n = Vec3::new(p.x - center.x, 0.0, p.z - center.z).normalize_or_zero();
+                        consider((t, n));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(hit) = ray_sphere_3d(origin, dir, bot, radius, max_t) {
+        consider(hit);
+    }
+    if let Some(hit) = ray_sphere_3d(origin, dir, top, radius, max_t) {
+        consider(hit);
+    }
+    best
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Raycast2dParams {
@@ -304,11 +356,19 @@ fn raycast_3d(ctx: &mut EngineCtx, params: Raycast3dParams) -> Result<Value> {
             .unwrap_or(Vec3::ZERO);
         let center = pos + Vec3::from_array(col.offset);
         let res = match col.shape.as_str() {
-            "sphere" | "capsule" => ray_sphere_3d(
+            "sphere" => ray_sphere_3d(
                 origin,
                 dir,
                 center,
                 col.radius.max(0.01),
+                params.max_distance,
+            ),
+            "capsule" => ray_capsule_3d(
+                origin,
+                dir,
+                center,
+                col.radius.max(0.01),
+                col.height.max(0.0),
                 params.max_distance,
             ),
             _ => {
@@ -406,9 +466,20 @@ fn overlap_sphere(ctx: &mut EngineCtx, params: OverlapSphereParams) -> Result<Va
             .unwrap_or(Vec3::ZERO);
         let center = pos + Vec3::from_array(col.offset);
         let hit = match col.shape.as_str() {
-            "sphere" | "capsule" => {
+            "sphere" => {
                 let sum = params.radius + col.radius.max(0.0);
                 (c - center).length_squared() <= sum * sum
+            }
+            "capsule" => {
+                let r = col.radius.max(0.0);
+                let half_h = ((col.height - 2.0 * r).max(0.0)) * 0.5;
+                let closest = Vec3::new(
+                    center.x,
+                    c.y.clamp(center.y - half_h, center.y + half_h),
+                    center.z,
+                );
+                let sum = params.radius + r;
+                (c - closest).length_squared() <= sum * sum
             }
             _ => {
                 let half = Vec3::from_array(col.size) * 0.5;

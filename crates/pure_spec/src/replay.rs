@@ -6,7 +6,7 @@
 //! share one canonical wire format, hashing algorithm, deterministic PRNG, and field-level
 //! diff engine.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -110,18 +110,26 @@ impl DeterministicRngStream {
 
 // ------------------------------------------------------------------ Canonical JSON & Hashing
 
-/// Recursively normalize JSON so object keys are sorted and `-0.0` becomes `0.0`.
+/// Recursively normalize JSON so object keys are sorted and `-0.0` / exact integer floats
+/// normalize to canonical integers (matching JS/JSON round-trips where `210.0` becomes `210`).
 pub fn canonicalize_json(value: &Value) -> Value {
     match value {
         Value::Null | Value::Bool(_) | Value::String(_) => value.clone(),
         Value::Number(n) => {
-            if let Some(f) = n.as_f64()
-                && f == 0.0
-                && f.is_sign_negative()
-            {
-                return serde_json::Number::from_f64(0.0)
-                    .map(Value::Number)
-                    .unwrap_or_else(|| value.clone());
+            if n.is_i64() || n.is_u64() {
+                return value.clone();
+            }
+            if let Some(f) = n.as_f64() {
+                if f == 0.0 {
+                    return Value::Number(serde_json::Number::from(0i64));
+                }
+                const MAX_EXACT_INT: f64 = 9_007_199_254_740_992.0; // 2^53
+                if f.is_finite()
+                    && f.fract() == 0.0
+                    && (-MAX_EXACT_INT..=MAX_EXACT_INT).contains(&f)
+                {
+                    return Value::Number(serde_json::Number::from(f as i64));
+                }
             }
             value.clone()
         }
@@ -311,21 +319,98 @@ fn rewrite_entity_refs_in_value(value: &Value, id_map: &HashMap<&str, String>) -
     }
 }
 
+fn scrub_entity_refs_for_sort(value: &Value, known_ids: &HashSet<&str>) -> Value {
+    match value {
+        Value::String(s) if known_ids.contains(s.as_str()) => Value::String("<ent>".to_string()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| scrub_entity_refs_for_sort(item, known_ids))
+                .collect(),
+        ),
+        Value::Object(map) => {
+            let mut sorted: Vec<(&String, &Value)> = map.iter().collect();
+            sorted.sort_by_key(|(k, _)| *k);
+            let mut out = Map::with_capacity(map.len());
+            for (k, v) in sorted {
+                let new_k = if known_ids.contains(k.as_str()) {
+                    "<ent>".to_string()
+                } else {
+                    k.clone()
+                };
+                out.insert(new_k, scrub_entity_refs_for_sort(v, known_ids));
+            }
+            Value::Object(out)
+        }
+        other => canonicalize_json(other),
+    }
+}
+
 /// Produce a generation-invariant canonical representation of `entities` for hashing and diffing.
 ///
-/// Entities are ordered deterministically by `(logical_key, name, original_position)` and
-/// every entity id reference (`entity`, `parent`, and any matching string value inside
-/// components) is normalized to `e#<ordinal>` (or `k:<logical_key>` when keyed).
+/// Entities are ordered deterministically by `(logical_key, name, intrinsic_signature, parent_signature,
+/// target_camera_signature, original_position)` and every entity id reference (`entity`, `parent`,
+/// and any matching string value inside components) is normalized to `e#<ordinal>` (or
+/// `key:<logical_key>` / unique `name:<name>`).
 fn canonical_entities_view<'a>(
     entities: &'a [CheckpointEntity],
 ) -> (Vec<(String, Value)>, HashMap<&'a str, String>) {
+    let known_ids: HashSet<&str> = entities.iter().map(|e| e.entity.as_str()).collect();
+    let intrinsic_sigs: Vec<String> = entities
+        .iter()
+        .map(|e| {
+            let mut owners = e.owners.clone();
+            owners.sort();
+            let mut comps = Map::new();
+            for (k, v) in &e.components {
+                comps.insert(k.clone(), scrub_entity_refs_for_sort(v, &known_ids));
+            }
+            let payload = serde_json::json!({
+                "k": e.logical_key,
+                "n": e.name,
+                "b": e.ui_button,
+                "o": owners,
+                "c": comps,
+            });
+            sha256_hex(&canonical_json_bytes(&payload))
+        })
+        .collect();
+    let id_to_sig: HashMap<&str, &str> = entities
+        .iter()
+        .zip(intrinsic_sigs.iter())
+        .map(|(e, sig)| (e.entity.as_str(), sig.as_str()))
+        .collect();
+
     let mut ordered: Vec<(usize, &'a CheckpointEntity)> = entities.iter().enumerate().collect();
     ordered.sort_by(|(idx_a, a), (idx_b, b)| {
+        let parent_a = a
+            .parent
+            .as_deref()
+            .and_then(|p| id_to_sig.get(p).copied())
+            .unwrap_or("");
+        let parent_b = b
+            .parent
+            .as_deref()
+            .and_then(|p| id_to_sig.get(p).copied())
+            .unwrap_or("");
+        let cam_a = a
+            .ui_target_camera
+            .as_deref()
+            .and_then(|c| id_to_sig.get(c).copied())
+            .unwrap_or("");
+        let cam_b = b
+            .ui_target_camera
+            .as_deref()
+            .and_then(|c| id_to_sig.get(c).copied())
+            .unwrap_or("");
         let ka = (
             a.logical_key.is_none(),
             a.logical_key.as_deref().unwrap_or(""),
             a.name.is_none(),
             a.name.as_deref().unwrap_or(""),
+            intrinsic_sigs[*idx_a].as_str(),
+            parent_a,
+            cam_a,
             *idx_a,
         );
         let kb = (
@@ -333,6 +418,9 @@ fn canonical_entities_view<'a>(
             b.logical_key.as_deref().unwrap_or(""),
             b.name.is_none(),
             b.name.as_deref().unwrap_or(""),
+            intrinsic_sigs[*idx_b].as_str(),
+            parent_b,
+            cam_b,
             *idx_b,
         );
         ka.cmp(&kb)
@@ -950,6 +1038,95 @@ mod tests {
             "unexpected diff: {:?}",
             diff.changes
         );
+    }
+
+    #[test]
+    fn canonicalize_json_normalizes_integer_floats() {
+        let a = json!({ "y": 210.0, "zero": -0.0, "neg": -42.0, "frac": 0.5 });
+        let b = json!({ "y": 210, "zero": 0, "neg": -42, "frac": 0.5 });
+        assert_eq!(canonical_json_hash(&a), canonical_json_hash(&b));
+        assert_eq!(canonical_json_bytes(&a), canonical_json_bytes(&b));
+    }
+
+    #[test]
+    fn canonical_hash_is_invariant_to_unnamed_ui_entity_reorder() {
+        let make_cp = |swap: bool| {
+            let mut btn_a_comps = BTreeMap::new();
+            btn_a_comps.insert("Button".to_string(), json!({}));
+            btn_a_comps.insert(
+                "Node".to_string(),
+                json!({ "left": { "Px": 16.0 }, "top": { "Px": 656.0 } }),
+            );
+            let mut txt_a_comps = BTreeMap::new();
+            txt_a_comps.insert("Text".to_string(), json!("Cast Q"));
+
+            let mut btn_b_comps = BTreeMap::new();
+            btn_b_comps.insert("Button".to_string(), json!({}));
+            btn_b_comps.insert(
+                "Node".to_string(),
+                json!({ "left": { "Px": 152.0 }, "top": { "Px": 656.0 } }),
+            );
+            let mut txt_b_comps = BTreeMap::new();
+            txt_b_comps.insert("Text".to_string(), json!("Buy Blade"));
+
+            let btn_a = CheckpointEntity {
+                entity: if swap { "106v0".into() } else { "81v0".into() },
+                logical_key: None,
+                name: None,
+                parent: None,
+                owners: vec!["scripts/main.ts".into()],
+                ui_button: true,
+                ui_target_camera: None,
+                components: btn_a_comps,
+            };
+            let txt_a = CheckpointEntity {
+                entity: if swap { "108v0".into() } else { "82v0".into() },
+                logical_key: None,
+                name: None,
+                parent: Some(if swap { "106v0".into() } else { "81v0".into() }),
+                owners: vec!["scripts/main.ts".into()],
+                ui_button: false,
+                ui_target_camera: None,
+                components: txt_a_comps,
+            };
+            let btn_b = CheckpointEntity {
+                entity: if swap { "105v0".into() } else { "83v0".into() },
+                logical_key: None,
+                name: None,
+                parent: None,
+                owners: vec!["scripts/main.ts".into()],
+                ui_button: true,
+                ui_target_camera: None,
+                components: btn_b_comps,
+            };
+            let txt_b = CheckpointEntity {
+                entity: if swap { "107v0".into() } else { "84v0".into() },
+                logical_key: None,
+                name: None,
+                parent: Some(if swap { "105v0".into() } else { "83v0".into() }),
+                owners: vec!["scripts/main.ts".into()],
+                ui_button: false,
+                ui_target_camera: None,
+                components: txt_b_comps,
+            };
+            let mut cp = sample_checkpoint("1v0", "2v0", 1.0);
+            if swap {
+                cp.entities.extend([btn_b, btn_a, txt_b, txt_a]);
+            } else {
+                cp.entities.extend([btn_a, btn_b, txt_a, txt_b]);
+            }
+            cp.compute_hashes();
+            cp
+        };
+        let cp1 = make_cp(false);
+        let cp2 = make_cp(true);
+        assert_eq!(
+            cp1.hashes.ecs,
+            cp2.hashes.ecs,
+            "diff: {:?}",
+            diff_checkpoints(&cp1, &cp2, 8)
+        );
+        assert_eq!(cp1.hashes.combined, cp2.hashes.combined);
     }
 
     #[test]

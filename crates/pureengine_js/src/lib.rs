@@ -108,8 +108,14 @@ impl JsHost {
                 .lock()
                 .map_or(true, |deadline| Instant::now() > *deadline)
         })));
+        let known_keys = Arc::new(
+            sources
+                .keys()
+                .cloned()
+                .collect::<std::collections::BTreeSet<String>>(),
+        );
         runtime.set_loader(
-            PureResolver,
+            PureResolver { known: known_keys },
             PureLoader {
                 sources: Arc::new(sources),
             },
@@ -865,31 +871,68 @@ fn source_type_for(path: &str) -> oxc_span::SourceType {
     }
 }
 
-struct PureResolver;
+struct PureResolver {
+    known: Arc<std::collections::BTreeSet<String>>,
+}
 
 impl Resolver for PureResolver {
     fn resolve<'js>(
         &mut self,
         ctx: &Ctx<'js>,
-        _base: &str,
+        base: &str,
         specifier: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> Result<String, JsError> {
-        if specifier == "pureengine" || specifier.starts_with('.') || specifier.starts_with('/') {
-            Ok(specifier.to_string())
-        } else {
-            Err(
-                match rquickjs::String::from_str(
-                    ctx.clone(),
-                    &format!(
-                        "module not allowed: {specifier} (only pureengine and relative imports are allowed)"
-                    ),
-                ) {
-                    Ok(s) => ctx.throw(s.into()),
-                    Err(ex) => ex,
-                },
-            )
+        if specifier == "pureengine" {
+            return Ok(specifier.to_string());
         }
+        if specifier.starts_with('.') || specifier.starts_with('/') {
+            let base_dir = Path::new(base)
+                .parent()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            let joined = if specifier.starts_with('/') || base_dir.is_empty() {
+                specifier.to_string()
+            } else {
+                format!("{base_dir}/{specifier}")
+            };
+            let Some(rel) = pureengine::script::normalize_relative(&joined) else {
+                return Err(
+                    match rquickjs::String::from_str(
+                        ctx.clone(),
+                        &format!("module path escapes project root: {specifier}"),
+                    ) {
+                        Ok(s) => ctx.throw(s.into()),
+                        Err(ex) => ex,
+                    },
+                );
+            };
+            for candidate in [
+                rel.clone(),
+                format!("{rel}.ts"),
+                format!("{rel}.mts"),
+                format!("{rel}.cts"),
+                format!("{rel}.js"),
+                format!("{rel}.mjs"),
+                format!("{rel}.cjs"),
+            ] {
+                if self.known.contains(&candidate) {
+                    return Ok(candidate);
+                }
+            }
+            return Ok(rel);
+        }
+        Err(
+            match rquickjs::String::from_str(
+                ctx.clone(),
+                &format!(
+                    "module not allowed: {specifier} (only pureengine and relative imports are allowed)"
+                ),
+            ) {
+                Ok(s) => ctx.throw(s.into()),
+                Err(ex) => ex,
+            },
+        )
     }
 }
 
