@@ -6,6 +6,7 @@
 
 use clap::Parser;
 
+mod attach;
 mod sim_runner;
 
 #[derive(Parser)]

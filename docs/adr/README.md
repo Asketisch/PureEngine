@@ -15,6 +15,7 @@
 | [0009](0009-game-data-management-and-deterministic-replay.md) | 统一游戏数据管理、高保真现场恢复与确定性回放架构 | 已接受（2026-12-25，L2/L3；设计规范见 [data-and-replay.md](../data-and-replay.md)，实现证据回填至 [status.md](../status.md)） |
 | [0010](0010-verification-invariants-and-fuzz-shrinking.md) | 条件推进（`app.step_until`）、持续不变量守卫与自动最小化复现 | 已接受并实现 [V0 非GPU]（2026-12-25，L1/L2） |
 | [0011](0011-procedural-assets-spatial-and-gameplay-primitives.md) | 程序化资产、空间查询与声明式玩法原语 | 已接受并实现 [V0 非GPU]（2026-12-25，L1） |
+| [0012](0012-live-attach-extensions-and-distribution.md) | 实时模拟器 Attach、Rust 扩展 SDK、版本兼容性与分发调研 | 已接受并实现核心项 [V0 非GPU]（2026-12-25，L1/L2；WASM 仅调研未实测） |
 
 ## 编写规范
 

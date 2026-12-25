@@ -69,6 +69,8 @@ max_replay_journal_events = 100000 # 内存黑匣子日志帧上限（ADR-0009�
 | `version` | 否 | `0.1.0` | 项目版本字符串，不参与兼容性判定 |
 | `description` | 否 | 空 | 项目说明 |
 | `dimension` | 否 | `2d` | `2d` 或 `3d`；仅驱动模板、检查提示和默认假设，不禁止另一维度类型 |
+| `engine_version` | 否 | 空 | 可选 PureEngine 版本要求（支持 `X`、`X.Y`、`X.Y.Z`、`^`、`>=`、`=`），不匹配时 `pure check` 输出 warning |
+| `schema_version` | 否 | 空 | 可选清单 Schema 版本号（当前期望 `1`），不匹配时 `pure check` 输出 warning |
 
 ### 3.2 `[window]`
 

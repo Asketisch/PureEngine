@@ -283,6 +283,8 @@ pub(crate) fn handle_input_and_manifest(ctx: &mut EngineCtx) {
         let mut trigger_relaunch = false;
         let mut toggle_pause = false;
         let mut step_once = false;
+        let mut quick_checkpoint = false;
+        let mut dump_incident = false;
         let mut take_shot = false;
         let mut resized: Option<(u32, u32)> = None;
 
@@ -309,6 +311,12 @@ pub(crate) fn handle_input_and_manifest(ctx: &mut EngineCtx) {
             }
             if keys.just_pressed(KeyCode::F9) {
                 sim.show_errors = !sim.show_errors;
+            }
+            if keys.just_pressed(KeyCode::F10) {
+                quick_checkpoint = true;
+            }
+            if keys.just_pressed(KeyCode::F11) {
+                dump_incident = true;
             }
             if keys.just_pressed(KeyCode::F12) {
                 take_shot = true;
@@ -339,6 +347,47 @@ pub(crate) fn handle_input_and_manifest(ctx: &mut EngineCtx) {
         if let Some((w, h)) = resized {
             ctx.session().width = w;
             ctx.session().height = h;
+        }
+        if quick_checkpoint {
+            match ctx.call_as(
+                crate::ctx::Origin::Host,
+                "state.checkpoint",
+                pure_spec::json!({ "label": format!("sim-bookmark-{frame}"), "pinned": true }),
+            ) {
+                Ok(v) => {
+                    let slot = v.get("slot_id").and_then(|s| s.as_str()).unwrap_or("ok");
+                    sim.set_notice(format!("checkpoint {slot}"), frame);
+                }
+                Err(err) => {
+                    ctx.log(
+                        LogLevel::Warn,
+                        format!("simulator checkpoint failed: {err}"),
+                    );
+                    sim.set_notice(format!("ckpt failed: {:?}", err.code), frame);
+                }
+            }
+        }
+        if dump_incident {
+            match ctx.call_as(
+                crate::ctx::Origin::Host,
+                "replay.dump_incident",
+                pure_spec::json!({
+                    "single_file": true,
+                    "reason": format!("manual F11 dump at frame {frame}"),
+                }),
+            ) {
+                Ok(v) => {
+                    let p = v.get("path").and_then(|s| s.as_str()).unwrap_or("saved");
+                    sim.set_notice(format!("dumped {p}"), frame);
+                }
+                Err(err) => {
+                    ctx.log(
+                        LogLevel::Warn,
+                        format!("simulator incident dump failed: {err}"),
+                    );
+                    sim.set_notice(format!("dump failed: {:?}", err.code), frame);
+                }
+            }
         }
         if take_shot {
             request_sim_screenshot(ctx, &mut sim, frame);
@@ -464,7 +513,7 @@ pub(crate) fn sync_overlay(world: &mut World) {
             .map(|n| format!(" | {n}"))
             .unwrap_or_default();
         text.0 = format!(
-            "FPS {fps:.0} | f {frame} | sim {sim_step} | rev {world_rev} | {run_state} | reloads {}{notice} | F3 HUD · F5 Reload · Shift+F5 Relaunch · F6 Pause · F7 Step · F8 Size · F9 Err · F12 Shot",
+            "FPS {fps:.0} | f {frame} | sim {sim_step} | rev {world_rev} | {run_state} | reloads {}{notice} | F3 HUD · F5 Reload · Shift+F5 Relaunch · F6 Pause · F7 Step · F8 Size · F9 Err · F10 Ckpt · F11 Dump · F12 Shot",
             sim.reload_count
         );
     }

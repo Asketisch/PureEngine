@@ -120,6 +120,12 @@ pub struct ProjectInfo {
     pub description: String,
     #[serde(default)]
     pub dimension: Dimension,
+    /// Optional PureEngine version requirement (e.g. `0.1`, `>=0.1.0`, `^0.1.0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
+    /// Optional `project.toml` schema version (current version is `1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u32>,
 }
 
 fn default_version() -> String {
@@ -594,6 +600,33 @@ impl Project {
     /// Static checks that need the files on disk: existence, language, permission tags.
     pub fn check(&self, root: &Path) -> Vec<ProjectProblem> {
         let mut problems = Vec::new();
+        if let Some(sv) = self.project.schema_version
+            && sv != 1
+        {
+            problems.push(
+                ProjectProblem::warning(
+                    "project.toml",
+                    format!(
+                        "unsupported [project] schema_version `{sv}` (this engine expects `1`)"
+                    ),
+                )
+                .with_hint("update `schema_version = 1` or upgrade PureEngine"),
+            );
+        }
+        if let Some(req) = self.project.engine_version.as_deref()
+            && !engine_version_matches(req, crate::engine::ENGINE_VERSION)
+        {
+            problems.push(
+                ProjectProblem::warning(
+                    "project.toml",
+                    format!(
+                        "project requires engine_version `{req}`, but current PureEngine is `{}`",
+                        crate::engine::ENGINE_VERSION
+                    ),
+                )
+                .with_hint("align `[project] engine_version` or run with a matching engine build"),
+            );
+        }
         for (field, message) in self.time.validate() {
             problems.push(ProjectProblem::error(
                 "project.toml",
@@ -679,6 +712,57 @@ pub fn manifest_template(name: &str, entry: &str, dimension: Dimension) -> Strin
     )
 }
 
+fn parse_ver_parts(raw: &str) -> Option<(u64, u64, u64, usize)> {
+    let clean = raw.trim().split('-').next().unwrap_or(raw.trim());
+    let parts: Vec<&str> = clean.split('.').collect();
+    if parts.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    let maj = parts[0].parse::<u64>().ok()?;
+    let min = parts
+        .get(1)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let pat = parts
+        .get(2)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    Some((maj, min, pat, parts.len()))
+}
+
+/// Lightweight semver compatibility check supporting `X`, `X.Y`, `X.Y.Z`, `^X.Y.Z`, `>=X.Y.Z`, `=X.Y.Z`.
+pub fn engine_version_matches(requirement: &str, current: &str) -> bool {
+    let req = requirement.trim();
+    if req.is_empty() || req == "*" {
+        return true;
+    }
+    let Some((cmaj, cmin, cpat, _)) = parse_ver_parts(current) else {
+        return false;
+    };
+    let cur = (cmaj, cmin, cpat);
+    if let Some(rest) = req.strip_prefix(">=") {
+        return parse_ver_parts(rest).is_some_and(|(a, b, c, _)| cur >= (a, b, c));
+    }
+    if let Some(rest) = req.strip_prefix('^') {
+        let Some((rmaj, rmin, rpat, _)) = parse_ver_parts(rest) else {
+            return false;
+        };
+        if rmaj > 0 {
+            return cmaj == rmaj && cur >= (rmaj, rmin, rpat);
+        }
+        return cmaj == 0 && cmin == rmin && cpat >= rpat;
+    }
+    let exact = req.strip_prefix('=').unwrap_or(req);
+    let Some((rmaj, rmin, rpat, n)) = parse_ver_parts(exact) else {
+        return false;
+    };
+    match n {
+        1 => cmaj == rmaj,
+        2 => cmaj == rmaj && cmin == rmin,
+        _ => cur == (rmaj, rmin, rpat),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -724,5 +808,36 @@ mod tests {
             "reserved tags are not in the * snapshot"
         );
         assert_eq!(Permissions::default().unknown_grants(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn engine_and_schema_version_checks_warn_on_mismatch() {
+        assert!(engine_version_matches("0.1", "0.1.0"));
+        assert!(engine_version_matches("^0.1.0", "0.1.5"));
+        assert!(!engine_version_matches("^0.2.0", "0.1.0"));
+        assert!(engine_version_matches(">=0.1.0", "0.2.0"));
+        assert!(!engine_version_matches(">=0.2.0", "0.1.9"));
+
+        let root = std::env::temp_dir().join(format!("pure-ver-check-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(root.join("scripts"));
+        let _ = std::fs::write(root.join("scripts/main.lua"), "");
+        let proj = Project::parse(
+            "[project]\nname = \"v\"\nentry = \"scripts/main.lua\"\nengine_version = \"^9.0.0\"\nschema_version = 2\n",
+        )
+        .unwrap();
+        let problems = proj.check(&root);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.message.contains("schema_version")),
+            "{problems:?}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.message.contains("engine_version")),
+            "{problems:?}"
+        );
     }
 }

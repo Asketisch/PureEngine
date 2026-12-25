@@ -99,8 +99,8 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
    - 脚本：默认在内存中覆盖 `clean_on_reload = true`（不改写磁盘 `project.toml`，可用 `--no-clean` 退出），复用递归依赖监听与 A4 失败回滚；
    - 资产：模拟器模式显式设置 `AssetPlugin::watch_for_changes_override = Some(true)`，release 预编译模拟器同样实时刷新 `assets/`；
    - 清单：`project.toml` 变化或按 `Shift+F5` 触发 Relaunch（窗口模式下 `exec`/重拉起自身二进制以规避 `winit` 单进程单 `EventLoop` 限制，无渲染/无头模式在进程内重建）。
-3. **叠加层与快捷键**（全部标记 `EngineOwned`，不污染 `world.query` / `scene.snapshot` / `world.clear`）：`F3` 切换 HUD、`F5` 热重载、`Shift+F5` Relaunch、`F6` 暂停/恢复、`F7` 单步、`F8` 循环预览分辨率（项目原尺寸 / `1280x720` / `800x600` / `390x844`）、`F9` 展开/收起错误面板、`F12` 截图至 `.pure/screenshots/sim-<frame>.png`。
-4. **参数**：`[PROJECT_DIR]`、`--headless`、`--no-render`、`--frames N`、`--fixed-dt S`、`--no-hud`、`--no-clean`、`--no-watch`、`--no-auto-relaunch`、`--size WxH`、`--log-level LEVEL`。
+3. **叠加层与快捷键**（全部标记 `EngineOwned`，不污染 `world.query` / `scene.snapshot` / `world.clear`）：`F3` 切换 HUD、`F5` 热重载、`Shift+F5` Relaunch、`F6` 暂停/恢复、`F7` 单步、`F8` 循环预览分辨率（项目原尺寸 / `1280x720` / `800x600` / `390x844`）、`F9` 展开/收起错误面板、`F10` 保存固定检查点书签、`F11` 导出黑匣子事故包、`F12` 截图至 `.pure/screenshots/sim-<frame>.png`。
+4. **参数**：`[PROJECT_DIR]`、`--headless`、`--no-render`、`--frames N`、`--fixed-dt S`、`--no-hud`、`--no-clean`、`--no-watch`、`--no-auto-relaunch`、`--size WxH`、`--log-level LEVEL`、`--control-socket SOCKET_PATH`（Unix 下绑定 `0600` 权限套接字与 `.token` 文件，供 `pure call --attach` 与 `pure mcp --attach` 实时附着；非 Unix 返回显式不支持提示；详见 [ADR-0012](adr/0012-live-attach-extensions-and-distribution.md)）。
 
 ### 3.2 `pure run`
 

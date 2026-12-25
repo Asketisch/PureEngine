@@ -49,6 +49,9 @@ pub struct SimArgs {
     /// Terminal log level.
     #[arg(long, value_parser = ["trace", "debug", "info", "warn", "error"])]
     pub log_level: Option<String>,
+    /// Expose a local authenticated Unix domain socket for live `pure call/mcp --attach` (ADR-0012).
+    #[arg(long, value_name = "SOCKET_PATH")]
+    pub control_socket: Option<PathBuf>,
 }
 
 pub fn parse_size(raw: &str) -> Result<(u32, u32), String> {
@@ -222,8 +225,31 @@ pub fn run(global_project: Option<&Path>, args: SimArgs, json_mode: bool) -> i32
         // and recovers automatically once the script is saved.
         warn_script_syntax(&project);
 
-        let cfg = build_sim_config(&project, &args, mode);
-        let mut engine = match Engine::build(cfg, build_hosts(Some(&project))) {
+        let mut cfg = build_sim_config(&project, &args, mode);
+        let mut hosts = build_hosts(Some(&project));
+        let _control_server = if let Some(sock) = &args.control_socket {
+            match crate::attach::ControlSocketServer::start(sock) {
+                Ok((server, rpc_in, rpc_out)) => {
+                    cfg.rpc = true;
+                    hosts.rpc_in = Some(rpc_in);
+                    hosts.rpc_out = Some(rpc_out);
+                    #[cfg(unix)]
+                    eprintln!(
+                        "[sim] control socket listening at {} (token: {})",
+                        sock.display(),
+                        server.token_path().display()
+                    );
+                    Some(server)
+                }
+                Err(err) => {
+                    eprintln!("[sim] control socket failed: {err}");
+                    return 1;
+                }
+            }
+        } else {
+            None
+        };
+        let mut engine = match Engine::build(cfg, hosts) {
             Ok(e) => e,
             Err(e) => {
                 eprintln!("[sim] engine build failed: {e}");

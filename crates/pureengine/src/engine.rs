@@ -322,11 +322,24 @@ impl std::io::Write for SharedWriter {
     }
 }
 
+/// Rust extension hook allowing third-party crates to register reflected types and capabilities
+/// into the shared `TypeIndex`, `pure types`, MCP server, and `CheckpointV1` pipeline (ADR-0012).
+pub trait PureExtension: Send + Sync {
+    /// Human-readable extension name (used in diagnostics).
+    fn name(&self) -> &str;
+    /// Register reflected Bevy components, resources, messages, or `Assets<T>` on the `App`.
+    fn register_types(&self, _app: &mut App) {}
+    /// Register additional capabilities into the single shared `CapabilityRegistry`.
+    fn register_capabilities(&self, _registry: &mut crate::ctx::CapabilityRegistry) {}
+}
+
 /// Plumbing supplied by the front end when building an engine.
 #[derive(Default)]
 pub struct Hosts {
     /// Script language hosts (Lua, JS/TS). None in a render-less tool run.
     pub scripts: Vec<Box<dyn ScriptHost>>,
+    /// External Rust extensions registering custom components and capabilities (ADR-0012).
+    pub extensions: Vec<Arc<dyn PureExtension>>,
     /// Request channel reader for live JSON-RPC; `None` for one-shot use.
     pub rpc_in: Option<RpcIn>,
     /// Protocol output; `None` collects responses in memory.
@@ -352,7 +365,11 @@ impl Engine {
                 None,
             ));
         }
-        let registry = Arc::new(caps::build_registry());
+        let mut registry = caps::build_registry();
+        for ext in &hosts.extensions {
+            ext.register_capabilities(&mut registry);
+        }
+        let registry = Arc::new(registry);
         let output = Arc::new(Mutex::new(Vec::new()));
         let mut app = App::new();
         let summary = RunSummaryResource::default();
@@ -453,6 +470,9 @@ impl Engine {
                 register_world_components(&mut app);
                 register_types(&mut app);
             }
+        }
+        for ext in &hosts.extensions {
+            ext.register_types(&mut app);
         }
 
         let mut session = Session::new(registry.clone());

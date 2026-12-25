@@ -23,6 +23,7 @@ use pureengine::{
     project::{Dimension, Language, LoadedProject, manifest_template},
 };
 
+mod attach;
 mod exp_archive;
 mod exp_ast;
 mod exp_cmd;
@@ -107,6 +108,12 @@ enum Command {
         oneshot: bool,
         #[arg(long)]
         headless: bool,
+        /// Attach to a live `pure sim --control-socket` Unix socket (ADR-0012).
+        #[arg(long, value_name = "SOCKET_PATH", conflicts_with = "oneshot")]
+        attach: Option<PathBuf>,
+        /// Optional attach token (otherwise read from `PURE_ATTACH_TOKEN` or `<socket>.token`).
+        #[arg(long)]
+        token: Option<String>,
     },
     /// Large-scale A/B experiment governance, flow analysis, and archival (ADR-0008).
     Exp {
@@ -155,6 +162,12 @@ struct CallArgs {
     windowed: bool,
     #[arg(long)]
     frames: Option<u64>,
+    /// Send this capability call to a live `pure sim --control-socket` session (ADR-0012).
+    #[arg(long, value_name = "SOCKET_PATH")]
+    attach: Option<PathBuf>,
+    /// Optional attach token (otherwise read from `PURE_ATTACH_TOKEN` or `<socket>.token`).
+    #[arg(long)]
+    token: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -206,7 +219,15 @@ fn run(cli: Cli) -> i32 {
             session: _,
             oneshot,
             headless,
-        } => mcp::serve(cli.project.as_deref(), !oneshot, headless),
+            attach,
+            token,
+        } => mcp::serve(
+            cli.project.as_deref(),
+            !oneshot,
+            headless,
+            attach.as_deref(),
+            token.as_deref(),
+        ),
         Command::Exp { sub } => exp_cmd::run(cli.project.as_deref(), sub, json_mode),
         Command::Replay { sub } => replay_cmd::run(cli.project.as_deref(), sub, json_mode),
         Command::Fuzz(args) => fuzz_cmd::run(cli.project.as_deref(), args, json_mode),
@@ -806,6 +827,34 @@ fn cmd_call(project_arg: Option<&Path>, args: CallArgs, json_mode: bool) -> i32 
         Ok(v) => v,
         Err(e) => return usage_err(&e),
     };
+    if let Some(sock) = args.attach.as_deref() {
+        let mut client = match attach::AttachClient::connect(sock, args.token.as_deref()) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("{e}");
+                return 1;
+            }
+        };
+        let resp = match client.call(&args.capability, params) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("{e}");
+                return 1;
+            }
+        };
+        let value = resp.get("result").cloned();
+        let error = resp
+            .get("error")
+            .map(|e| e.get("data").cloned().unwrap_or_else(|| e.clone()));
+        let res = OneShotResult {
+            value,
+            error,
+            output: Vec::new(),
+            script_errors: 0,
+            update_frames: 0,
+        };
+        return print_one_shot(&res, json_mode);
+    }
     let project = match load_project_opt(project_arg) {
         Ok(p) => p,
         Err(e) => {
@@ -1450,11 +1499,30 @@ mod mcp {
         Ok(engine)
     }
 
-    pub fn serve(project_arg: Option<&Path>, persistent: bool, headless: bool) -> i32 {
+    enum SessionTarget {
+        Local(Box<Engine>),
+        Remote(crate::attach::AttachClient),
+    }
+
+    pub fn serve(
+        project_arg: Option<&Path>,
+        persistent: bool,
+        headless: bool,
+        attach: Option<&Path>,
+        attach_token: Option<&str>,
+    ) -> i32 {
         let registry = build_registry();
-        let mut engine = if persistent {
+        let mut engine: Option<SessionTarget> = if let Some(sock) = attach {
+            match crate::attach::AttachClient::connect(sock, attach_token) {
+                Ok(client) => Some(SessionTarget::Remote(client)),
+                Err(e) => {
+                    eprintln!("{e}");
+                    return 1;
+                }
+            }
+        } else if persistent {
             match build_session_engine(project_arg, headless) {
-                Ok(engine) => Some(engine),
+                Ok(engine) => Some(SessionTarget::Local(Box::new(engine))),
                 Err(e) => {
                     eprintln!("{e}");
                     return 1;
@@ -1591,24 +1659,33 @@ mod mcp {
             }
         });
         loop {
-            let line = match line_rx.recv_timeout(std::time::Duration::from_millis(16)) {
-                Ok(Ok(line)) => line,
-                Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if let Some(engine) = &mut engine {
-                        let running = engine
-                            .app
-                            .world()
-                            .get_resource::<pureengine::ctx::Session>()
-                            .is_some_and(|s| !s.paused);
-                        if running {
-                            engine.tick();
+            let needs_tick = matches!(
+                engine.as_ref(),
+                Some(SessionTarget::Local(eng))
+                    if eng
+                        .app
+                        .world()
+                        .get_resource::<pureengine::ctx::Session>()
+                        .is_some_and(|s| !s.paused || s.busy())
+            );
+            let line = if needs_tick {
+                match line_rx.recv_timeout(std::time::Duration::from_millis(16)) {
+                    Ok(Ok(line)) => line,
+                    Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if let Some(SessionTarget::Local(eng)) = &mut engine {
+                            eng.tick();
+                            if let Some(code) = finish_exit(eng) {
+                                return code;
+                            }
                         }
-                        if let Some(code) = finish_exit(engine) {
-                            return code;
-                        }
+                        continue;
                     }
-                    continue;
+                }
+            } else {
+                match line_rx.recv() {
+                    Ok(Ok(line)) => line,
+                    Ok(Err(_)) | Err(mpsc::RecvError) => break,
                 }
             };
             if line.trim().is_empty() {
@@ -1637,7 +1714,11 @@ mod mcp {
                 "initialize" => Ok(json!({
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
-                    "session_mode": if engine.is_some() { "persistent" } else { "oneshot" },
+                    "session_mode": match &engine {
+                        Some(SessionTarget::Remote(_)) => "attached",
+                        Some(SessionTarget::Local(_)) => "persistent",
+                        None => "oneshot",
+                    },
                     "serverInfo": {"name": "pureengine", "version": env!("CARGO_PKG_VERSION")},
                 })),
                 "ping" => Ok(json!({})),
@@ -1669,7 +1750,9 @@ mod mcp {
                 other => Err((-32601, format!("method not found: `{other}`"))),
             };
             if is_notification {
-                if let Some(code) = engine.as_mut().and_then(finish_exit) {
+                if let Some(SessionTarget::Local(eng)) = engine.as_mut()
+                    && let Some(code) = finish_exit(eng)
+                {
                     return code;
                 }
                 continue;
@@ -1684,7 +1767,9 @@ mod mcp {
             let text = format!("{}\n", serde_json::to_string(&resp).unwrap_or_default());
             let _ = stdout.write_all(text.as_bytes());
             let _ = stdout.flush();
-            if let Some(code) = engine.as_mut().and_then(finish_exit) {
+            if let Some(SessionTarget::Local(eng)) = engine.as_mut()
+                && let Some(code) = finish_exit(eng)
+            {
                 return code;
             }
         }
@@ -1705,7 +1790,7 @@ mod mcp {
         uri: &str,
         registry: &pureengine::ctx::CapabilityRegistry,
         project_arg: Option<&Path>,
-        session: Option<&mut Engine>,
+        session: Option<&mut SessionTarget>,
     ) -> Result<Value, String> {
         match uri {
             "pure://guide" => Ok(json!({
@@ -1742,7 +1827,7 @@ mod mcp {
                 }))
             }
             "pure://world/summary" => {
-                let Some(engine) = session else {
+                let Some(target) = session else {
                     return Ok(json!({
                         "contents": [{
                             "uri": uri,
@@ -1751,8 +1836,8 @@ mod mcp {
                         }]
                     }));
                 };
-                let stats = exec_on_session(engine, "app.stats", json!({}));
-                let viewport = exec_on_session(engine, "render.viewport_summary", json!({}));
+                let stats = exec_on_target(target, "app.stats", json!({}));
+                let viewport = exec_on_target(target, "render.viewport_summary", json!({}));
                 let body = json!({
                     "stats": stats.value.unwrap_or_else(|| json!({"error": stats.error})),
                     "viewport": viewport.value.unwrap_or_else(|| json!({"error": viewport.error})),
@@ -1766,7 +1851,7 @@ mod mcp {
                 }))
             }
             "pure://errors/recent" => {
-                let Some(engine) = session else {
+                let Some(target) = session else {
                     return Ok(json!({
                         "contents": [{
                             "uri": uri,
@@ -1775,8 +1860,8 @@ mod mcp {
                         }]
                     }));
                 };
-                let log_errs = exec_on_session(engine, "log.errors", json!({}));
-                let scripts = exec_on_session(engine, "script.list", json!({}));
+                let log_errs = exec_on_target(target, "log.errors", json!({}));
+                let scripts = exec_on_target(target, "script.list", json!({}));
                 let body = json!({
                     "log_errors": log_errs.value.unwrap_or_else(|| json!({"error": log_errs.error})),
                     "scripts": scripts.value.unwrap_or_else(|| json!({"error": scripts.error})),
@@ -1925,6 +2010,34 @@ mod mcp {
         }
     }
 
+    fn exec_on_target(target: &mut SessionTarget, cap: &str, params: Value) -> OneShotResult {
+        match target {
+            SessionTarget::Local(engine) => exec_on_session(engine, cap, params),
+            SessionTarget::Remote(client) => match client.call(cap, params) {
+                Ok(resp) => {
+                    let value = resp.get("result").cloned();
+                    let error = resp
+                        .get("error")
+                        .map(|e| e.get("data").cloned().unwrap_or_else(|| e.clone()));
+                    OneShotResult {
+                        value,
+                        error,
+                        output: Vec::new(),
+                        script_errors: 0,
+                        update_frames: 0,
+                    }
+                }
+                Err(e) => OneShotResult {
+                    value: None,
+                    error: Some(json!({"message": e})),
+                    output: Vec::new(),
+                    script_errors: 0,
+                    update_frames: 0,
+                },
+            },
+        }
+    }
+
     pub(crate) fn base64_encode(bytes: &[u8]) -> String {
         const TABLE: &[u8; 64] =
             b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1975,7 +2088,7 @@ mod mcp {
         mut arguments: Value,
         project_arg: Option<&Path>,
         headless: bool,
-        session: &mut Option<Engine>,
+        session: &mut Option<SessionTarget>,
     ) -> Value {
         match name {
             "check" => {
@@ -1995,8 +2108,8 @@ mod mcp {
                 };
             }
             "run" => {
-                let Some(engine) = session.as_mut() else {
-                    return json!({"content": [{"type": "text", "text": "`run` requires a persistent MCP session (omit `--oneshot`)"}], "isError": true});
+                let Some(target) = session.as_mut() else {
+                    return json!({"content": [{"type": "text", "text": "`run` requires a persistent or attached MCP session (omit `--oneshot`)"}], "isError": true});
                 };
                 let frames = arguments
                     .get("frames")
@@ -2009,7 +2122,7 @@ mod mcp {
                 {
                     obj.insert("dt".to_string(), dt.clone());
                 }
-                let step_res = exec_on_session(engine, "app.step", step_params);
+                let step_res = exec_on_target(target, "app.step", step_params);
                 if let Some(err) = step_res.error {
                     return json!({"content": [{"type": "text", "text": serde_json::to_string(&err).unwrap_or_default()}], "isError": true});
                 }
@@ -2025,7 +2138,7 @@ mod mcp {
                     {
                         obj.insert("annotate".to_string(), ann.clone());
                     }
-                    let shot_res = exec_on_session(engine, "app.screenshot", shot_params);
+                    let shot_res = exec_on_target(target, "app.screenshot", shot_params);
                     if let Some(err) = shot_res.error {
                         return json!({"content": [{"type": "text", "text": serde_json::to_string(&err).unwrap_or_default()}], "isError": true});
                     }
@@ -2046,11 +2159,11 @@ mod mcp {
             }
             "reset" => {
                 if session.is_none() {
-                    return json!({"content": [{"type": "text", "text": "`reset` requires a persistent MCP session (omit `--oneshot`)"}], "isError": true});
+                    return json!({"content": [{"type": "text", "text": "`reset` requires a persistent or attached MCP session (omit `--oneshot`)"}], "isError": true});
                 }
                 if let Some(checkpoint) = arguments.get("checkpoint").and_then(Value::as_str) {
-                    let engine = session.as_mut().unwrap();
-                    let res = exec_on_session(engine, "state.restore", json!({"path": checkpoint}));
+                    let target = session.as_mut().unwrap();
+                    let res = exec_on_target(target, "state.restore", json!({"path": checkpoint}));
                     return match (&res.error, &res.value) {
                         (Some(e), _) => {
                             json!({"content": [{"type": "text", "text": serde_json::to_string(e).unwrap_or_default()}], "isError": true})
@@ -2063,11 +2176,14 @@ mod mcp {
                         }
                     };
                 }
+                if matches!(session.as_ref(), Some(SessionTarget::Remote(_))) {
+                    return json!({"content": [{"type": "text", "text": "cold engine reset is not supported on an attached simulator; pass `checkpoint` to restore or restart the simulator"}], "isError": true});
+                }
                 return match build_session_engine(project_arg, headless) {
                     Ok(fresh) => {
-                        *session = Some(fresh);
+                        *session = Some(SessionTarget::Local(Box::new(fresh)));
                         let stats =
-                            exec_on_session(session.as_mut().unwrap(), "app.stats", json!({}));
+                            exec_on_target(session.as_mut().unwrap(), "app.stats", json!({}));
                         let payload = json!({
                             "reset": true,
                             "mode": if headless { "headless" } else { "no_render" },
@@ -2137,10 +2253,10 @@ mod mcp {
         params: Value,
         project_arg: Option<&Path>,
         mode: Mode,
-        session: Option<&mut Engine>,
+        session: Option<&mut SessionTarget>,
     ) -> OneShotResult {
-        if let Some(engine) = session {
-            exec_on_session(engine, cap, params)
+        if let Some(target) = session {
+            exec_on_target(target, cap, params)
         } else {
             let project = match load_project_opt(project_arg) {
                 Ok(p) => p,
@@ -2169,7 +2285,7 @@ mod mcp {
         params: Value,
         project_arg: Option<&Path>,
         mode: Mode,
-        session: Option<&mut Engine>,
+        session: Option<&mut SessionTarget>,
     ) -> Value {
         let res = exec_capability(cap, params, project_arg, mode, session);
         match (&res.error, &res.value) {
