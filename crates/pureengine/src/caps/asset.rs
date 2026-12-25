@@ -104,6 +104,7 @@ fn register_asset<A: Asset>(
     kind: &str,
     asset: A,
     bytes: u64,
+    recipe: Option<pure_spec::replay::AssetRecipe>,
 ) -> Result<String> {
     let type_name = short_name(std::any::type_name::<A>());
     let limits = ctx.session().limits.clone();
@@ -128,12 +129,10 @@ fn register_asset<A: Asset>(
         ));
     }
     let handle = ctx.world().resource_mut::<Assets<A>>().add(asset);
-    let key = ctx.world().resource_mut::<RuntimeAssets>().insert_sized(
-        kind,
-        &type_name,
-        handle.into(),
-        bytes,
-    );
+    let key = ctx
+        .world()
+        .resource_mut::<RuntimeAssets>()
+        .insert_sized_with_recipe(kind, &type_name, handle.into(), bytes, recipe);
     let origin = ctx.session().origin.clone();
     let owner = ctx
         .session()
@@ -425,7 +424,7 @@ fn inspect(ctx: &mut EngineCtx, params: InspectParams) -> Result<Value> {
 
 // ------------------------------------------------------------------ procedural assets
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateMeshParams {
     /// `cube`, `plane`, `sphere`, `circle`, `ellipse`, `rectangle`, `regular_polygon`,
@@ -484,7 +483,7 @@ struct CreatedMaterial {
     asset_type: &'static str,
 }
 
-fn create_mesh(ctx: &mut EngineCtx, params: CreateMeshParams) -> Result<CreatedMesh> {
+fn build_mesh_asset(params: &CreateMeshParams) -> Result<bevy::mesh::Mesh> {
     let size = dimension(params.size, 1.0, "size")?;
     let radius = dimension(params.radius, 0.5, "radius")?;
     let half_width = dimension(params.half_width, 0.5, "half_width")?;
@@ -523,10 +522,18 @@ fn create_mesh(ctx: &mut EngineCtx, params: CreateMeshParams) -> Result<CreatedM
             ));
         }
     };
+    Ok(mesh)
+}
+
+fn create_mesh(ctx: &mut EngineCtx, params: CreateMeshParams) -> Result<CreatedMesh> {
+    let mesh = build_mesh_asset(&params)?;
     let vertices = mesh.count_vertices();
     let indices = mesh.indices().map(|indices| indices.len()).unwrap_or(0);
     let mb = mesh_bytes(&mesh);
-    let reference = register_asset(ctx, "mesh", mesh, mb)?;
+    let recipe = pure_spec::replay::AssetRecipe::Mesh {
+        params: serde_json::to_value(&params).unwrap_or(Value::Null),
+    };
+    let reference = register_asset(ctx, "mesh", mesh, mb, Some(recipe))?;
     Ok(CreatedMesh {
         reference,
         shape: params.shape,
@@ -535,7 +542,7 @@ fn create_mesh(ctx: &mut EngineCtx, params: CreateMeshParams) -> Result<CreatedM
     })
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTextureParams {
     pub width: u32,
@@ -545,7 +552,7 @@ pub struct CreateTextureParams {
     pub color: Value,
 }
 
-fn create_texture(ctx: &mut EngineCtx, params: CreateTextureParams) -> Result<Value> {
+fn build_texture_asset(params: &CreateTextureParams) -> Result<(Image, u32, u32)> {
     let width = params.width.clamp(1, 4096);
     let height = params.height.clamp(1, 4096);
     let (r, g, b, a) = color_from_json(&params.color, "color")?;
@@ -566,16 +573,25 @@ fn create_texture(ctx: &mut EngineCtx, params: CreateTextureParams) -> Result<Va
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     );
+    Ok((image, width, height))
+}
+
+fn create_texture(ctx: &mut EngineCtx, params: CreateTextureParams) -> Result<Value> {
+    let (image, width, height) = build_texture_asset(&params)?;
+    let recipe = pure_spec::replay::AssetRecipe::Texture {
+        params: serde_json::to_value(&params).unwrap_or(Value::Null),
+    };
     let reference = register_asset(
         ctx,
         "texture",
         image.clone(),
         image_bytes(image.width(), image.height()),
+        Some(recipe),
     )?;
     Ok(json!({ "ref": reference, "width": width, "height": height }))
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateMaterial2dParams {
     /// Tint of the mesh or texture.
@@ -586,10 +602,10 @@ pub struct CreateMaterial2dParams {
     pub texture: Option<String>,
 }
 
-fn create_material_2d(
+fn build_material_2d_asset(
     ctx: &mut EngineCtx,
-    params: CreateMaterial2dParams,
-) -> Result<CreatedMaterial> {
+    params: &CreateMaterial2dParams,
+) -> Result<ColorMaterial> {
     let types = types(ctx.world());
     let mut json = json!({});
     if let Some(color) = &params.color {
@@ -598,8 +614,18 @@ fn create_material_2d(
     if let Some(texture) = &params.texture {
         json["texture"] = json!(texture);
     }
-    let material: ColorMaterial = components::build_typed(ctx.world(), &types, &json, "fields")?;
-    let reference = register_asset(ctx, "material2d", material, 1024)?;
+    components::build_typed(ctx.world(), &types, &json, "fields")
+}
+
+fn create_material_2d(
+    ctx: &mut EngineCtx,
+    params: CreateMaterial2dParams,
+) -> Result<CreatedMaterial> {
+    let material = build_material_2d_asset(ctx, &params)?;
+    let recipe = pure_spec::replay::AssetRecipe::Material2d {
+        params: serde_json::to_value(&params).unwrap_or(Value::Null),
+    };
+    let reference = register_asset(ctx, "material2d", material, 1024, Some(recipe))?;
     Ok(CreatedMaterial {
         reference,
         asset_type: "ColorMaterial",
@@ -614,25 +640,178 @@ fn create_material_2d(
 /// is no wrapping `fields` object, so a stray wrapper key surfaces as an unknown-field
 /// error from the codec (with suggestions), not silently ignored. `deny_unknown_fields`
 /// cannot apply to a flattened map; unknown-field rejection happens in `build_typed`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CreateMaterial3dParams {
     #[serde(flatten)]
     pub fields: BTreeMap<String, Value>,
+}
+
+fn build_material_3d_asset(
+    ctx: &mut EngineCtx,
+    params: &CreateMaterial3dParams,
+) -> Result<StandardMaterial> {
+    let types = types(ctx.world());
+    let fields = Value::Object(
+        params
+            .fields
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    );
+    components::build_typed(ctx.world(), &types, &fields, "fields")
 }
 
 fn create_material_3d(
     ctx: &mut EngineCtx,
     params: CreateMaterial3dParams,
 ) -> Result<CreatedMaterial> {
-    let types = types(ctx.world());
-    let fields = Value::Object(params.fields.into_iter().collect());
-    let material: StandardMaterial =
-        components::build_typed(ctx.world(), &types, &fields, "fields")?;
-    let reference = register_asset(ctx, "material", material, 4096)?;
+    let material = build_material_3d_asset(ctx, &params)?;
+    let recipe = pure_spec::replay::AssetRecipe::Material3d {
+        params: serde_json::to_value(&params).unwrap_or(Value::Null),
+    };
+    let reference = register_asset(ctx, "material", material, 4096, Some(recipe))?;
     Ok(CreatedMaterial {
         reference,
         asset_type: "StandardMaterial",
     })
+}
+
+/// Zero-side-effect validation of a checkpoint's `RuntimeAssetRecord` before atomic restore.
+pub(crate) fn validate_asset_record(
+    record: &pure_spec::replay::RuntimeAssetRecord,
+    path: &str,
+) -> Result<u64> {
+    let Some(recipe) = &record.recipe else {
+        return Err(EngineError::param_error(
+            path,
+            format!(
+                "runtime asset `{}` has no deterministic recipe and cannot be recreated",
+                record.key
+            ),
+            None,
+        ));
+    };
+    match recipe {
+        pure_spec::replay::AssetRecipe::Mesh { params } => {
+            let p: CreateMeshParams = serde_json::from_value(params.clone()).map_err(|e| {
+                EngineError::param_error(path, format!("invalid mesh recipe: {e}"), None)
+            })?;
+            let mesh = build_mesh_asset(&p)?;
+            Ok(mesh_bytes(&mesh))
+        }
+        pure_spec::replay::AssetRecipe::Texture { params } => {
+            let p: CreateTextureParams = serde_json::from_value(params.clone()).map_err(|e| {
+                EngineError::param_error(path, format!("invalid texture recipe: {e}"), None)
+            })?;
+            let (img, _, _) = build_texture_asset(&p)?;
+            Ok(image_bytes(img.width(), img.height()))
+        }
+        pure_spec::replay::AssetRecipe::Material2d { params } => {
+            let _: CreateMaterial2dParams =
+                serde_json::from_value(params.clone()).map_err(|e| {
+                    EngineError::param_error(path, format!("invalid material2d recipe: {e}"), None)
+                })?;
+            Ok(1024)
+        }
+        pure_spec::replay::AssetRecipe::Material3d { params } => {
+            let _: CreateMaterial3dParams =
+                serde_json::from_value(params.clone()).map_err(|e| {
+                    EngineError::param_error(path, format!("invalid material3d recipe: {e}"), None)
+                })?;
+            Ok(4096)
+        }
+    }
+}
+
+/// Recreate a runtime asset under its exact original `runtime:<kind>/<n>` key (ADR-0009).
+pub(crate) fn restore_asset_record(
+    ctx: &mut EngineCtx,
+    record: &pure_spec::replay::RuntimeAssetRecord,
+) -> Result<()> {
+    let Some(recipe) = &record.recipe else {
+        return Err(EngineError::invalid_state(format!(
+            "runtime asset `{}` is missing its creation recipe",
+            record.key
+        )));
+    };
+    match recipe {
+        pure_spec::replay::AssetRecipe::Mesh { params } => {
+            let p: CreateMeshParams = serde_json::from_value(params.clone())
+                .map_err(|e| EngineError::invalid_params(format!("invalid mesh recipe: {e}")))?;
+            let mesh = build_mesh_asset(&p)?;
+            let bytes = mesh_bytes(&mesh);
+            let handle = ctx
+                .world()
+                .resource_mut::<Assets<bevy::mesh::Mesh>>()
+                .add(mesh);
+            ctx.world().resource_mut::<RuntimeAssets>().insert_with_key(
+                &record.key,
+                &record.kind,
+                "Mesh",
+                handle.into(),
+                bytes,
+                record.owner.clone(),
+                Some(recipe.clone()),
+            );
+        }
+        pure_spec::replay::AssetRecipe::Texture { params } => {
+            let p: CreateTextureParams = serde_json::from_value(params.clone())
+                .map_err(|e| EngineError::invalid_params(format!("invalid texture recipe: {e}")))?;
+            let (image, _, _) = build_texture_asset(&p)?;
+            let bytes = image_bytes(image.width(), image.height());
+            let handle = ctx.world().resource_mut::<Assets<Image>>().add(image);
+            ctx.world().resource_mut::<RuntimeAssets>().insert_with_key(
+                &record.key,
+                &record.kind,
+                "Image",
+                handle.into(),
+                bytes,
+                record.owner.clone(),
+                Some(recipe.clone()),
+            );
+        }
+        pure_spec::replay::AssetRecipe::Material2d { params } => {
+            let p: CreateMaterial2dParams =
+                serde_json::from_value(params.clone()).map_err(|e| {
+                    EngineError::invalid_params(format!("invalid material2d recipe: {e}"))
+                })?;
+            let material = build_material_2d_asset(ctx, &p)?;
+            let handle = ctx
+                .world()
+                .resource_mut::<Assets<ColorMaterial>>()
+                .add(material);
+            ctx.world().resource_mut::<RuntimeAssets>().insert_with_key(
+                &record.key,
+                &record.kind,
+                "ColorMaterial",
+                handle.into(),
+                1024,
+                record.owner.clone(),
+                Some(recipe.clone()),
+            );
+        }
+        pure_spec::replay::AssetRecipe::Material3d { params } => {
+            let p: CreateMaterial3dParams =
+                serde_json::from_value(params.clone()).map_err(|e| {
+                    EngineError::invalid_params(format!("invalid material3d recipe: {e}"))
+                })?;
+            let material = build_material_3d_asset(ctx, &p)?;
+            let handle = ctx
+                .world()
+                .resource_mut::<Assets<StandardMaterial>>()
+                .add(material);
+            ctx.world().resource_mut::<RuntimeAssets>().insert_with_key(
+                &record.key,
+                &record.kind,
+                "StandardMaterial",
+                handle.into(),
+                4096,
+                record.owner.clone(),
+                Some(recipe.clone()),
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

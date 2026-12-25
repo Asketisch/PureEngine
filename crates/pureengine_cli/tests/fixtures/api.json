@@ -1686,6 +1686,342 @@
       "stability": "stable"
     },
     {
+      "name": "data.delete",
+      "group": "data",
+      "summary": "Delete a key or namespace from the managed game data store",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DataDeleteParams",
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "description": "Logical namespace (default `\"game\"`).",
+            "type": "string",
+            "default": "game"
+          },
+          "key": {
+            "description": "Specific key to delete; omit to clear the entire namespace.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "delete key",
+          "params": {
+            "namespace": "game",
+            "key": "score"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "data.get",
+      "group": "data",
+      "summary": "Read a key or namespace from the managed authoritative game data store",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DataGetParams",
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "description": "Logical namespace (default `\"game\"`).",
+            "type": "string",
+            "default": "game"
+          },
+          "key": {
+            "description": "Specific key to read; omit to return the entire namespace object.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "read score",
+          "params": {
+            "namespace": "game",
+            "key": "score"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "data.list",
+      "group": "data",
+      "summary": "List namespaces, keys, and memory usage of the managed game data store",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DataListParams",
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "data.load",
+      "group": "data",
+      "summary": "Load persisted game data from `.pure/data/`",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DataLoadParams",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "Slot name or relative path under `.pure/data/`.",
+            "type": "string"
+          },
+          "merge": {
+            "description": "When `true` (default), merge loaded namespaces into existing data; `false` replaces all.",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "load slot",
+          "params": {
+            "path": "slot1.json"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "fs.read"
+    },
+    {
+      "name": "data.rng_next",
+      "group": "data",
+      "summary": "Draw the next deterministic random value from a named stream",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "RngNextParams",
+        "type": "object",
+        "properties": {
+          "stream": {
+            "type": "string",
+            "default": "default"
+          },
+          "kind": {
+            "description": "Output kind: `\"f64\"` (default, `[0, 1)`), `\"u64\"`, `\"bool\"`, or `\"range\"` (inclusive `[min, max]`).",
+            "type": "string",
+            "default": "f64"
+          },
+          "min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "default": null
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "draw 1..=6",
+          "params": {
+            "stream": "default",
+            "kind": "range",
+            "min": 1,
+            "max": 6
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "data.rng_seed",
+      "group": "data",
+      "summary": "Seed or reset a named deterministic PRNG stream",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "RngSeedParams",
+        "type": "object",
+        "properties": {
+          "stream": {
+            "type": "string",
+            "default": "default"
+          },
+          "seed": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "seed"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "seed default stream",
+          "params": {
+            "stream": "default",
+            "seed": 42
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "data.save",
+      "group": "data",
+      "summary": "Atomically persist managed game data to `.pure/data/`",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DataSaveParams",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "Slot name or relative path under `.pure/data/` (e.g. `\"slot1.json\"`).",
+            "type": "string"
+          },
+          "namespace": {
+            "description": "Optional namespace subset; omit to save all namespaces.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "save slot",
+          "params": {
+            "path": "slot1.json"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "fs.write"
+    },
+    {
+      "name": "data.set",
+      "group": "data",
+      "summary": "Write a JSON value to the managed authoritative game data store",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DataSetParams",
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "description": "Logical namespace (default `\"game\"`).",
+            "type": "string",
+            "default": "game"
+          },
+          "key": {
+            "type": "string"
+          },
+          "value": true
+        },
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "value"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "set score",
+          "params": {
+            "namespace": "game",
+            "key": "score",
+            "value": 10
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
       "name": "experiment.assignment",
       "group": "experiment",
       "summary": "Return the current frozen experiment assignment snapshot and attached scopes",
@@ -3326,6 +3662,390 @@
       "permission": "engine.control"
     },
     {
+      "name": "replay.arm_recorder",
+      "group": "replay",
+      "summary": "Enable or disable the bounded in-memory flight recorder",
+      "description": "Maintains a coherent rolling window of keyframes and journal events in memory within `[limits]` caps for zero-setup crash dumps and live rewind.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ArmRecorderParams",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "description": "Enable (`true`) or disable (`false`) the in-memory bounded flight recorder.",
+            "type": "boolean",
+            "default": true
+          },
+          "keyframe_interval": {
+            "description": "Keyframe interval in simulation steps (default `60`).",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "default": 60
+          },
+          "hash_every_frame": {
+            "description": "Hash every simulated frame in the rolling journal (default `false`).",
+            "type": "boolean",
+            "default": false
+          },
+          "auto_freeze_on_error": {
+            "description": "Automatically dump an incident bundle on script error or `world_tainted` (default `true`).",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "arm flight recorder",
+          "params": {
+            "enabled": true,
+            "keyframe_interval": 30
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control",
+      "control_plane_only": true
+    },
+    {
+      "name": "replay.dump_incident",
+      "group": "replay",
+      "summary": "Export a self-contained incident replay bundle with out-of-band diagnostics",
+      "description": "Packages the latest coherent keyframe window, journal, live crash checkpoint, logs, script errors, and call stats into `.pure/replays/`.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DumpIncidentParams",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "Output path under `.pure/replays/` (auto-generated under `incidents/` if omitted).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "single_file": {
+            "description": "Export as a self-contained single-file `*.purereplay.json` (default `true`; `false` writes a directory bundle).",
+            "type": "boolean",
+            "default": true
+          },
+          "reason": {
+            "description": "Human-readable reason attached to `diagnostics.json` and `manifest.notes`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "dump single-file incident",
+          "params": {
+            "path": "incidents/bug.purereplay.json",
+            "reason": "assertion failed"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "fs.write",
+      "control_plane_only": true
+    },
+    {
+      "name": "replay.load",
+      "group": "replay",
+      "summary": "Load a replay directory or `*.purereplay.json` bundle and check integrity/fingerprint",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "LoadParams",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "Relative path under `.pure/replays/` to a replay directory or `*.purereplay.json` bundle.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "load bundle",
+          "params": {
+            "path": "smoke"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "fs.read",
+      "control_plane_only": true
+    },
+    {
+      "name": "replay.play",
+      "group": "replay",
+      "summary": "Deterministically replay the loaded bundle to completion or `until_step` (async)",
+      "description": "Restores the initial keyframe, replays recorded external ops and window inputs with exact dt, and verifies keyframe hashes.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "PlayParams",
+        "type": "object",
+        "properties": {
+          "until_step": {
+            "description": "Optional target `sim_step` to stop at (default: replay to the end of the journal).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "verify_hashes": {
+            "description": "Verify `state_hash` at recorded keyframes / hashed frames (default `true`).",
+            "type": "boolean",
+            "default": true
+          },
+          "pause_on_divergence": {
+            "description": "Stop and pause immediately on the first detected hash divergence (default `true`).",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "execution": "async",
+      "accepted": {
+        "type": "object",
+        "properties": {
+          "op_id": {
+            "type": "string",
+            "description": "Monotonic operation id (`op-<session_id>-<seq>`)."
+          },
+          "capability": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "running",
+              "succeeded",
+              "failed",
+              "timed_out",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "op_id",
+          "capability",
+          "status"
+        ]
+      },
+      "examples": [
+        {
+          "title": "replay and verify",
+          "params": {
+            "verify_hashes": true
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control",
+      "control_plane_only": true
+    },
+    {
+      "name": "replay.seek",
+      "group": "replay",
+      "summary": "Seek to an arbitrary `sim_step` via nearest keyframe restore + deterministic replay (async)",
+      "description": "Finds the latest keyframe `K <= sim_step`, restores it atomically, replays `sim_step - K` steps, and pauses at the settled target state.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SeekParams",
+        "type": "object",
+        "properties": {
+          "sim_step": {
+            "description": "Target simulation step to seek to (restores nearest keyframe `K <= sim_step` and replays `sim_step - K` steps).",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "verify_hashes": {
+            "description": "Verify `state_hash` while replaying from the base keyframe (default `true`).",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "sim_step"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "execution": "async",
+      "accepted": {
+        "type": "object",
+        "properties": {
+          "op_id": {
+            "type": "string",
+            "description": "Monotonic operation id (`op-<session_id>-<seq>`)."
+          },
+          "capability": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "running",
+              "succeeded",
+              "failed",
+              "timed_out",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "op_id",
+          "capability",
+          "status"
+        ]
+      },
+      "examples": [
+        {
+          "title": "seek to step 73",
+          "params": {
+            "sim_step": 73
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control",
+      "control_plane_only": true
+    },
+    {
+      "name": "replay.start",
+      "group": "replay",
+      "summary": "Start deterministic recording into `.pure/replays/<replay_id>/`",
+      "description": "Captures an initial authoritative keyframe and streams per-frame journal entries plus periodic keyframes.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "StartParams",
+        "type": "object",
+        "properties": {
+          "replay_id": {
+            "description": "Directory name under `.pure/replays/<replay_id>/` (auto-generated if omitted).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "keyframe_interval": {
+            "description": "Capture an authoritative keyframe every N simulation steps (default `60`; `0` disables periodic keyframes).",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "default": 60
+          },
+          "hash_every_frame": {
+            "description": "Compute and record `state_hash` on every simulated frame for exact per-frame divergence pinning (default `false`).",
+            "type": "boolean",
+            "default": false
+          },
+          "auto_freeze_on_error": {
+            "description": "Automatically dump a `.purereplay.json` incident bundle on script error or `world_tainted` (default `true`).",
+            "type": "boolean",
+            "default": true
+          },
+          "notes": {
+            "description": "Optional human-readable notes saved in `manifest.json`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "start recording",
+          "params": {
+            "replay_id": "smoke",
+            "keyframe_interval": 60
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control",
+      "control_plane_only": true
+    },
+    {
+      "name": "replay.status",
+      "group": "replay",
+      "summary": "Current recording, playback, flight recorder, checkpoint ring, and divergence status (control bypass)",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "replay.stop",
+      "group": "replay",
+      "summary": "Stop active recording and persist final keyframe and manifest",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control",
+      "control_plane_only": true
+    },
+    {
       "name": "scene.restore",
       "group": "scene",
       "summary": "Recreate entities from a snapshot",
@@ -4220,6 +4940,361 @@
         }
       },
       "danger": "mutating",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
+      "name": "state.checkpoint",
+      "group": "state",
+      "summary": "Capture a lossless authoritative checkpoint into memory and optionally persist it",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CheckpointParams",
+        "type": "object",
+        "properties": {
+          "label": {
+            "description": "Optional label for the memory ring slot.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "pinned": {
+            "description": "Pin this slot so rolling eviction never drops it (default `false`).",
+            "type": "boolean",
+            "default": false
+          },
+          "path": {
+            "description": "Optional file path under `.pure/replays/` (or `.pure/saves/` if prefixed) to persist the checkpoint.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "inline": {
+            "description": "Include the full checkpoint JSON inline in the response (default `false`).",
+            "type": "boolean",
+            "default": false
+          },
+          "include_scripts": {
+            "description": "Include script `on_snapshot` hook outputs (default `true`).",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "capture pinned baseline",
+          "params": {
+            "label": "start",
+            "pinned": true
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
+      "name": "state.checkpoints",
+      "group": "state",
+      "summary": "List in-memory checkpoint ring slots and memory quota usage (control bypass)",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "state.diff",
+      "group": "state",
+      "summary": "Compare two checkpoints (or live world vs a checkpoint) at field-path granularity",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "StateDiffParams",
+        "type": "object",
+        "properties": {
+          "expected_slot_id": {
+            "description": "Expected checkpoint memory slot id.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "expected_path": {
+            "description": "Expected checkpoint file path under `.pure/replays/` or `.pure/saves/`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "expected_checkpoint": {
+            "description": "Expected inline `CheckpointV1` JSON.",
+            "default": null
+          },
+          "actual_slot_id": {
+            "description": "Actual checkpoint memory slot id (omit all `actual_*` to diff against live world).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "actual_path": {
+            "description": "Actual checkpoint file path.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "actual_checkpoint": {
+            "description": "Actual inline `CheckpointV1` JSON.",
+            "default": null
+          },
+          "max_changes": {
+            "description": "Max field-level changes to return (default 128).",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 128
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "StateDiff",
+        "type": "object",
+        "properties": {
+          "equal": {
+            "type": "boolean"
+          },
+          "expected_step": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "actual_step": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "expected_hash": {
+            "type": "string"
+          },
+          "actual_hash": {
+            "type": "string"
+          },
+          "diverged_domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/FieldDiff"
+            },
+            "default": []
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "equal",
+          "expected_step",
+          "actual_step",
+          "expected_hash",
+          "actual_hash",
+          "truncated"
+        ],
+        "$defs": {
+          "FieldDiff": {
+            "type": "object",
+            "properties": {
+              "domain": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "expected": true,
+              "actual": true
+            },
+            "required": [
+              "domain",
+              "path",
+              "kind"
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "diff live world against cp-1",
+          "params": {
+            "expected_slot_id": "cp-1"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "state.hash",
+      "group": "state",
+      "summary": "Compute canonical SHA-256 hashes of authoritative simulation state (control bypass)",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "HashParams",
+        "type": "object",
+        "properties": {
+          "include_scripts": {
+            "description": "Include script `on_snapshot` hook outputs in the hash (default `true`).",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "state.restore",
+      "group": "state",
+      "summary": "Atomically restore the full game scene and authoritative state from a checkpoint",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "StateRestoreParams",
+        "type": "object",
+        "properties": {
+          "slot_id": {
+            "description": "Memory ring slot id (from `state.checkpoint` / `state.checkpoints`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "path": {
+            "description": "File path under `.pure/replays/` or `.pure/saves/` containing a `CheckpointV1` JSON.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "checkpoint": {
+            "description": "Inline `CheckpointV1` JSON object.",
+            "default": null
+          },
+          "strict": {
+            "description": "Emit warnings when loaded scripts lack a `restore` hook (default `false`).",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "RestoreReport",
+        "type": "object",
+        "properties": {
+          "restored_entities": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "restored_runtime_assets": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "restored_resources": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "sim_step": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "world_rev": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "state_hash": {
+            "type": "string"
+          },
+          "entity_map": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "unmanaged_scripts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "restored_entities",
+          "restored_runtime_assets",
+          "restored_resources",
+          "sim_step",
+          "world_rev",
+          "state_hash",
+          "entity_map"
+        ]
+      },
+      "examples": [
+        {
+          "title": "restore from slot",
+          "params": {
+            "slot_id": "cp-1"
+          }
+        }
+      ],
+      "danger": "destructive",
       "stability": "stable",
       "control_plane_only": true
     },
@@ -6737,6 +7812,16 @@
     "collision": [
       "collision.overlap_2d"
     ],
+    "data": [
+      "data.delete",
+      "data.get",
+      "data.list",
+      "data.load",
+      "data.rng_next",
+      "data.rng_seed",
+      "data.save",
+      "data.set"
+    ],
     "experiment": [
       "experiment.assignment",
       "experiment.attach_feature",
@@ -6776,6 +7861,16 @@
       "render.set_clear_color",
       "render.set_msaa"
     ],
+    "replay": [
+      "replay.arm_recorder",
+      "replay.dump_incident",
+      "replay.load",
+      "replay.play",
+      "replay.seek",
+      "replay.start",
+      "replay.status",
+      "replay.stop"
+    ],
     "scene": [
       "scene.restore",
       "scene.save",
@@ -6791,6 +7886,13 @@
       "script.load",
       "script.reload",
       "script.unload"
+    ],
+    "state": [
+      "state.checkpoint",
+      "state.checkpoints",
+      "state.diff",
+      "state.hash",
+      "state.restore"
     ],
     "system": [
       "system.call",

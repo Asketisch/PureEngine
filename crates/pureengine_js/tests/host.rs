@@ -492,3 +492,100 @@ fn emit_drains_microtasks_synchronously_inside_callback() {
         "expected microtask log synchronously after emit: {logs:?}"
     );
 }
+
+#[test]
+fn js_on_snapshot_and_restore_round_trips_closure_state() {
+    let mut ctx = TestCtx::new();
+    let src = r#"
+        let score = 0;
+        let heroId = null;
+        engine.on("init", () => {
+            const spawned = engine.world.spawn({
+                components: {
+                    Name: "hero",
+                    PureEntityKey: "player:js",
+                    Transform: { translation: [3, 4, 0] },
+                }
+            });
+            heroId = spawned.entity;
+        });
+        engine.on("bump", (ev) => {
+            score += ev.delta || 1;
+            engine.data.set({ namespace: "game", key: "score", value: score });
+        });
+        engine.on_snapshot(() => ({ score, heroId }));
+        engine.on("restore", (ev) => {
+            if (ev.state) {
+                score = ev.state.score || 0;
+                if (ev.state.heroId && ev.entity_map && ev.entity_map[ev.state.heroId]) {
+                    heroId = ev.entity_map[ev.state.heroId];
+                }
+            }
+            engine.data.set({ namespace: "game", key: "restored_score", value: score });
+            engine.data.set({ namespace: "game", key: "restored_hero", value: heroId });
+        });
+    "#;
+    ctx.with(|ctx, hub| {
+        hub.add_host(js_host(&pureengine::project::ScriptsConfig::default()));
+        let _guard = pureengine::bridge::activate(ctx);
+        ctx.with_vm(|ctx, hub| hub.load(ctx, "scripts/main.js", src))
+            .expect("load js");
+        ctx.in_vm(|ctx, hub| {
+            hub.emit(ctx, "init", json!({ "late": false }));
+            hub.emit(ctx, "bump", json!({ "delta": 12 }));
+        })
+        .unwrap();
+
+        let cp = ctx
+            .call("state.checkpoint", json!({ "label": "js-mid" }))
+            .expect("checkpoint");
+        let slot_id = cp["slot_id"].as_str().unwrap().to_string();
+
+        ctx.in_vm(|ctx, hub| hub.emit(ctx, "bump", json!({ "delta": 50 })))
+            .unwrap();
+        assert_eq!(
+            ctx.call("data.get", json!({ "namespace": "game", "key": "score" }))
+                .unwrap()["value"],
+            json!(62)
+        );
+
+        let restored = ctx
+            .call(
+                "state.restore",
+                json!({ "slot_id": slot_id, "strict": true }),
+            )
+            .expect("restore");
+        assert!(
+            restored
+                .get("unmanaged_scripts")
+                .and_then(|v| v.as_array())
+                .is_none_or(|a| a.is_empty()),
+            "js script declared restore hook: {restored}"
+        );
+        assert_eq!(
+            ctx.call(
+                "data.get",
+                json!({ "namespace": "game", "key": "restored_score" })
+            )
+            .unwrap()["value"],
+            json!(12)
+        );
+        let new_hero_id = ctx
+            .call(
+                "data.get",
+                json!({ "namespace": "game", "key": "restored_hero" }),
+            )
+            .unwrap()["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let get_hero = ctx
+            .call(
+                "world.get",
+                json!({ "entity": new_hero_id, "components": ["PureEntityKey"] }),
+            )
+            .expect("remapped js hero id must resolve");
+        assert_eq!(get_hero["components"]["PureEntityKey"], json!("player:js"));
+    })
+    .unwrap();
+}

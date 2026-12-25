@@ -323,6 +323,14 @@
 
 `ui.label` 接收 `text`、`position`、可选 `font_size`、`color`、`camera`，返回 `entity`。`ui.button` 另接收 `size` 和可选 `background`，返回按钮 `entity` 与 `text_entity`。位置及尺寸单位是左上角原点的逻辑像素，缺省字号为 20，按钮背景为 `#375e93`。离屏模式缺省选用唯一相机，无相机或有多个相机时需先创建或显式指定相机。`ui.click` 接收按钮 `entity` 并返回 `{ok:true}`（归属 `input.inject` 权限）。用户点击或 `ui.click` 都会触发 `ui_click` 事件，其载荷为 `{entity}`，经事件通道投递。
 
+## 13.2 `data`、`state` 与 `replay`（ADR-0009 数据管理与确定性回放）
+
+详见 [data-and-replay.md](../data-and-replay.md) 与 [ADR-0009](../adr/0009-game-data-management-and-deterministic-replay.md)：
+
+- **`data.*`（8 项）**：`data.get`/`data.set`/`data.delete`/`data.list` 操作引擎托管的 `GameDataStore`（受 `limits.max_data_store_bytes` 约束）；`data.save`/`data.load` 原子读写 `.pure/data/`（权限 `fs.write`/`fs.read`）；`data.rng_seed`/`data.rng_next` 管理跨平台确定性 Xoshiro256++ 随机流。
+- **`state.*`（5 项）**：`state.hash`/`state.checkpoints`（ReadOnly，Phase 1 控制旁路）、`state.diff`（ReadOnly，字段路径级 Diff）、`state.checkpoint`（`ControlPlaneOnly`，写入内存 `CheckpointRing` 并可选落盘 `.pure/replays/` 或 `.pure/saves/`）、`state.restore`（`ControlPlaneOnly`，`Destructive`，两阶段零副作用预检 + 原子提交并投递 `restore`/`state_restored`）。
+- **`replay.*`（8 项）**：`replay.status`（ReadOnly，Phase 1 控制旁路）；`replay.start`/`replay.stop`/`replay.load`/`replay.play`（async `Pending::Replay`）/`replay.seek`（async `Pending::Replay`）/`replay.arm_recorder`/`replay.dump_incident` 均为 `ControlPlaneOnly`，支持分层目录包与单文件 `*.purereplay.json`、周期关键帧、任意步 Seek、崩溃截断容错与首分叉帧定位。
+
 ---
 
 ## 14. 速查附录：目标权限、前提门禁与危险等级（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) 与 [ADR-0007](../adr/0007-trust-boundaries-and-script-authorization.md) 对齐）
@@ -331,12 +339,12 @@
 
 | 类别 | 能力 |
 |---|---|
-| `ControlPlaneOnly`（禁止 `Origin::Script`） | `script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors`（取代原死标签 `script`） |
-| 权限 `engine.control` | `app.pause`、`app.resume`、`app.step`、`app.quit`、`app.set_window`、`time.set_scale`、`time.set_max_delta`、`time.set_fixed_delta`、`render.set_msaa`、`render.set_clear_color`、`render.set_ambient`、`log.clear`、`operation.cancel` |
+| `ControlPlaneOnly`（禁止 `Origin::Script`） | `script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors`（取代原死标签 `script`）；`state.checkpoint`、`state.restore`、`replay.start`、`replay.stop`、`replay.load`、`replay.play`、`replay.seek`、`replay.arm_recorder`、`replay.dump_incident` |
+| 权限 `engine.control` | `app.pause`、`app.resume`、`app.step`、`app.quit`、`app.set_window`、`time.set_scale`、`time.set_max_delta`、`time.set_fixed_delta`、`render.set_msaa`、`render.set_clear_color`、`render.set_ambient`、`log.clear`、`operation.cancel`、`state.checkpoint`、`state.restore`、`replay.start`、`replay.stop`、`replay.play`、`replay.seek`、`replay.arm_recorder` |
 | 权限 `world.admin` | `world.clear`、`world.despawn`、`world.set_resource`、`scene.restore` |
 | 权限 `input.inject` | `input.key`、`input.mouse_move`、`input.mouse_button`、`input.mouse_wheel`、`input.release_all`、`ui.click` |
-| 权限 `fs.read` | `asset.files`、文件类 `asset.inspect`、`asset.load`、`scene.spawn` |
-| 权限 `fs.write` | `app.screenshot`、`scene.save`（均受输出域隔离保护） |
+| 权限 `fs.read` | `asset.files`、文件类 `asset.inspect`、`asset.load`、`scene.spawn`、`data.load`、`replay.load` |
+| 权限 `fs.write` | `app.screenshot`、`scene.save`、`data.save`、`replay.dump_incident`（均受输出域隔离保护） |
 | 权限 `audio.write` | `audio.play`、`audio.stop`、`audio.pause`、`audio.resume`、`audio.set_volume` |
 | B′ 免标签（目标收敛；归属限制待决策） | `world.spawn`、`world.set`、`world.remove`、`world.reparent`。现行条款限定它们只能操作脚本自己创建的实体，见 ADR-0007 复议记录 R1 |
 | `requires: window` | `app.window`、`app.set_window` |
@@ -344,8 +352,8 @@
 | `requires: assets`（集中补充） | `asset.load`、`scene.spawn`（`asset.files` 为文件系统枚举，免渲染可用；`asset.inspect` 文件类由 handler 路径检查兜底） |
 | `requires: audio`（集中补充） | `audio.play`、`audio.stop`、`audio.pause`、`audio.resume`、`audio.set_volume`、`audio.list` |
 | `positional` | `system.describe.name`、`registry.describe.name`、`asset.inspect.ref` |
-| `Destructive` | `app.quit`、`world.despawn`、`world.clear` |
-| `ReadOnly` | 三组系统/注册表查询、world 读类（含规划 `world.observe`）、`time.info`、`log.tail`/`log.errors`、`render.info`、`asset.files`/`status`/`list`/`inspect`、`scene.snapshot`、`input.state`/`key_codes`、`audio.list`、`script.list`/`errors`/`events`、`collision.overlap_2d`、`operation.status` |
+| `Destructive` | `app.quit`、`world.despawn`、`world.clear`、`state.restore` |
+| `ReadOnly` | 三组系统/注册表查询、world 读类（含规划 `world.observe`）、`time.info`、`log.tail`/`log.errors`、`render.info`、`asset.files`/`status`/`list`/`inspect`、`scene.snapshot`、`input.state`/`key_codes`、`audio.list`、`script.list`/`errors`/`events`、`collision.overlap_2d`、`operation.status`、`data.get`/`data.list`、`state.hash`/`state.checkpoints`/`state.diff`、`replay.status` |
 
 其余未标注者：危险等级为注册默认 `Mutating`；按 ADR-0007 §4，它们属于免标签的 B 档项（`asset.create_*` 受 `[limits]` 配额约束，`ui.label`/`ui.button` 创建脚本自己的实体）或 A 档只读项。具体档位以 ADR-0007 §4 为准。
 

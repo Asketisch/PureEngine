@@ -75,6 +75,15 @@ pub enum Pending {
         parent: Option<Entity>,
         started: Instant,
     },
+    /// `replay.play` / `replay.seek`: deterministic multi-frame playback or seek (ADR-0009).
+    Replay {
+        id: Option<RequestId>,
+        op_id: String,
+        kind: crate::replay::PlaybackKind,
+        target_step: Option<u64>,
+        started: Instant,
+        last_progress: Instant,
+    },
 }
 
 impl Pending {
@@ -84,7 +93,8 @@ impl Pending {
             Self::Screenshot { op_id, .. }
             | Self::Step { op_id, .. }
             | Self::Load { op_id, .. }
-            | Self::Scene { op_id, .. } => op_id,
+            | Self::Scene { op_id, .. }
+            | Self::Replay { op_id, .. } => op_id,
         }
     }
 
@@ -93,7 +103,8 @@ impl Pending {
             Self::Screenshot { id, .. }
             | Self::Step { id, .. }
             | Self::Load { id, .. }
-            | Self::Scene { id, .. } => id.as_ref(),
+            | Self::Scene { id, .. }
+            | Self::Replay { id, .. } => id.as_ref(),
         }
     }
 
@@ -117,6 +128,10 @@ impl Pending {
             Self::Step { .. } => "a step",
             Self::Load { .. } => "an asset load",
             Self::Scene { .. } => "a scene load",
+            Self::Replay { kind, .. } => match kind {
+                crate::replay::PlaybackKind::Play => "a replay playback",
+                crate::replay::PlaybackKind::Seek => "a replay seek",
+            },
         };
         format!("another operation is still pending ({what}); wait for its response first")
     }
@@ -373,6 +388,9 @@ pub fn is_bypass_method(method: &str) -> bool {
             | "log.errors"
             | "operation.status"
             | "operation.cancel"
+            | "state.hash"
+            | "state.checkpoints"
+            | "replay.status"
     )
 }
 
@@ -438,12 +456,43 @@ pub(crate) fn settle_step_phase6(ctx: &mut EngineCtx) -> bool {
     progressed
 }
 
+/// Phase-6 hook: settle an active `Pending::Replay` after replay/seek completes or diverges.
+pub(crate) fn settle_replay_phase6(ctx: &mut EngineCtx, outcome: Result<Value, EngineError>) {
+    let Some(pending) = ctx.session().pending.clone() else {
+        return;
+    };
+    if !matches!(pending, Pending::Replay { .. }) {
+        return;
+    }
+    let op_id = pending.op_id().to_string();
+    let capability = pending_capability(&pending);
+    record_pending_wait(ctx, &pending);
+    ctx.session().pending = None;
+    match outcome {
+        Ok(mut value) => {
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("op_id".to_string(), json!(op_id));
+            }
+            notify_terminal(ctx, &op_id, capability, Some(&value), None);
+            reply(ctx, pending.id().cloned(), Ok(value));
+        }
+        Err(err) => {
+            notify_terminal(ctx, &op_id, capability, None, Some(&err));
+            reply(ctx, pending.id().cloned(), Err(err));
+        }
+    }
+}
+
 pub fn pending_capability(p: &Pending) -> &'static str {
     match p {
         Pending::Screenshot { .. } => "app.screenshot",
         Pending::Step { .. } => "app.step",
         Pending::Load { .. } => "asset.load",
         Pending::Scene { .. } => "scene.spawn",
+        Pending::Replay { kind, .. } => match kind {
+            crate::replay::PlaybackKind::Play => "replay.play",
+            crate::replay::PlaybackKind::Seek => "replay.seek",
+        },
     }
 }
 fn pending_started(p: &Pending) -> Instant {
@@ -451,7 +500,8 @@ fn pending_started(p: &Pending) -> Instant {
         Pending::Screenshot { started, .. }
         | Pending::Load { started, .. }
         | Pending::Scene { started, .. }
-        | Pending::Step { started, .. } => *started,
+        | Pending::Step { started, .. }
+        | Pending::Replay { started, .. } => *started,
     }
 }
 fn record_pending_wait(ctx: &mut EngineCtx, pending: &Pending) {
@@ -629,6 +679,30 @@ fn advance(ctx: &mut EngineCtx, pending: &Pending) -> Progress {
                 )),
                 _ => Progress::Waiting,
             }
+        }
+        Pending::Replay {
+            kind,
+            target_step,
+            last_progress,
+            ..
+        } => {
+            // Normal completion happens in Phase 6 (`replay::phase6_settle`). Here we guard
+            // against stalled playback or unexpected playback state clearing.
+            if !ctx.session().replay.is_playing() {
+                return Progress::Done(json!({
+                    "kind": kind,
+                    "status": "completed",
+                    "sim_step": ctx.session().sim_step,
+                    "target_step": target_step,
+                }));
+            }
+            if last_progress.elapsed() > PENDING_TIMEOUT {
+                crate::replay::cancel_playback(ctx);
+                return Progress::Failed(EngineError::timeout(
+                    "replay playback made no progress within 30s",
+                ));
+            }
+            Progress::Waiting
         }
     }
 }

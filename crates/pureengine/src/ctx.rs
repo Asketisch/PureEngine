@@ -260,6 +260,10 @@ pub struct Session {
     pub asset_root: std::path::PathBuf,
     /// Runtime A/B experiment state, fail-closed access scopes, exposures and causal trace.
     pub experiments: crate::experiments::ExperimentRuntime,
+    /// Bounded content-addressed memory checkpoint ring (ADR-0009).
+    pub checkpoints: crate::state_manager::CheckpointRing,
+    /// Deterministic replay, flight recorder, seek, and divergence controller (ADR-0009).
+    pub replay: crate::replay::ReplayController,
     /// Script errors, folded by (script, event, message).
     errors: Vec<ScriptError>,
     max_errors: usize,
@@ -319,6 +323,8 @@ impl Session {
             world_tainted: false,
             asset_root: std::path::PathBuf::from("assets"),
             experiments: crate::experiments::ExperimentRuntime::new(),
+            checkpoints: crate::state_manager::CheckpointRing::default(),
+            replay: crate::replay::ReplayController::default(),
             errors: Vec::new(),
             max_errors: 50,
         }
@@ -562,6 +568,16 @@ impl EngineCtx {
             self.record(name, &Err(err.clone()));
             return Err(err);
         }
+        if let Err(err) = crate::replay::before_capability_call(self, &origin, name) {
+            self.record(name, &Err(err.clone()));
+            return Err(err);
+        }
+        let replay_origin = origin.clone();
+        let replay_params = if self.session().replay.is_capturing() {
+            Some(params.clone())
+        } else {
+            None
+        };
         struct OriginGuard {
             session: *mut Session,
             previous: Option<Origin>,
@@ -588,6 +604,17 @@ impl EngineCtx {
             && err.message.contains(" panicked: ")
         {
             self.session().world_tainted = true;
+        }
+        if let Ok(val) = &result
+            && let Some(captured_params) = &replay_params
+        {
+            crate::replay::on_capability_succeeded(
+                self,
+                &replay_origin,
+                name,
+                captured_params,
+                val,
+            );
         }
         self.record(name, &result);
         result

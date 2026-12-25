@@ -107,15 +107,17 @@ client                    engine(frame)
 | `update` | `{"dt": f64, "elapsed": f64, "frame": u64}` |
 | `screenshot` | 与 `ScreenshotInfo` 相同结构（含 `session_id`/`world_rev`） |
 | `operation_completed`（规划） | `{"op_id": string, "capability": string, "status": string, "result"?: Value, "error"?: EngineError}` |
-| `asset_loaded` / `asset_load_failed`（规划） | `{"op_id": string, "path": string, "asset_type": string, "error"?: EngineError}` |
-| `scene_spawned`（规划） | `{"op_id": string, "path": string, "entity": string}` |
+| `asset_loaded` / `asset_load_failed` | `{"op_id": string, "path": string, "asset_type": string, "error"?: EngineError}` |
+| `scene_spawned` | `{"op_id": string, "path": string, "entity": string}` |
+| `restore` | `{"state": Value, "entity_map": Record<string,string>, "sim_step": u64, "reason": string}`（按脚本 ID 字典序投递给订阅了 `restore` 的脚本） |
+| `state_restored` | `{"sim_step": u64, "reason": string, "restored_entities": usize, "entity_map": Record<string,string>}` |
 | `ui_click` | `{ "entity": "1v0" }` |
 | `key_down` | `{"key": "KeyW", "logical": <值或展开后的字符>, "text"?: string, "repeat": bool}`；`logical` 对 Character 变体展开为字符串，其余变体保留反射 JSON |
 | `key_up` | `{"key": "KeyW"}`（不带 text） |
 | `mouse_move` | `{"x","y","dx","dy"}`，delta 缺失时为 0 |
 | `mouse_down/up` | `{"button": <反射 JSON>}` |
 | `wheel` | `{"x","y","unit"}` |
-| 原始消息名 | 按 `SubscribedEvents` 按需通过 `codec.to_json` 转换（如 `KeyboardInput` 全字段） |
+| 原始消息名 | 按 `SubscribedEvents` 按需通过 `codec.to_json` 转换（如 `KeyboardInput` 全字段；录制/黑匣子激活期强制捕获四类输入消息） |
 
 ## 6. 错误线格式
 
@@ -130,7 +132,7 @@ client                    engine(frame)
 
 `details.path` 的拼写规则：用 `.` 连接字段名，数组下标用 `[i]`；含泛型/前缀的组件名整段放入单引号段。例如 `snapshot.entities[2].components.Transform.translation`、`components.'MeshMaterial3d<StandardMaterial>'.color`、`components.'script:State'.phase`。
 
-新增错误码（[ADR-0002 冻结表](../adr/0002-single-capability-registry.md#线协议冻结表2026-12-16-增补step2)）：`QUOTA_EXCEEDED`（details `{limit, used, requested, resource}`，`resource ∈ entities|runtime_assets|runtime_bytes|payload`）。句柄不可命名统一回 `INVALID_STATE` + `details.reason="unnameable_handle"`。
+新增错误码（[ADR-0002 冻结表](../adr/0002-single-capability-registry.md#线协议冻结表2026-12-16-增补step2)）：`QUOTA_EXCEEDED`（details `{limit, used, requested, resource}`，`resource ∈ entities|runtime_assets|runtime_bytes|payload|data_store_bytes|checkpoint_slots|checkpoint_bytes`）。句柄不可命名统一回 `INVALID_STATE` + `details.reason="unnameable_handle"`。
 
 失败优先级（全序，第一个命中的层决定错误码）：协议解码 → 权限（ADR-0007）→ `requires` 门禁 → 参数路径 → 实体存活 → 配额 → handler 内部。协议错误不带 `error.data`，能力错误必带完整错误体，以此区分同码层次（-32601/-32602）。
 
@@ -148,4 +150,13 @@ client                    engine(frame)
 | `language/event/fatal/line/column/source_line` | `SCRIPT_ERROR` |
 | `os_error` | `IO` 错误 |
 | `limit/used/requested/resource` | `QUOTA_EXCEEDED` |
-| `reason` | 句柄不可命名等细分原因（当前仅 `unnameable_handle`） |
+| `reason` | 细分原因（`unnameable_handle`、`checkpoint_version`、`parent_cycle` 等） |
+
+## 7. 检查点与回放包线格式（ADR-0009）
+
+完整结构定义在 `crates/pure_spec/src/replay.rs`，规范见 [data-and-replay.md](../data-and-replay.md) §3：
+
+- `CheckpointV1`（`pureengine.checkpoint` v1）：无损反射实体与组件、运行时资产配方与计数器、时钟、按键保持态、`GameDataStore`、确定性 RNG 流、脚本快照态、实验赋值与 8 分域+组合 SHA-256（实体 ID 规范化后抗世代变化）；
+- `JournalFrame`（`journal.jsonl`）：`{ frame, sim_step, dt_nanos, elapsed_nanos, paused, stepping, external_ops, window_inputs, state_hash? }`，支持截断末行容错；
+- `ReplayBundleV1`（`pureengine.replay_bundle` v1，`*.purereplay.json`）：内联 `manifest`/`blobs`/`journal`/`diagnostics` 与顶层 `integrity_sha256`；
+- Phase 1 只读控制旁路扩展：`state.hash`、`state.checkpoints`、`replay.status` 均在 `Pending` 期间即时响应。

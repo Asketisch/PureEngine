@@ -64,7 +64,7 @@ PureEngine 的目标只有一个：**让一个 Agent（或只想用命令行的�
 | 不重复造轮子 | 渲染/ECS/资产/窗口用现成 | T-01、architecture.md §10 |
 | 单一事实来源 | 文档、类型声明、MCP 工具同源生成 | T-34、本规划链路 |
 
-新旧取舍的理由、代价与推翻信号见 [tradeoffs.md](tradeoffs.md)（T-01…T-43）；如何挑战与推翻见 [evolution.md](evolution.md)。大规模 A/B 实验子系统（部分实现 [V0 非GPU]）见 [ADR-0008](adr/0008-scalable-ab-experiment-architecture.md) 与 [experiments.md](experiments.md)。
+新旧取舍的理由、代价与推翻信号见 [tradeoffs.md](tradeoffs.md)（T-01…T-47）；如何挑战与推翻见 [evolution.md](evolution.md)。大规模 A/B 实验子系统（部分实现 [V0 非GPU]）见 [ADR-0008](adr/0008-scalable-ab-experiment-architecture.md) 与 [experiments.md](experiments.md)；统一游戏数据管理、高保真现场恢复与确定性回放子系统见 [ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md) 与 [data-and-replay.md](data-and-replay.md)。
 
 ## 4. 架构总览（指针版）
 
@@ -150,7 +150,7 @@ Step1–6 各项的冻结落点见 §7.2。其中以下条款已于 **2026-12-24
 6. 空闲帧节奏：headless 与 `no_render` 下的帧驱动方式，以及暂停会话等待请求时是空转还是阻塞；
 7. 项目与引擎的版本兼容：`project.toml` 是否声明所需的引擎或 Schema 版本；
 8. Agent 体验度量：`system.schema` 与 `system.capabilities` 的体积、首次调用成功率、完成一次验证闭环的调用数；
-9. 持久化原语：`scene.save` 之外是否有通用的存档数据读写能力（现行 `fs.write` 只覆盖截图与场景保存）；
+9. 持久化原语：**已由 [ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md) 承接**（新增 `data.save/load` 落 `.pure/data/` 与 `state.checkpoint`/`replay.*` 落 `.pure/replays/`）；
 10. 裸实体索引的弃用窗口与版本（reflect-json §3）；
 11. Bevy 版本锁定与升级窗口、插件扩展注册面 —— Step5/Step6 遗留。
 

@@ -20,6 +20,7 @@ pub mod error;
 pub mod experiment;
 pub mod flow_graph;
 pub mod registry;
+pub mod replay;
 pub mod rpc;
 
 pub use error::{EngineError, ErrorCode};

@@ -150,6 +150,23 @@ fn label(ctx: &mut EngineCtx, params: LabelParams) -> Result<LabelResult> {
     })
 }
 
+/// Global observer for all `Button` activations (ADR-0009).
+///
+/// Using an engine-level observer instead of per-entity closures guarantees that UI buttons
+/// restored from checkpoints or `scene.restore` continue firing `ui_click` automatically.
+pub(crate) fn on_button_activate(
+    event: On<Activate>,
+    buttons: Query<(), With<Button>>,
+    mut queue: ResMut<EventQueue>,
+) {
+    if buttons.get(event.entity).is_ok() {
+        queue.0.push((
+            "ui_click".to_string(),
+            json!({"entity": entity_id::encode(event.entity)}),
+        ));
+    }
+}
+
 fn button(ctx: &mut EngineCtx, params: ButtonParams) -> Result<ButtonResult> {
     validate(params.position, Some(params.size), params.font_size)?;
     let foreground = color(&params.color, "color")?;
@@ -172,12 +189,6 @@ fn button(ctx: &mut EngineCtx, params: ButtonParams) -> Result<ButtonResult> {
     if let Some(camera) = camera {
         entity.insert(UiTargetCamera(camera));
     }
-    entity.observe(|event: On<Activate>, mut queue: ResMut<EventQueue>| {
-        queue.0.push((
-            "ui_click".to_string(),
-            json!({"entity":entity_id::encode(event.entity)}),
-        ));
-    });
     let id = entity.id();
     crate::script::mark_owner(ctx, id);
     let text = ctx

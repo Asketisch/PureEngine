@@ -2,6 +2,7 @@
 ---@class PureEngine
 ---@field call fun(name: string, params?: table): table
 ---@field on fun(event: string, handler: fun(payload: table))
+---@field on_snapshot fun(handler: fun(): any)
 ---@class PureEngineapp
 ---@field info fun(params?: table): table -- Engine, Bevy and project versions, frame, mode, window and renderer
 ---@field pause fun(params?: table): table -- Freeze game time; rendering and RPC continue
@@ -32,6 +33,15 @@
 ---@field stop fun(params?: table): table -- Stop a sound and remove its player
 ---@class PureEnginecollision
 ---@field overlap_2d fun(params?: table): table -- Find overlapping 2D collider rectangles
+---@class PureEnginedata
+---@field delete fun(params?: table): table -- Delete a key or namespace from the managed game data store
+---@field get fun(params?: table): table -- Read a key or namespace from the managed authoritative game data store
+---@field list fun(params?: table): table -- List namespaces, keys, and memory usage of the managed game data store
+---@field load fun(params?: table): table -- Load persisted game data from `.pure/data/`
+---@field rng_next fun(params?: table): table -- Draw the next deterministic random value from a named stream
+---@field rng_seed fun(params?: table): table -- Seed or reset a named deterministic PRNG stream
+---@field save fun(params?: table): table -- Atomically persist managed game data to `.pure/data/`
+---@field set fun(params?: table): table -- Write a JSON value to the managed authoritative game data store
 ---@class PureEngineexperiment
 ---@field assignment fun(params?: table): table -- Return the current frozen experiment assignment snapshot and attached scopes
 ---@field attach_feature fun(params?: table): table -- Attach an experiment feature scope at a stable boundary
@@ -65,6 +75,15 @@
 ---@field set_ambient fun(params?: table): table -- Adjust the ambient light
 ---@field set_clear_color fun(params?: table): table -- Set the background color
 ---@field set_msaa fun(params?: table): table -- Set anti-aliasing for every camera
+---@class PureEnginereplay
+---@field arm_recorder fun(params?: table): table -- Enable or disable the bounded in-memory flight recorder
+---@field dump_incident fun(params?: table): table -- Export a self-contained incident replay bundle with out-of-band diagnostics
+---@field load fun(params?: table): table -- Load a replay directory or `*.purereplay.json` bundle and check integrity/fingerprint
+---@field play fun(params?: table): table -- Deterministically replay the loaded bundle to completion or `until_step` (async)
+---@field seek fun(params?: table): table -- Seek to an arbitrary `sim_step` via nearest keyframe restore + deterministic replay (async)
+---@field start fun(params?: table): table -- Start deterministic recording into `.pure/replays/<replay_id>/`
+---@field status fun(params?: table): table -- Current recording, playback, flight recorder, checkpoint ring, and divergence status (control bypass)
+---@field stop fun(params?: table): table -- Stop active recording and persist final keyframe and manifest
 ---@class PureEnginescene
 ---@field restore fun(params?: table): table -- Recreate entities from a snapshot
 ---@field save fun(params?: table): table -- Write a snapshot to a JSON file
@@ -79,6 +98,12 @@
 ---@field load fun(params?: table): table -- Load a script file (or inline source) into its own VM
 ---@field reload fun(params?: table): table -- Re-read scripts from disk and reload the changed ones
 ---@field unload fun(params?: table): table -- Unload a script; returns what was removed
+---@class PureEnginestate
+---@field checkpoint fun(params?: table): table -- Capture a lossless authoritative checkpoint into memory and optionally persist it
+---@field checkpoints fun(params?: table): table -- List in-memory checkpoint ring slots and memory quota usage (control bypass)
+---@field diff fun(params?: table): table -- Compare two checkpoints (or live world vs a checkpoint) at field-path granularity
+---@field hash fun(params?: table): table -- Compute canonical SHA-256 hashes of authoritative simulation state (control bypass)
+---@field restore fun(params?: table): table -- Atomically restore the full game scene and authoritative state from a checkpoint
 ---@class PureEnginesystem
 ---@field call fun(params?: table): table -- Call any capability by name (the generic entry point)
 ---@field capabilities fun(params?: table): table -- List capabilities, filterable by group or text

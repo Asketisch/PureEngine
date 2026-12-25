@@ -70,16 +70,20 @@ fn cancel(ctx: &mut EngineCtx, p: CancelParams) -> Result<Value> {
             )));
         }
     }
-    let (cap, progress) = {
+    let (cap, progress, is_replay) = {
         let p = ctx.session().pending.as_ref().unwrap();
         (
             crate::rpc::pending_capability(p).to_string(),
             p.step_progress(),
+            matches!(p, crate::rpc::Pending::Replay { .. }),
         )
     };
     ctx.session().pending = None;
     ctx.session().actions.steps = 0;
     ctx.session().stepping = false;
+    if is_replay {
+        crate::replay::cancel_playback(ctx);
+    }
     let mut out = json!({"status":"cancelled","capability":cap,"op_id":p.op_id});
     if let Some((requested_frames, completed_frames, inflight_step)) = progress {
         out["requested_frames"] = json!(requested_frames);

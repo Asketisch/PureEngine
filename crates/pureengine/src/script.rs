@@ -127,6 +127,45 @@ pub trait ScriptHost: 'static {
     fn watched_files(&self, _id: &str) -> Vec<String> {
         Vec::new()
     }
+
+    /// Collect optional JSON state from scripts that registered `engine.on_snapshot(fn)`.
+    fn collect_snapshots(
+        &mut self,
+        _ctx: &mut EngineCtx,
+    ) -> Result<BTreeMap<String, Value>, EngineError> {
+        Ok(BTreeMap::new())
+    }
+
+    /// Deliver `restore` event payload to loaded scripts after a checkpoint restore.
+    /// Returns the list of loaded scripts that did NOT register a `restore` hook (for strict diagnostics).
+    fn dispatch_restore(
+        &mut self,
+        ctx: &mut EngineCtx,
+        states: &BTreeMap<String, Value>,
+        entity_map: &BTreeMap<String, String>,
+        sim_step: u64,
+        reason: &str,
+    ) -> Vec<String> {
+        let mut unmanaged = Vec::new();
+        for info in self.list() {
+            if info.status != ScriptStatus::Loaded {
+                continue;
+            }
+            if !info.hooks.iter().any(|h| h == "restore") {
+                unmanaged.push(info.id.clone());
+                continue;
+            }
+            let state = states.get(&info.id).cloned().unwrap_or(Value::Null);
+            let payload = json!({
+                "state": state,
+                "entity_map": entity_map,
+                "sim_step": sim_step,
+                "reason": reason,
+            });
+            let _ = self.emit_to(ctx, &info.id, "restore", payload);
+        }
+        unmanaged
+    }
 }
 
 /// Relative module specifiers referenced by a script source (Lua `require`, JS `import`).
@@ -643,6 +682,38 @@ impl ScriptHub {
             .iter()
             .any(|host| host.source_matches(id, source))
     }
+
+    /// Collect optional JSON snapshots from every loaded script that registered `on_snapshot`.
+    pub fn collect_snapshots(
+        &mut self,
+        ctx: &mut EngineCtx,
+    ) -> Result<BTreeMap<String, Value>, EngineError> {
+        let mut all = BTreeMap::new();
+        for host in &mut self.hosts {
+            let map = host.collect_snapshots(ctx)?;
+            all.extend(map);
+        }
+        Ok(all)
+    }
+
+    /// Deliver `restore` hooks in deterministic script-id order across all hosts.
+    /// Returns loaded script IDs that did NOT register a `restore` hook.
+    pub fn dispatch_restore(
+        &mut self,
+        ctx: &mut EngineCtx,
+        states: &BTreeMap<String, Value>,
+        entity_map: &BTreeMap<String, String>,
+        sim_step: u64,
+        reason: &str,
+    ) -> Vec<String> {
+        let mut unmanaged = Vec::new();
+        for host in &mut self.hosts {
+            unmanaged.extend(host.dispatch_restore(ctx, states, entity_map, sim_step, reason));
+        }
+        unmanaged.sort();
+        unmanaged.dedup();
+        unmanaged
+    }
 }
 
 impl ScriptHost for Box<dyn ScriptHost> {
@@ -684,6 +755,22 @@ impl ScriptHost for Box<dyn ScriptHost> {
     }
     fn watched_files(&self, id: &str) -> Vec<String> {
         (**self).watched_files(id)
+    }
+    fn collect_snapshots(
+        &mut self,
+        ctx: &mut EngineCtx,
+    ) -> Result<BTreeMap<String, Value>, EngineError> {
+        (**self).collect_snapshots(ctx)
+    }
+    fn dispatch_restore(
+        &mut self,
+        ctx: &mut EngineCtx,
+        states: &BTreeMap<String, Value>,
+        entity_map: &BTreeMap<String, String>,
+        sim_step: u64,
+        reason: &str,
+    ) -> Vec<String> {
+        (**self).dispatch_restore(ctx, states, entity_map, sim_step, reason)
     }
 }
 

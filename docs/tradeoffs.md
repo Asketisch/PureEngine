@@ -73,6 +73,10 @@
 | T-41 | 覆盖 Rust ECS 系统的独立子 crate + Cargo feature 裁剪 | 部分实现 [V0 非GPU]（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 编译依赖图天然禁反向引用、未入选实验零编入产物 | 活跃 Rust 实验 crate 过多会抬升编译开销 | 活跃 Rust 实验数超百导致构建耗时失控 |
 | T-42 | 全链路业务解析超图 + 静动校核门禁（`pure exp flow`） | 部分实现 [V0 非GPU]（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 抑制 AB 带来的认知爆炸、间接串扰与事件死循环（覆盖 CLI/Mermaid/MCP/离线 HTML） | 禁用动态拼串事件名、需维护 `flows.toml` 与多语言抽取器（Lua 为词法扫描） | 间接串扰误报率过高或 AST 维护成本失控 |
 | T-43 | 独立 Archive Git 仓 + CAS + Tombstone 冷归档 + v1 本地交付 | 部分实现 [V0 非GPU]（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 物理移除废弃实验保持主仓精瘦、永久防复用、契约感知复活且严守 v1 无 `net` 边界 | 本地/`file://` 驱动已验证，云 `s3://` 与 Tier 1 AST 重写未实现 | 单一归档仓过重（需按年分片）或远程热更成硬刚需 |
+| T-44 | 四域内存数据治理 + 双轨脚本状态（`GameDataStore` + 可选钩子） | 已接受（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)） | 明确权威态/派生态/诊断态边界与内存配额，兼顾存量闭包脚本与数据驱动 | 需维护 `CheckpointRing` 配额淘汰与脚本 `snapshot`/`restore` 钩子 | 脚本强需求透明 VM 序列化且钩子维护成本过高 |
+| T-45 | 分层可读录制包（Manifest + CAS Blobs + JSONL Journal + 单文件故障包） | 已接受（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)） | 零新原生依赖、抗崩溃截断、内容寻址去重且 Agent 可直读 Diff | 高频关键帧 JSON 体积大于二进制压缩流 | 单文件故障包常态超 50 MiB 或序列化耗时 >20ms |
+| T-46 | 引擎托管确定性 RNG + 外部输入边界去重录制 | 已接受（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)） | 跨次逐位一致、不重复录制脚本内部调用、根除 `input.*` 与窗口 Tap 双录 | 脚本需主动改用 `data.rng_*` 才受确定性保障 | 项目强需求透明劫持宿主原生 `Math.random`/`Date.now` |
+| T-47 | `RuntimeAssets` 确定性配方重建 + `ui.button` 全局 Observer 化 | 已接受（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)） | 程序化资产跨进程原键复活、恢复后按钮点击立即可用，零二进制顶点导出 | 新增 `asset.create_*` 必须同步补充 `AssetRecipe` 变体 | 出现无法参数化描述的任意运行时动态像素/网格 |
 
 ---
 
@@ -1204,6 +1208,86 @@
 **演进/推翻信号**：独立 Archive Git 仓自身体量过重 → 按年份分片（如 `archive-2026`）；未来业务强需求线上免发版热更脚本 → 基于 `BundleLoader` 另立网络传输、签名与进程级隔离新 ADR。
 
 **状态**：仅设计/规划 `[目标态→ADR-0008]`。
+
+## T-44 四域内存数据治理与双轨脚本状态模型
+
+**问题**：仅靠 `scene.snapshot` 导出实体组件无法恢复脚本 VM 闭包内的玩法变量与缓存实体 ID，也缺乏对内存检查点缓存的配额治理。
+
+**当前选择**：已接受（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)）。将运行期内存划分为 D1 权威模拟态、D2 脚本桥接态、D3 派生/瞬态、D4 控制与诊断态四个正交域；引入引擎托管 `GameDataStore`（`data.*`）与逻辑锚点组件 `PureEntityKey`，同时保留脚本可选 `on_snapshot`/`on_restore` 钩子以兼容存量闭包脚本；内存检查点环 `CheckpointRing` 采用内容寻址去重与无断链滑动淘汰并受 `[limits]` 双硬顶约束。
+
+**为什么**：在不推翻现有 Lua/JS 隔离 VM 模型的前提下，把权威状态、内存配额与跨进程恢复边界明确到可检验的工程契约。
+
+**好处**：存量示例零破坏平滑演进；新业务可通过 `data.*` + `PureEntityKey` 实现纯数据驱动；内存黑匣子长时间运行不会 OOM。
+
+**弊端与代价**：使用闭包缓存实体 ID 的脚本若希望支持任意帧恢复，需要补接 `on_snapshot`/`on_restore` 钩子或迁移至 `data.*`。
+
+**备选对比**：强行在宿主层序列化完整 Lua/QuickJS 堆快照（不可移植且极易随版本/闭包地址崩溃——否决）；完全禁用脚本局部变量（迁移成本高且不符脚本易用性——保留为严格推荐而非硬禁）。
+
+**适用边界**：需要确定性回放、状态回滚与崩溃现场恢复的 2D/3D 脚本与 Rust 混合项目。
+
+**演进/推翻信号**：大量脚本需要零侵入透明状态迁移且钩子维护成本持续升高 → 考虑在语言层引入编译期状态表变换。
+
+**状态**：已接受 `[ADR-0009]`。
+
+## T-45 分层可读录制包（Manifest + CAS Blobs + JSONL Journal + 单文件包）
+
+**问题**：回放与故障现场数据既要抗运行中进程强杀/崩溃截断，又要避免重复关键帧胀大磁盘，还要方便 AI Agent、CI 与开发者直接审查与 Diff。
+
+**当前选择**：已接受（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)）。运行中落盘为 `.pure/replays/<id>/` 目录包（`manifest.json` + SHA-256 去重 `blobs/` + 流式追加抗截断 `journal.jsonl` + 旁路 `diagnostics.json`），并提供零新增依赖的单文件自包含打包格式 `*.purereplay.json`（含 `integrity_sha256`）。
+
+**为什么**：避免引入 SQLite 或原生 C 压缩库导致三平台/离线构建复杂度上升，同时兼顾抗崩溃流式追加与单文件分享。
+
+**好处**：零额外原生依赖；崩溃最多丢失最后半行残帧；Agent 可直接读取 JSON 做字段级根因分析。
+
+**弊端与代价**：高频关键帧场景下未压缩 JSON 体积大于二进制格式。
+
+**备选对比**：SQLite 单库存储（新增原生依赖、不利于文本 Diff——否决）；纯二进制压缩流（无工具不可读——留作体积触发后的演进层）。
+
+**适用边界**：自动化测试失败留证、CI 回归包与 Agent 故障诊断。
+
+**演进/推翻信号**：真实项目单文件故障包常态超 50 MiB 或序列化耗时 >20ms → 引入可选压缩外壳或增量 Delta Checkpoint。
+
+**状态**：已接受 `[ADR-0009]`。
+
+## T-46 引擎托管确定性 RNG 与外部输入边界去重录制
+
+**问题**：脚本调用无种子随机或录制期同时记录 RPC `input.*` 与 Phase 3 `EventTaps` 会导致回放分叉或输入倍增。
+
+**当前选择**：已接受（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)）。在 `pure_spec` 提供零依赖跨平台逐位一致的 SplitMix64/Xoshiro256++ 命名随机流（`data.rng_seed`/`data.rng_next`），其完整状态进入 `CheckpointV1`；录制层仅捕获外部驱动源（真实窗口输入 + `Rpc`/`Cli` 外部确定性写调用），不重复录制脚本内部调用，并在 Phase 3 按本帧 `input.*` 注入计数去重。
+
+**为什么**：保持录制日志极简且因果纯粹，避免回放时脚本行为与录制指令双倍叠加。
+
+**好处**：同二进制同平台下确定性重放精确到每一步的 `state_hash`；首次分叉帧可直接反映逻辑回归或未受控非确定性源。
+
+**弊端与代价**：脚本若直接调用 `Math.random()`/`Date.now()` 不会自动拦截，需迁移到 `data.rng_next` 才进入确定性域。
+
+**备选对比**：劫持所有 VM 全局随机与时间函数（可能破坏调试日志与第三方脚本假设——留作未来可选沙箱开关）。
+
+**适用边界**：V0/V1 确定性回归测试与问题重放定位。
+
+**演进/推翻信号**：用户大量误用原生 `Math.random()` 导致测试频繁假分叉 → 增加可选严格沙箱模式拦截未托管随机源。
+
+**状态**：已接受 `[ADR-0009]`。
+
+## T-47 `RuntimeAssets` 确定性配方重建与 `ui.button` 全局 Observer 化
+
+**问题**：程序化网格/纹理/材质（`runtime:*`）无文件路径导致跨进程恢复 `NOT_FOUND`；`ui.button` 逐实体挂载的 Rust 闭包 Observer 无法被反射保存，恢复后按钮点击失灵。
+
+**当前选择**：已接受（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)）。为 `RuntimeAssets` 每项记录确定性 `AssetRecipe` 与类别计数器，恢复时按拓扑顺序原地复用原键重建；将 `ui.button` 点击桥接重构为引擎级单一全局 Observer（过滤 `With<Button>`）。
+
+**为什么**：用极小结构元数据根治最常见的两类现场恢复断层，无需把顶点缓冲或 Rust 闭包序列化进快照。
+
+**好处**：`runtime:mesh/1` 等键与按钮交互在跨进程恢复后 100% 正常工作，且快照保持人类可读的小体积。
+
+**弊端与代价**：未来新增任何 `asset.create_*` 能力时须同步补充对应的 `AssetRecipe` 变体。
+
+**备选对比**：导出原始网格/纹理二进制数据（体积暴增——否决）；恢复后硬编码扫描重建每实体闭包（维护耦合脆弱——否决）。
+
+**适用边界**：所有使用程序化资产和 `ui.*` 预制能力的 2D/3D 项目。
+
+**演进/推翻信号**：出现无法参数化描述的运行时任意像素绘制资产 → 补充内容寻址二进制资产块扩展。
+
+**状态**：已接受 `[ADR-0009]`。
 
 ---
 

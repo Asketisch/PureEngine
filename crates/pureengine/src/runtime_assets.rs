@@ -25,12 +25,16 @@ pub struct RuntimeAssets {
 
 struct Entry {
     handle: UntypedHandle,
+    /// Asset kind segment in `runtime:<kind>/<n>`, e.g. `mesh`, `texture`, `material`.
+    kind: String,
     /// TypeId of the asset the handle points to.
     asset_type: std::any::TypeId,
     /// Short label of the asset type, e.g. `Mesh`.
     type_name: String,
     bytes: u64,
     pub owner: Option<String>,
+    /// Deterministic creation recipe so checkpoints can recreate this asset cross-process.
+    pub recipe: Option<pure_spec::replay::AssetRecipe>,
 }
 
 impl RuntimeAssets {
@@ -45,23 +49,82 @@ impl RuntimeAssets {
         handle: UntypedHandle,
         bytes: u64,
     ) -> String {
+        self.insert_sized_with_recipe(kind, type_name, handle, bytes, None)
+    }
+
+    pub fn insert_sized_with_recipe(
+        &mut self,
+        kind: &str,
+        type_name: &str,
+        handle: UntypedHandle,
+        bytes: u64,
+        recipe: Option<pure_spec::replay::AssetRecipe>,
+    ) -> String {
         let kind = kind.trim_matches('/');
         let n = self.counters.entry(kind.to_string()).or_default();
         *n += 1;
         let key = format!("{SCHEME}{kind}/{n}");
-        self.by_id.insert(id_key(&handle.id()), key.clone());
+        self.insert_with_key(&key, kind, type_name, handle, bytes, None, recipe);
+        key
+    }
+
+    /// Register `handle` under an explicit `runtime:<kind>/<n>` key (used by checkpoint restore).
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_with_key(
+        &mut self,
+        key: &str,
+        kind: &str,
+        type_name: &str,
+        handle: UntypedHandle,
+        bytes: u64,
+        owner: Option<String>,
+        recipe: Option<pure_spec::replay::AssetRecipe>,
+    ) {
+        self.by_id.insert(id_key(&handle.id()), key.to_string());
         let asset_type = handle.type_id();
         self.by_key.insert(
-            key.clone(),
+            key.to_string(),
             Entry {
                 handle,
+                kind: kind.trim_matches('/').to_string(),
                 asset_type,
                 type_name: type_name.to_string(),
                 bytes,
-                owner: None,
+                owner,
+                recipe,
             },
         );
-        key
+    }
+
+    /// Clear all registered runtime assets and counters (used before atomic restore).
+    pub fn clear(&mut self) {
+        self.by_key.clear();
+        self.by_id.clear();
+        self.counters.clear();
+    }
+
+    /// Restore per-kind key counters after rebuilding assets from a checkpoint.
+    pub fn set_counters(&mut self, counters: BTreeMap<String, u64>) {
+        self.counters = counters;
+    }
+
+    /// Export all runtime assets, recipes, and counters for a full-fidelity checkpoint.
+    pub fn export_snapshot(&self) -> pure_spec::replay::RuntimeAssetsSnapshot {
+        let entries = self
+            .by_key
+            .iter()
+            .map(|(key, e)| pure_spec::replay::RuntimeAssetRecord {
+                key: key.clone(),
+                kind: e.kind.clone(),
+                type_name: e.type_name.clone(),
+                owner: e.owner.clone(),
+                recipe: e.recipe.clone(),
+            })
+            .collect();
+        pure_spec::replay::RuntimeAssetsSnapshot {
+            counters: self.counters.clone(),
+            entries,
+        }
     }
 
     pub fn set_owner(&mut self, key: &str, owner: String) {

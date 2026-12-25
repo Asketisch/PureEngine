@@ -253,6 +253,14 @@ impl EngineConfig {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EngineOwned;
 
+/// Stable logical identifier for an entity across snapshots, restores, and replays (ADR-0009).
+///
+/// Unlike `<index>v<generation>`, `PureEntityKey` survives checkpoint restores and cross-process
+/// replays so scripts and tests can re-bind entities reliably and diffs align cleanly.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[reflect(Component, Default)]
+pub struct PureEntityKey(pub String);
+
 /// Owning script ids for entities created by scripts (refcounted list).
 #[derive(Component, Debug, Clone, PartialEq, Eq, Default)]
 pub struct ScriptOwned(pub Vec<String>);
@@ -500,6 +508,8 @@ impl Engine {
         app.insert_resource(session);
         app.insert_resource(active_experiments);
         app.init_resource::<RuntimeAssets>();
+        app.init_resource::<crate::data_store::GameDataStore>();
+        app.init_resource::<crate::data_store::DeterministicRngRes>();
         app.init_resource::<TypeIndexRes>();
         app.init_resource::<crate::screenshot::PendingCaptures>();
         app.init_resource::<crate::events::EventQueue>();
@@ -523,6 +533,9 @@ impl Engine {
             crate::events::EventTaps.after(bevy::time::TimeSystems),
         );
         app.configure_sets(Update, SimulationSet);
+        app.world_mut()
+            .add_observer(crate::caps::ui::on_button_activate)
+            .insert(EngineOwned);
         crate::events::register(&mut app);
         app.add_systems(First, engine_stage.before(bevy::time::TimeSystems));
         app.add_systems(
@@ -827,27 +840,42 @@ fn load_project_scripts(world: &mut World) {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SimulationSet;
 
-/// Keep [`crate::events::SubscribedEvents`] aligned with loaded script hooks.
+/// Keep [`crate::events::SubscribedEvents`] aligned with loaded script hooks and replay capture.
 fn sync_subscribed_events(ctx: &mut EngineCtx, hub: &ScriptHub) {
     let hooks: Vec<String> = hub
         .list()
         .into_iter()
         .flat_map(|info| info.hooks.into_iter())
         .collect();
+    let capture_inputs = ctx.session().replay.is_capturing();
     if let Some(mut sub) = ctx
         .world()
         .get_resource_mut::<crate::events::SubscribedEvents>()
     {
         sub.update_from_hooks(hooks);
+        sub.set_capture_inputs(capture_inputs);
     }
 }
 
-/// Phase 1 of an engine frame: bypass, RPC ingress, time control, script `init`.
+/// Phase 1 of an engine frame: bypass, RPC ingress, time control, replay playback, script `init`.
 pub fn engine_stage(world: &mut World) {
     with_frame(world, |ctx, hub| {
         ctx.session().frame += 1;
+        crate::replay::begin_frame(ctx);
         crate::simulator::handle_input_and_manifest(ctx);
-        run_control(ctx);
+        let replay_drove_frame = crate::replay::phase1_prepare_frame(ctx);
+        if !replay_drove_frame {
+            run_control(ctx);
+        } else if let Some(code) = ctx.session().actions.quit.take() {
+            let exit = if code == 0 {
+                AppExit::Success
+            } else {
+                AppExit::Error(
+                    std::num::NonZeroU8::new(code as u8).unwrap_or(std::num::NonZeroU8::MIN),
+                )
+            };
+            ctx.world().write_message(exit);
+        }
         hub.emit_init(ctx);
         sync_subscribed_events(ctx, hub);
         rpc::pump(ctx);
@@ -867,9 +895,23 @@ fn phase3_events(world: &mut World) {
 fn script_update(world: &mut World) {
     with_frame(world, |ctx, _hub| {
         let now = Instant::now();
-        let (dt, elapsed) = {
-            let time = ctx.world().resource::<Time>();
-            (time.delta_secs_f64(), time.elapsed_secs_f64())
+        let (dt, elapsed, dt_real_nanos, elapsed_nanos) = {
+            let world = ctx.world();
+            let time = world.resource::<Time>();
+            let dt_real = world
+                .get_resource::<Time<bevy::time::Real>>()
+                .map(|r| r.delta().as_nanos().min(u64::MAX as u128) as u64)
+                .unwrap_or_else(|| time.delta().as_nanos().min(u64::MAX as u128) as u64);
+            let elapsed_ns = world
+                .get_resource::<Time<Virtual>>()
+                .map(|v| v.elapsed().as_nanos().min(u64::MAX as u128) as u64)
+                .unwrap_or_else(|| time.elapsed().as_nanos().min(u64::MAX as u128) as u64);
+            (
+                time.delta_secs_f64(),
+                time.elapsed_secs_f64(),
+                dt_real,
+                elapsed_ns,
+            )
         };
         {
             let session = ctx.session();
@@ -886,10 +928,32 @@ fn script_update(world: &mut World) {
                 }
             }
         }
-        if ctx.session().paused && !ctx.session().stepping {
+        let paused = ctx.session().paused;
+        let stepping = ctx.session().stepping;
+        if paused && !stepping {
+            let sim_step = ctx.session().sim_step;
+            crate::replay::phase4_record_timing(
+                ctx,
+                dt_real_nanos,
+                elapsed_nanos,
+                sim_step,
+                true,
+                false,
+                false,
+            );
             return;
         }
         ctx.session().sim_step += 1;
+        let sim_step = ctx.session().sim_step;
+        crate::replay::phase4_record_timing(
+            ctx,
+            dt_real_nanos,
+            elapsed_nanos,
+            sim_step,
+            paused,
+            stepping,
+            true,
+        );
         ctx.session().pending_world_rev_bump = true;
         ctx.session().update_frames += 1;
         rpc::mark_step_inflight(ctx);
@@ -899,7 +963,7 @@ fn script_update(world: &mut World) {
 }
 
 /// Phase 6 (after `TransformSystems::Propagate`): bump `world_rev`, settle `Pending::Step`
-/// with propagated transforms, and poll hot reload at the script-inactive boundary.
+/// and `Pending::Replay` with propagated transforms, record journal/keyframes, and poll hot reload.
 fn phase6_settle(world: &mut World) {
     with_frame(world, |ctx, hub| {
         if ctx.session().pending_world_rev_bump {
@@ -907,6 +971,7 @@ fn phase6_settle(world: &mut World) {
             ctx.session().world_rev += 1;
         }
         rpc::settle_step_phase6(ctx);
+        crate::replay::phase6_settle(ctx);
         if let Some(root) = ctx
             .session()
             .project
@@ -1097,6 +1162,7 @@ fn register_world_components(app: &mut App) {
         MeshMaterial3d<StandardMaterial>,
         MeshMaterial2d<ColorMaterial>,
         crate::caps::collision::PureCollider2d,
+        PureEntityKey,
     );
 }
 
@@ -1151,6 +1217,7 @@ pub fn register_types(app: &mut App) {
         Handle<StandardMaterial>,
         Handle<ColorMaterial>,
         crate::caps::collision::PureCollider2d,
+        PureEntityKey,
     );
     register_world_components(app);
     // Assets usable without a renderer: procedural meshes, materials and textures still work.
@@ -1166,7 +1233,7 @@ pub fn register_types(app: &mut App) {
 
 /// `ReflectDefault` for built-ins that implement `Default` but do not declare
 /// `#[reflect(Default)]`, so they can be spawned from partial JSON.
-fn register_defaults(app: &mut App) {
+pub(crate) fn register_defaults(app: &mut App) {
     use bevy::reflect::std_traits::ReflectDefault;
     macro_rules! with_default {
         ($($ty:ty),* $(,)?) => {$( app.register_type_data::<$ty, ReflectDefault>(); )*};
@@ -1191,9 +1258,12 @@ fn register_defaults(app: &mut App) {
         TextColor,
         TextLayout,
         PlaybackSettings,
+        ColorMaterial,
+        StandardMaterial,
         Handle<Image>,
         Handle<Mesh>,
         Handle<StandardMaterial>,
         Handle<ColorMaterial>,
+        PureEntityKey,
     );
 }

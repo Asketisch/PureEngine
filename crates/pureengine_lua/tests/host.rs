@@ -248,3 +248,115 @@ end)
         "small allocation under 64 MiB cap must not error"
     );
 }
+
+#[test]
+fn lua_on_snapshot_and_restore_round_trips_closure_state() {
+    let script = r#"
+local counter = 0
+local hero_id = nil
+
+engine.on("init", function()
+  local spawned = engine.world.spawn({
+    components = {
+      Name = "hero",
+      PureEntityKey = "player:hero",
+      Transform = { translation = { 1, 2, 0 } },
+    }
+  })
+  hero_id = spawned.id
+end)
+
+engine.on("bump", function(ev)
+  counter = counter + (ev.delta or 1)
+  engine.data.set({ namespace = "game", key = "counter", value = counter })
+end)
+
+engine.on_snapshot(function()
+  return { counter = counter, hero_id = hero_id }
+end)
+
+engine.on("restore", function(ev)
+  if ev.state then
+    counter = ev.state.counter or 0
+    if ev.state.hero_id and ev.entity_map and ev.entity_map[ev.state.hero_id] then
+      hero_id = ev.entity_map[ev.state.hero_id]
+    end
+  end
+  engine.data.set({ namespace = "game", key = "restored_counter", value = counter })
+  engine.data.set({ namespace = "game", key = "restored_hero", value = hero_id })
+end)
+"#;
+    let mut ctx = TestCtx::new();
+    ctx.with(|ctx, hub| {
+        hub.add_host(lua_host(&pureengine::project::ScriptsConfig::default()));
+        let _guard = pureengine::bridge::activate(ctx);
+        ctx.with_vm(|ctx, hub| hub.load(ctx, "scripts/main.lua", script))
+            .expect("load lua");
+        ctx.in_vm(|ctx, hub| {
+            hub.emit(ctx, "init", json!({ "late": false }));
+            hub.emit(ctx, "bump", json!({ "delta": 7 }));
+        })
+        .unwrap();
+
+        let cp = ctx
+            .call("state.checkpoint", json!({ "label": "mid" }))
+            .expect("checkpoint");
+        let slot_id = cp["slot_id"].as_str().unwrap().to_string();
+        let hash_before = cp["state_hash"].as_str().unwrap().to_string();
+
+        // Mutate state past checkpoint
+        ctx.in_vm(|ctx, hub| hub.emit(ctx, "bump", json!({ "delta": 99 })))
+            .unwrap();
+        let val_after_bump = ctx
+            .call("data.get", json!({ "namespace": "game", "key": "counter" }))
+            .unwrap();
+        assert_eq!(val_after_bump["value"], json!(106));
+
+        // Restore and verify closure + data store + entity rebinding
+        let restored = ctx
+            .call(
+                "state.restore",
+                json!({ "slot_id": slot_id, "strict": true }),
+            )
+            .expect("restore");
+        assert!(
+            restored
+                .get("unmanaged_scripts")
+                .and_then(|v| v.as_array())
+                .is_none_or(|a| a.is_empty()),
+            "lua script declared restore hook: {restored}"
+        );
+        let restored_counter = ctx
+            .call(
+                "data.get",
+                json!({ "namespace": "game", "key": "restored_counter" }),
+            )
+            .unwrap();
+        assert_eq!(restored_counter["value"], json!(7));
+        let restored_hero = ctx
+            .call(
+                "data.get",
+                json!({ "namespace": "game", "key": "restored_hero" }),
+            )
+            .unwrap();
+        let new_hero_id = restored_hero["value"].as_str().unwrap();
+        let get_hero = ctx
+            .call(
+                "world.get",
+                json!({ "entity": new_hero_id, "components": ["PureEntityKey"] }),
+            )
+            .expect("remapped hero id must resolve");
+        assert_eq!(
+            get_hero["components"]["PureEntityKey"],
+            json!("player:hero")
+        );
+
+        // Verify original data counter rolled back to 7 as well
+        let orig_counter = ctx
+            .call("data.get", json!({ "namespace": "game", "key": "counter" }))
+            .unwrap();
+        assert_eq!(orig_counter["value"], json!(7));
+        let _ = hash_before;
+    })
+    .unwrap();
+}

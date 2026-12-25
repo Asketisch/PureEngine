@@ -80,12 +80,13 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 | `pure check` | 校验清单、脚本文件、权限、TS 剥离、资产路径等 | 静态检查 |
 | `pure run` | 以 windowed/headless/no_render 运行项目 | 运行 |
 | `pure sim [DIR]` / `pure-simulator [DIR]` | Cocos 式本地自编译模拟器（热重载脚本/资产，`project.toml` 自动 Relaunch） | 控制面预览 |
-| `pure test` | 执行项目测试脚本或内置测试入口 | 运行 |
+| `pure test [--record-on-fail] [--replay PATH] [--from-checkpoint PATH]` | 执行项目测试脚本、黄金回放回归或基于检查点基线的测试，失败时可选导出故障现场包（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)） | 运行 |
 | `pure call <capability> [--params JSON]` | 一次性调用能力并打印结果 | 运行 |
 | `pure eval <code> [--language lua\|js\|ts]` | 求值脚本片段 | 运行 |
 | `pure types [--out FILE]` | 生成 TS 声明和 Lua 注解（含实验目录时额外生成 `experiments.d.ts`） | 代码生成 |
 | `pure exp <new\|check\|flow\|verify\|promote\|archive\|revive>` | 大规模 A/B 实验脚手架、静态/AST 校验、全链路解析（含离线 HTML）、Pairwise 校验与独立仓冷归档（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 项目控制面 |
-| `pure mcp` | 启动 MCP Server（含只读 `exp_flow_slice`/`diff`/`impact`） | stdio 服务 |
+| `pure replay <inspect\|run\|diff\|restore\|pack\|unpack>` | 确定性回放包静态检验、重放校验、字段级差异定位、现场恢复与目录/单文件包互转（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)） | 项目控制面 |
+| `pure mcp` | 启动 MCP Server（含只读 `exp_flow_slice`/`diff`/`impact` 与离线 `replay_inspect`/`replay_diff`） | stdio 服务 |
 
 各命令均已注册，验证范围见 [status.md](status.md) 现行表；参数来源与输出模式的明细见第 8 节。
 

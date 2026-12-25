@@ -60,6 +60,14 @@ object per line on stdin/stdout), or through the `pure` CLI.
 - `audio.set_volume` — Set the volume of a playing sound (script permission: audio.write)
 - `audio.stop` — Stop a sound and remove its player (script permission: audio.write)
 - `collision.overlap_2d` — Find overlapping 2D collider rectangles
+- `data.delete` — Delete a key or namespace from the managed game data store
+- `data.get` — Read a key or namespace from the managed authoritative game data store
+- `data.list` — List namespaces, keys, and memory usage of the managed game data store
+- `data.load` — Load persisted game data from `.pure/data/` (script permission: fs.read)
+- `data.rng_next` — Draw the next deterministic random value from a named stream
+- `data.rng_seed` — Seed or reset a named deterministic PRNG stream
+- `data.save` — Atomically persist managed game data to `.pure/data/` (script permission: fs.write)
+- `data.set` — Write a JSON value to the managed authoritative game data store
 - `experiment.assignment` — Return the current frozen experiment assignment snapshot and attached scopes
 - `experiment.attach_feature` — Attach an experiment feature scope at a stable boundary
 - `experiment.detach_feature` — Detach an experiment feature scope and reclaim ScopeOwned entities/assets/VMs
@@ -87,6 +95,14 @@ object per line on stdin/stdout), or through the `pure` CLI.
 - `render.set_ambient` — Adjust the ambient light (script permission: engine.control)
 - `render.set_clear_color` — Set the background color (script permission: engine.control)
 - `render.set_msaa` — Set anti-aliasing for every camera (script permission: engine.control)
+- `replay.arm_recorder` — Enable or disable the bounded in-memory flight recorder (script permission: engine.control)
+- `replay.dump_incident` — Export a self-contained incident replay bundle with out-of-band diagnostics (script permission: fs.write)
+- `replay.load` — Load a replay directory or `*.purereplay.json` bundle and check integrity/fingerprint (script permission: fs.read)
+- `replay.play` — Deterministically replay the loaded bundle to completion or `until_step` (async) (script permission: engine.control)
+- `replay.seek` — Seek to an arbitrary `sim_step` via nearest keyframe restore + deterministic replay (async) (script permission: engine.control)
+- `replay.start` — Start deterministic recording into `.pure/replays/<replay_id>/` (script permission: engine.control)
+- `replay.status` — Current recording, playback, flight recorder, checkpoint ring, and divergence status (control bypass)
+- `replay.stop` — Stop active recording and persist final keyframe and manifest (script permission: engine.control)
 - `scene.restore` — Recreate entities from a snapshot (script permission: world.admin)
 - `scene.save` — Write a snapshot to a JSON file (script permission: fs.write)
 - `scene.snapshot` — Save entities and their components as JSON
@@ -99,6 +115,11 @@ object per line on stdin/stdout), or through the `pure` CLI.
 - `script.load` — Load a script file (or inline source) into its own VM
 - `script.reload` — Re-read scripts from disk and reload the changed ones
 - `script.unload` — Unload a script; returns what was removed
+- `state.checkpoint` — Capture a lossless authoritative checkpoint into memory and optionally persist it
+- `state.checkpoints` — List in-memory checkpoint ring slots and memory quota usage (control bypass)
+- `state.diff` — Compare two checkpoints (or live world vs a checkpoint) at field-path granularity
+- `state.hash` — Compute canonical SHA-256 hashes of authoritative simulation state (control bypass)
+- `state.restore` — Atomically restore the full game scene and authoritative state from a checkpoint
 - `system.call` — Call any capability by name (the generic entry point)
 - `system.capabilities` — List capabilities, filterable by group or text
 - `system.describe` — Full contract of one capability: params, result, examples, errors

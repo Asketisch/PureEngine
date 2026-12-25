@@ -297,6 +297,55 @@ impl ScriptHost for LuaHost {
             .map(|s| s.watched.clone())
             .unwrap_or_default()
     }
+
+    fn collect_snapshots(
+        &mut self,
+        ctx: &mut pureengine::ctx::EngineCtx,
+    ) -> Result<BTreeMap<String, JsonValue>, EngineError> {
+        let mut out = BTreeMap::new();
+        let ids: Vec<String> = self.scripts.keys().cloned().collect();
+        for id in ids {
+            let Some(script) = self.scripts.get(&id) else {
+                continue;
+            };
+            if script.error.is_some() {
+                continue;
+            }
+            let lua = script.lua.clone();
+            let source = script.source.clone();
+            let Ok(LuaValue::Function(hook)) =
+                lua.globals().get::<LuaValue>("__pure_snapshot_hook")
+            else {
+                continue;
+            };
+            let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
+            let outcome = run_guarded_host(&lua, deadline, self.timeout_ms, || {
+                let raw: LuaValue = hook.call(())?;
+                let json: JsonValue = lua.from_value(raw).map_err(|e| {
+                    mlua::Error::runtime(format!(
+                        "on_snapshot must return JSON-serializable value: {e}"
+                    ))
+                })?;
+                Ok(strip_markers(json))
+            });
+            match outcome {
+                Ok(val) => {
+                    out.insert(id, val);
+                }
+                Err(mut f) => {
+                    f.event = "snapshot".to_string();
+                    refine_failure(&source, &mut f);
+                    self.report(ctx, &id, f.clone());
+                    return Err(pureengine::script::script_error(
+                        Language::Lua,
+                        "snapshot",
+                        f,
+                    ));
+                }
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// Refine a failure's line/source info from the raw Lua error message.
@@ -490,6 +539,13 @@ fn install_engine(
         })
         .map_err(lua_err)?;
     pure.set("on", on_fn).map_err(lua_err)?;
+    let on_snapshot_fn = lua
+        .create_function(|lua, handler: Function| {
+            lua.globals().set("__pure_snapshot_hook", handler)?;
+            Ok(())
+        })
+        .map_err(lua_err)?;
+    pure.set("on_snapshot", on_snapshot_fn).map_err(lua_err)?;
     let flow_table = lua.create_table().map_err(lua_err)?;
     let stage_fn = lua
         .create_function(|_, (_stage_id, cb): (String, mlua::Function)| cb.call::<LuaValue>(()))

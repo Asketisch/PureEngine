@@ -63,14 +63,43 @@ macro_rules! for_leaves {
     };
 }
 
+/// Floating-point serialization precision mode (ADR-0009, reflect-json §13.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PrecisionMode {
+    /// Display mode: trim f32->f64 noise to 6 decimal places (`world.get` default).
+    #[default]
+    Display,
+    /// Exact mode: lossless IEEE-754 float emission for checkpoints, snapshots, and state hashing.
+    Exact,
+}
+
 /// The codec, bound to a type registry.
 pub struct Codec<'a> {
     pub registry: &'a TypeRegistry,
+    pub precision: PrecisionMode,
 }
 
 impl<'a> Codec<'a> {
     pub fn new(registry: &'a TypeRegistry) -> Self {
-        Self { registry }
+        Self {
+            registry,
+            precision: PrecisionMode::Display,
+        }
+    }
+
+    /// Construct a lossless codec for snapshots, checkpoints, and canonical state hashing.
+    pub fn new_exact(registry: &'a TypeRegistry) -> Self {
+        Self {
+            registry,
+            precision: PrecisionMode::Exact,
+        }
+    }
+
+    fn format_f64(&self, value: f64) -> Value {
+        match self.precision {
+            PrecisionMode::Display => number_json(value),
+            PrecisionMode::Exact => exact_number_json(value),
+        }
     }
 
     // ---------------------------------------------------------------- phase A
@@ -359,7 +388,7 @@ impl<'a> Codec<'a> {
                 Box::new(dt)
             }
             TypeInfo::Enum(ei) => {
-                Box::new(self.variant_value(ei, default_variant(ei), None, path)?)
+                Box::new(self.variant_value(ei, default_variant(ei), None, path, &[])?)
             }
             _ => {
                 return Err(EngineError::new(
@@ -410,21 +439,22 @@ impl<'a> Codec<'a> {
         Ok(value)
     }
 
-    /// [`Self::new_value`] for values that cannot contain entities or asset handles
-    /// (list elements, map entries, enum variant fields).
+    /// Build a nested value (list/set elements, map entries, Option/enum payloads),
+    /// threading resolved asset `handles` from phase A.
     fn new_inline_value(
         &self,
         info: &'static TypeInfo,
         json: &Value,
         path: &str,
+        handles: &[UntypedHandle],
     ) -> Result<Box<dyn Reflect>, EngineError> {
         if info.type_id() == TypeId::of::<Entity>() {
             let mut value: Box<dyn Reflect> = Box::new(Entity::PLACEHOLDER);
-            self.apply(value.as_partial_reflect_mut(), json, path, &[])?;
+            self.apply(value.as_partial_reflect_mut(), json, path, handles)?;
             return Ok(value);
         }
         let mut value = self.default_value(info.type_id(), path)?;
-        self.apply(value.as_partial_reflect_mut(), json, path, &[])?;
+        self.apply(value.as_partial_reflect_mut(), json, path, handles)?;
         Ok(value)
     }
 
@@ -536,7 +566,7 @@ impl<'a> Codec<'a> {
                 for (index, item) in items.iter().enumerate() {
                     let item_path = format!("{path}[{index}]");
                     fresh.push(
-                        self.new_inline_value(element_info, item, &item_path)?
+                        self.new_inline_value(element_info, item, &item_path, handles)?
                             .into_partial_reflect(),
                     );
                 }
@@ -572,8 +602,12 @@ impl<'a> Codec<'a> {
                     let key_info = key_info.ok_or_else(|| {
                         EngineError::param_error(&entry_path, "map key type is unknown", None)
                     })?;
-                    let key_value =
-                        self.new_inline_value(key_info, &Value::String(key.clone()), &entry_path)?;
+                    let key_value = self.new_inline_value(
+                        key_info,
+                        &Value::String(key.clone()),
+                        &entry_path,
+                        handles,
+                    )?;
                     match map_reflect.get_mut(key_value.as_partial_reflect()) {
                         Some(existing) => self.apply(existing, value, &entry_path, handles)?,
                         None => {
@@ -584,7 +618,8 @@ impl<'a> Codec<'a> {
                                     None,
                                 )
                             })?;
-                            let entry = self.new_inline_value(value_info, value, &entry_path)?;
+                            let entry =
+                                self.new_inline_value(value_info, value, &entry_path, handles)?;
                             map_reflect.insert_boxed(
                                 key_value.into_partial_reflect(),
                                 entry.into_partial_reflect(),
@@ -605,7 +640,7 @@ impl<'a> Codec<'a> {
                 for (index, item) in items.iter().enumerate() {
                     let entry_path = format!("{path}[{index}]");
                     fresh.push(
-                        self.new_inline_value(element_info, item, &entry_path)?
+                        self.new_inline_value(element_info, item, &entry_path, handles)?
                             .into_partial_reflect(),
                     );
                 }
@@ -745,7 +780,7 @@ impl<'a> Codec<'a> {
             }
             let inner_info = option_inner(ei)
                 .ok_or_else(|| EngineError::internal("Option without Some payload"))?;
-            let inner = self.new_inline_value(inner_info, json, path)?;
+            let inner = self.new_inline_value(inner_info, json, path, handles)?;
             let mut tuple = DynamicTuple::default();
             tuple.insert_boxed(inner.into_partial_reflect());
             let mut variant = DynamicEnum::new("Some", DynamicVariant::Tuple(tuple));
@@ -848,7 +883,7 @@ impl<'a> Codec<'a> {
             return Ok(());
         }
         // Switching variant: build the whole variant, defaulting fields the JSON omits.
-        let mut dynamic = self.variant_value(ei, variant, payload.as_ref(), path)?;
+        let mut dynamic = self.variant_value(ei, variant, payload.as_ref(), path, handles)?;
         dynamic.set_represented_type(Some(info));
         target
             .try_apply(&dynamic)
@@ -861,6 +896,7 @@ impl<'a> Codec<'a> {
         variant: &'static VariantInfo,
         payload: Option<&Value>,
         path: &str,
+        handles: &[UntypedHandle],
     ) -> Result<DynamicEnum, EngineError> {
         let name = variant.name().to_string();
         match variant {
@@ -889,6 +925,7 @@ impl<'a> Codec<'a> {
                             items.get(index),
                             &format!("{name}.{index}"),
                             path,
+                            handles,
                         )?
                         .into_partial_reflect(),
                     );
@@ -916,6 +953,7 @@ impl<'a> Codec<'a> {
                             fields.get(field.name()),
                             &format!("{name}.{}", field.name()),
                             path,
+                            handles,
                         )?
                         .into_partial_reflect(),
                     );
@@ -931,6 +969,7 @@ impl<'a> Codec<'a> {
         provided: Option<&Value>,
         label: &str,
         path: &str,
+        handles: &[UntypedHandle],
     ) -> Result<Box<dyn Reflect>, EngineError> {
         let info = field.and_then(FieldInfo::type_info).ok_or_else(|| {
             EngineError::param_error(
@@ -941,7 +980,7 @@ impl<'a> Codec<'a> {
         })?;
         let field_path = format!("{path}.{label}");
         match provided {
-            Some(value) => self.new_inline_value(info, value, &field_path),
+            Some(value) => self.new_inline_value(info, value, &field_path, handles),
             None => self.default_value(info.type_id(), &field_path),
         }
     }
@@ -1123,13 +1162,16 @@ impl<'a> Codec<'a> {
             let mut buffer = [0.0f64; 4];
             read_vector(value, type_id, &mut buffer)?;
             return Ok(Some(Value::Array(
-                buffer[..n].iter().map(|v| number_json(*v)).collect(),
+                buffer[..n].iter().map(|v| self.format_f64(*v)).collect(),
             )));
         }
         if type_id == TypeId::of::<Quat>() {
             let quat = downcast_ref::<Quat>(value, "Quat")?;
             return Ok(Some(json!({
-                "x": trim(quat.x as f64), "y": trim(quat.y as f64), "z": trim(quat.z as f64), "w": trim(quat.w as f64),
+                "x": self.format_f64(quat.x as f64),
+                "y": self.format_f64(quat.y as f64),
+                "z": self.format_f64(quat.z as f64),
+                "w": self.format_f64(quat.w as f64),
             })));
         }
         if type_id == TypeId::of::<Entity>() {
@@ -1140,13 +1182,15 @@ impl<'a> Codec<'a> {
             )?))));
         }
         if type_id == TypeId::of::<Color>() {
-            return Ok(Some(color_to_json(
+            return Ok(Some(color_to_json_with_precision(
                 downcast_ref::<Color>(value, "Color")?.to_srgba(),
+                self.precision,
             )));
         }
         if type_id == TypeId::of::<LinearRgba>() {
-            return Ok(Some(color_to_json(
+            return Ok(Some(color_to_json_with_precision(
                 Color::LinearRgba(*downcast_ref::<LinearRgba>(value, "LinearRgba")?).to_srgba(),
+                self.precision,
             )));
         }
         if type_id == TypeId::of::<Name>() {
@@ -1170,6 +1214,16 @@ impl<'a> Codec<'a> {
     }
 
     fn leaf_to_json(&self, value: &dyn PartialReflect) -> Result<Value, EngineError> {
+        if self.precision == PrecisionMode::Exact
+            && let Some(r) = value.try_as_reflect()
+        {
+            if let Some(slot) = r.downcast_ref::<f32>() {
+                return Ok(exact_number_json(*slot as f64));
+            }
+            if let Some(slot) = r.downcast_ref::<f64>() {
+                return Ok(exact_number_json(*slot));
+            }
+        }
         macro_rules! read_leaf {
             ($($ty:ty),* $(,)?) => {
                 $(if let Some(slot) = value.try_as_reflect().filter(|r| r.type_id() == TypeId::of::<$ty>()).and_then(|r| r.downcast_ref::<$ty>()) {
@@ -1329,6 +1383,13 @@ pub fn trim(value: f64) -> f64 {
 
 fn number_json(value: f64) -> Value {
     serde_json::Number::from_f64(trim(value))
+        .map(Value::Number)
+        .unwrap_or(Value::Null)
+}
+
+fn exact_number_json(value: f64) -> Value {
+    let normalized = if value == 0.0 { 0.0 } else { value };
+    serde_json::Number::from_f64(normalized)
         .map(Value::Number)
         .unwrap_or(Value::Null)
 }
@@ -1607,13 +1668,12 @@ pub(crate) fn color_from_json(
     }
 }
 
-fn color_to_json(srgba: Srgba) -> Value {
-    json!([
-        trim(srgba.red as f64),
-        trim(srgba.green as f64),
-        trim(srgba.blue as f64),
-        trim(srgba.alpha as f64)
-    ])
+fn color_to_json_with_precision(srgba: Srgba, precision: PrecisionMode) -> Value {
+    let f = |v: f32| match precision {
+        PrecisionMode::Display => number_json(v as f64),
+        PrecisionMode::Exact => exact_number_json(v as f64),
+    };
+    json!([f(srgba.red), f(srgba.green), f(srgba.blue), f(srgba.alpha)])
 }
 
 fn handle_to_json(world: &World, handle: &UntypedHandle) -> Result<Value, EngineError> {

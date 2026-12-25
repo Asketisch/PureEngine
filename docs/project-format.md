@@ -48,10 +48,14 @@ time_scale = 1.0
 msaa = "off"                     # off | sample2 | sample4 | sample8
 power_preference = "high"        # low | high
 
-[limits]                         # 可选，引擎侧会话配额（ADR-0006 新增设计）
+[limits]                         # 可选，引擎侧会话配额（ADR-0006 / ADR-0009）
 max_entities = 10000             # 存活实体上限
 max_runtime_assets = 1024        # 运行时资产键数量上限
 max_runtime_asset_bytes = 268435456 # 程序化资产字节总预算（默认 256 MiB）
+max_checkpoint_slots = 16        # 内存检查点环槽位上限（ADR-0009）
+max_checkpoint_bytes = 67108864  # 内存检查点池字节总预算（默认 64 MiB）
+max_data_store_bytes = 16777216  # 托管 GameDataStore 字节上限（默认 16 MiB）
+max_replay_journal_events = 100000 # 内存黑匣子日志帧上限（ADR-0009）
 ```
 
 ## 3. 字段语义
@@ -121,10 +125,14 @@ grants = ["fs.write"]            # 该脚本专用桶，替换默认桶（非叠
 | `max_entities` | 10000 | 引擎世界内 agent 可创建实体总数上限 |
 | `max_runtime_assets` | 1024 | 进程内未释放 `runtime:` 资产总数量上限 |
 | `max_runtime_asset_bytes` | 268435456 | 程序化纹理/网格估算内存总字节上限（256 MiB） |
+| `max_checkpoint_slots` | 16 | 内存检查点环槽位上限（ADR-0009） |
+| `max_checkpoint_bytes` | 67108864 | 内存检查点池字节总预算（默认 64 MiB，ADR-0009） |
+| `max_data_store_bytes` | 16777216 | 托管 `GameDataStore` 序列化字节上限（默认 16 MiB，ADR-0009） |
+| `max_replay_journal_events` | 100000 | 内存黑匣子日志帧数上限（ADR-0009） |
 
 所有配额字段在解析与检查期校验必须为正整数，不允许 `0` 或超界截断。
 
-**计数对象化（Step4 冻结）**：配额不是三项孤数，总表如下，超限统一回 `QUOTA_EXCEEDED`（protocols §6）并在 details 给剩余量与建议动作（先 `asset.release` 还是先 despawn），禁止以 `INVALID_STATE` 混同：
+**计数对象化（Step4 冻结；ADR-0009 扩展）**：配额总表如下，超限统一回 `QUOTA_EXCEEDED`（protocols §6）并在 details 给剩余量与建议动作，禁止以 `INVALID_STATE` 混同：
 
 | 资源 | 计数口径 | 上限字段 |
 |---|---|---|
@@ -132,6 +140,9 @@ grants = ["fs.write"]            # 该脚本专用桶，替换默认桶（非叠
 | 运行时资产数 | 未释放 `runtime:` 键总数（全 kind） | `max_runtime_assets` |
 | 运行时字节 | 保守上界估算：纹理 `w*h*4*(4/3)`（含 mipmap 1+1/3）、网格 `(顶点数*32 + 索引数*4)`、材质按纹理引用递归计一次；同一句柄多引用只计一次 | `max_runtime_asset_bytes` |
 | 脚本组件字节 | 单实体 `ScriptComponents` JSON 序列化长度，spawn/set 前预检 | 计入 `max_runtime_asset_bytes` 同一预算池 |
+| 托管数据区字节 | `GameDataStore` 规范 JSON 序列化总字节数，写前预检（`resource:"data_store"`） | `max_data_store_bytes` |
+| 内存检查点池 | `CheckpointRing` 内容寻址去重池槽位数与字节数（超限时优先按无断链窗口淘汰滚动关键帧，单块超限回 `QUOTA_EXCEEDED{resource:"checkpoint_bytes"}`） | `max_checkpoint_slots` / `max_checkpoint_bytes` |
+| 内存回放日志 | 内存环保留的 `JournalFrame` 总数（超限时随窗口起点同步裁剪） | `max_replay_journal_events` |
 | 单调用载荷 | 单次 Capability 参数 JSON ≤ 16 MiB，超限 `QUOTA_EXCEEDED{resource:"payload"}` | 固定上限，非配置项 |
 | 整会话 VM 内存 | 各 VM `memory_mb` 之和另受进程级天花板约束（默认 1 GiB，保护见 ADR-0007 威胁模型）；超限新建 VM 拒绝 | 固定天花板 |
 
@@ -175,10 +186,12 @@ grants = ["fs.write"]            # 该脚本专用桶，替换默认桶（非叠
 
 - **脚本域（只读）**：相对项目根的 `scripts/` 与 `tests/`；
 - **资产域（只读）**：相对 `<project.root>/assets/`；
-- **输出域（`fs.write` 唯一可写范围，固定两域，Step3 冻结二选一之收敛项）**：
+- **输出域（`fs.write` / 控制面数据落盘唯一可写范围，固定四子域，由 Step3 确立并经 [ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md) L2 正式登记扩展）**：
   - 截图：`<project.root>/.pure/screenshots/`，默认路径 `frame-<NNNNNN>.png`；
   - 场景保存：`<project.root>/.pure/saves/`；
-  - 无项目根时以当前工作目录下的 `.pure/screenshots/`、`.pure/saves/` 为基准（目录名冻结为 `.pure`，与项目内一致）。「显式配置的输出子目录」承诺删除——当前无配置字段承接，日后如需扩展须新增 `[limits]` 旁字段并走 L2，不得以散文「等」字重开域口子。
+  - 托管游戏数据：`<project.root>/.pure/data/`（`data.save` / `data.load`）；
+  - 录制与故障现场包：`<project.root>/.pure/replays/`（`replay.*`、`state.checkpoint`、`pure test --record-on-fail`）；
+  - 无项目根时以当前工作目录下的 `.pure/{screenshots,saves,data,replays}/` 为基准。
 
 ### 4.2 拒绝规则与防提权黑名单
 
@@ -187,7 +200,7 @@ grants = ["fs.write"]            # 该脚本专用桶，替换默认桶（非叠
 - 绝对路径出现在本应相对的字段；
 - 任何包含 `..` 或经符号链接解析后逃逸出对应路径域的路径；
 - 入口脚本不存在或扩展名不受支持；
-- **防提权硬黑名单**：即使授予 `fs.write` 或 `"*"`，写文件类能力（`app.screenshot`、`scene.save`）**一律硬拒绝**写入或覆盖 `project.toml`、`AGENTS.md`、`scripts/`、`tests/`、`assets/`（彻底阻断借热重载执行任意代码的提权链）。
+- **防提权硬黑名单**：即使授予 `fs.write` 或 `"*"`，写文件类能力（`app.screenshot`、`scene.save`、`data.save`、`state.checkpoint`、`replay.*`）**一律硬拒绝**写入或覆盖 `project.toml`、`AGENTS.md`、`scripts/`、`tests/`、`assets/`（彻底阻断借热重载执行任意代码的提权链）。
 
 > 例外登记：CLI `--screenshot-at-exit` 为本地操作者（可信 Origin）指定路径，不受输出域限制，但仍受硬黑名单约束（不得落入上列受保护路径）；脚本/RPC 的 `app.screenshot` 无此例外。
 

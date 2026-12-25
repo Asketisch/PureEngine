@@ -311,6 +311,56 @@ impl ScriptHost for JsHost {
             .map(|s| s.watched.clone())
             .unwrap_or_default()
     }
+
+    fn collect_snapshots(
+        &mut self,
+        ctx: &mut pureengine::ctx::EngineCtx,
+    ) -> Result<BTreeMap<String, JsonValue>, EngineError> {
+        let mut out = BTreeMap::new();
+        let ids: Vec<String> = self.scripts.keys().cloned().collect();
+        for id in ids {
+            let (context, deadline, has_error) = match self.scripts.get(&id) {
+                Some(s) => (s.context.clone(), s.deadline.clone(), s.error.is_some()),
+                None => continue,
+            };
+            if has_error {
+                continue;
+            }
+            reset_deadline(&deadline, self.timeout_ms);
+            let collected: Result<Option<JsonValue>, EngineError> = context.with(|js_ctx| {
+                let Ok(hook) = js_ctx.globals().get::<_, Function>("__pure_snapshot_hook") else {
+                    return Ok(None);
+                };
+                reset_deadline(&deadline, self.timeout_ms);
+                let val: JsValue = hook.call(()).map_err(|e| js_engine_err(&js_ctx, &e))?;
+                let _ = js_ctx.drain_jobs();
+                let json = js_value_to_json(&val)?;
+                Ok(Some(json))
+            });
+            match collected {
+                Ok(Some(val)) => {
+                    out.insert(id, val);
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    self.report(
+                        ctx,
+                        &id,
+                        ScriptFailure {
+                            event: "snapshot".to_string(),
+                            message: err.message.clone(),
+                            line: None,
+                            column: None,
+                            source_line: None,
+                            fatal: false,
+                        },
+                    );
+                    return Err(err);
+                }
+            }
+        }
+        Ok(out)
+    }
 }
 
 fn read_hooks(context: &Context) -> Vec<String> {
@@ -416,6 +466,12 @@ fn install_engine<'js>(
     )
     .map_err(&je)?;
     engine.set("on", on_fn).map_err(&je)?;
+    let on_snapshot_fn = Function::new(ctx.clone(), move |c: Ctx<'js>, handler: Function<'js>| {
+        c.globals().set("__pure_snapshot_hook", handler)?;
+        Ok::<(), JsError>(())
+    })
+    .map_err(&je)?;
+    engine.set("on_snapshot", on_snapshot_fn).map_err(&je)?;
     let flow_obj = Object::new(ctx.clone()).map_err(&je)?;
     let stage_fn = Function::new(
         ctx.clone(),

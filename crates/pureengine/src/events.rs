@@ -83,6 +83,7 @@ pub const FRAME_EVENTS: &[(&str, &str)] = &[
 #[derive(Resource, Default, Debug)]
 pub struct SubscribedEvents {
     hooks: std::collections::HashSet<String>,
+    capture_inputs: bool,
 }
 
 impl SubscribedEvents {
@@ -91,7 +92,21 @@ impl SubscribedEvents {
         self.hooks.extend(hooks);
     }
 
+    /// Force tapping raw input messages even when scripts poll `input.state` instead of
+    /// subscribing to event hooks, so windowed replay recording never misses real input.
+    pub fn set_capture_inputs(&mut self, capture: bool) {
+        self.capture_inputs = capture;
+    }
+
     pub fn wants(&self, message_name: &str) -> bool {
+        if self.capture_inputs
+            && matches!(
+                message_name,
+                "KeyboardInput" | "MouseButtonInput" | "CursorMoved" | "MouseWheel"
+            )
+        {
+            return true;
+        }
         if self.hooks.contains(message_name) {
             return true;
         }
@@ -153,6 +168,7 @@ pub fn dispatch(ctx: &mut EngineCtx) {
         Some(mut queue) => std::mem::take(&mut queue.0),
         None => return,
     };
+    crate::replay::observe_events(ctx, &events);
     for (kind, payload) in events {
         let derived = derive(&kind, &payload);
         let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, &kind, payload.clone()));

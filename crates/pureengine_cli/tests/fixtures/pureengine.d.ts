@@ -6,18 +6,22 @@ declare global { const engine: Engine; }
 interface Engine {
   call(name: string, params?: unknown): unknown;
   on(event: string, handler: (payload: any) => void): void;
+  on_snapshot(handler: () => unknown): void;
   log: EngineLog;
   app: EngineGroup_app;
   asset: EngineGroup_asset;
   audio: EngineGroup_audio;
   collision: EngineGroup_collision;
+  data: EngineGroup_data;
   experiment: EngineGroup_experiment;
   input: EngineGroup_input;
   operation: EngineGroup_operation;
   registry: EngineGroup_registry;
   render: EngineGroup_render;
+  replay: EngineGroup_replay;
   scene: EngineGroup_scene;
   script: EngineGroup_script;
+  state: EngineGroup_state;
   system: EngineGroup_system;
   time: EngineGroup_time;
   ui: EngineGroup_ui;
@@ -57,6 +61,13 @@ interface PlayParams { path: string; entity?: EntityRef | null; loop?: boolean; 
 interface SetVolumeParams { entity: EntityRef; volume: number; }
 interface OverlapParams { entity: EntityRef; with?: string[]; without?: string[]; offset?: number; limit?: number; }
 interface OverlapResult { count: number; entities: string[]; }
+interface DataDeleteParams { namespace?: string; key?: string | null; }
+interface DataListParams { namespace?: string | null; }
+interface DataLoadParams { path: string; merge?: boolean; }
+interface RngNextParams { stream?: string; kind?: string; min?: number | null; max?: number | null; }
+interface RngSeedParams { stream?: string; seed: number; }
+interface DataSaveParams { path: string; namespace?: string | null; }
+interface DataSetParams { namespace?: string; key: string; value: unknown; }
 interface AttachedFeatureScope { exp_id: string; variant_id: string; layer_id: string; slot?: string | null; script_ids: string[]; attached_at_rev: number; }
 type EmptyParams = Record<string, unknown>;
 interface AssignmentResult { diversion_id: string; snapshot_hash: string; overridden: boolean; active_layers: unknown; attached_scopes: AttachedFeatureScope[]; }
@@ -97,6 +108,11 @@ interface AmbientParams { color?: string | [number, number, number] | [number, n
 interface ColorParams { color: string | [number, number, number] | [number, number, number, number]; }
 type MsaaSetting = "off" | "sample2" | "sample4" | "sample8";
 interface MsaaParams { msaa: MsaaSetting; }
+interface ArmRecorderParams { enabled?: boolean; keyframe_interval?: number; hash_every_frame?: boolean; auto_freeze_on_error?: boolean; }
+interface DumpIncidentParams { path?: string | null; single_file?: boolean; reason?: string | null; }
+interface ReplayPlayParamsPlayParams { until_step?: number | null; verify_hashes?: boolean; pause_on_divergence?: boolean; }
+interface SeekParams { sim_step: number; verify_hashes?: boolean; }
+interface StartParams { replay_id?: string | null; keyframe_interval?: number; hash_every_frame?: boolean; auto_freeze_on_error?: boolean; notes?: string | null; }
 interface RestoreParams { snapshot: unknown; parent?: EntityRef | null; }
 interface Restored { restored: number; entities: Record<string, unknown>; }
 interface SaveParams { path: string; root?: EntityRef | null; }
@@ -116,6 +132,13 @@ interface ScriptLoadParamsLoadParams { path?: string | null; source?: string | n
 interface ScriptLoadResultScriptInfo { id: string; language: Language; status: ScriptStatus; hooks: string[]; load_ms: number; error?: string | null; }
 interface Reloaded { reloaded: number; unchanged: number; }
 interface UnloadParams { id: string; }
+interface CheckpointParams { label?: string | null; pinned?: boolean; path?: string | null; inline?: boolean; include_scripts?: boolean; }
+interface FieldDiff { domain: string; path: string; kind: string; expected?: unknown; actual?: unknown; }
+interface StateDiffParams { expected_slot_id?: string | null; expected_path?: string | null; expected_checkpoint?: unknown; actual_slot_id?: string | null; actual_path?: string | null; actual_checkpoint?: unknown; max_changes?: number; }
+interface StateDiff { equal: boolean; expected_step: number; actual_step: number; expected_hash: string; actual_hash: string; diverged_domains?: string[]; changes?: FieldDiff[]; truncated: boolean; }
+interface HashParams { include_scripts?: boolean; }
+interface StateRestoreParams { slot_id?: string | null; path?: string | null; checkpoint?: unknown; strict?: boolean; }
+interface RestoreReport { restored_entities: number; restored_runtime_assets: number; restored_resources: number; sim_step: number; world_rev: number; state_hash: string; entity_map: Record<string, unknown>; unmanaged_scripts?: string[]; warnings?: string[]; }
 interface CallParams { capability: string; params?: unknown; }
 interface CapabilitySummary { name: string; group: string; summary: string; danger: Danger; stability: Stability; requires?: string | null; permission?: string | null; positional?: string | null; }
 type Danger = "read_only" | "mutating" | "destructive" | "external";
@@ -286,6 +309,7 @@ interface Components {
   "Popover"?: Popover;
   "Projection"?: Projection;
   "PureCollider2d"?: PureCollider2d;
+  "PureEntityKey"?: PureEntityKey;
   "RectLight"?: RectLight;
   "RelativeCursorPosition"?: RelativeCursorPosition;
   "RenderTarget"?: RenderTarget;
@@ -793,6 +817,7 @@ interface PureCollider2d {
   size?: unknown;
   offset?: unknown;
 }
+type PureEntityKey = string;
 interface RectLight {
   color?: string | [number, number, number] | [number, number, number, number];
   intensity?: number;
@@ -1119,6 +1144,16 @@ interface EngineGroup_audio {
 interface EngineGroup_collision {
   overlap_2d(params: OverlapParams): OverlapResult; // Find overlapping 2D collider rectangles
 }
+interface EngineGroup_data {
+  delete(params?: DataDeleteParams): unknown; // Delete a key or namespace from the managed game data store
+  get(params?: DataDeleteParams): unknown; // Read a key or namespace from the managed authoritative game data store
+  list(params?: DataListParams): unknown; // List namespaces, keys, and memory usage of the managed game data store
+  load(params: DataLoadParams): unknown; // Load persisted game data from `.pure/data/`
+  rng_next(params?: RngNextParams): unknown; // Draw the next deterministic random value from a named stream
+  rng_seed(params: RngSeedParams): unknown; // Seed or reset a named deterministic PRNG stream
+  save(params: DataSaveParams): unknown; // Atomically persist managed game data to `.pure/data/`
+  set(params: DataSetParams): unknown; // Write a JSON value to the managed authoritative game data store
+}
 interface EngineGroup_experiment {
   assignment(params?: EmptyParams): AssignmentResult; // Return the current frozen experiment assignment snapshot and attached scopes
   attach_feature(params: AttachParams): AttachedFeatureScope; // Attach an experiment feature scope at a stable boundary
@@ -1158,6 +1193,16 @@ interface EngineGroup_render {
   set_clear_color(params: ColorParams): unknown; // Set the background color
   set_msaa(params: MsaaParams): unknown; // Set anti-aliasing for every camera
 }
+interface EngineGroup_replay {
+  arm_recorder(params?: ArmRecorderParams): unknown; // Enable or disable the bounded in-memory flight recorder
+  dump_incident(params?: DumpIncidentParams): unknown; // Export a self-contained incident replay bundle with out-of-band diagnostics
+  load(params: LoadParams): unknown; // Load a replay directory or `*.purereplay.json` bundle and check integrity/fingerprint
+  play(params?: ReplayPlayParamsPlayParams): unknown; // Deterministically replay the loaded bundle to completion or `until_step` (async)
+  seek(params: SeekParams): unknown; // Seek to an arbitrary `sim_step` via nearest keyframe restore + deterministic replay (async)
+  start(params?: StartParams): unknown; // Start deterministic recording into `.pure/replays/<replay_id>/`
+  status(params?: Record<string, never>): unknown; // Current recording, playback, flight recorder, checkpoint ring, and divergence status (control bypass)
+  stop(params?: Record<string, never>): unknown; // Stop active recording and persist final keyframe and manifest
+}
 interface EngineGroup_scene {
   restore(params: RestoreParams): Restored; // Recreate entities from a snapshot
   save(params: SaveParams): unknown; // Write a snapshot to a JSON file
@@ -1173,6 +1218,13 @@ interface EngineGroup_script {
   load(params?: ScriptLoadParamsLoadParams): ScriptLoadResultScriptInfo; // Load a script file (or inline source) into its own VM
   reload(params?: Record<string, never>): Reloaded; // Re-read scripts from disk and reload the changed ones
   unload(params: UnloadParams): ScriptLoadResultScriptInfo; // Unload a script; returns what was removed
+}
+interface EngineGroup_state {
+  checkpoint(params?: CheckpointParams): unknown; // Capture a lossless authoritative checkpoint into memory and optionally persist it
+  checkpoints(params?: Record<string, never>): unknown; // List in-memory checkpoint ring slots and memory quota usage (control bypass)
+  diff(params?: StateDiffParams): StateDiff; // Compare two checkpoints (or live world vs a checkpoint) at field-path granularity
+  hash(params?: HashParams): unknown; // Compute canonical SHA-256 hashes of authoritative simulation state (control bypass)
+  restore(params?: StateRestoreParams): RestoreReport; // Atomically restore the full game scene and authoritative state from a checkpoint
 }
 interface EngineGroup_system {
   call(params: CallParams): unknown; // Call any capability by name (the generic entry point)

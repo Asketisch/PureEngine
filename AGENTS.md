@@ -70,6 +70,7 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 | `project.toml` 与权限 | `docs/project-format.md` | `project.rs`、`path_guard.rs`、路径安全与权限（`engine.control` / `world.admin` / `input.inject` / `fs.*` / `[limits]`） |
 | 输入注入 | `docs/technical/capability-spec.md` §11 | `caps/input.rs`、`events.rs` |
 | Pending 旁路 / `operation.*` | `docs/architecture.md` §9、`docs/technical/capability-spec.md` | `caps/operation.rs`、`rpc.rs`、`ctx.rs` |
+| 数据管理、检查点、现场恢复与回放 | `docs/data-and-replay.md`、`docs/adr/0009-game-data-management-and-deterministic-replay.md` | `crates/pure_spec/src/replay.rs`、`data_store.rs`、`state_manager.rs`、`replay.rs`、`caps/{data,state,replay}.rs`、`crates/pureengine_cli/src/replay_cmd.rs` |
 
 定位到 crate 后优先查其 `src/lib.rs` 注释与模块设计对应小节，不要散读多 crate。
 

@@ -90,7 +90,7 @@ fn snapshot(ctx: &mut EngineCtx, params: SnapshotParams) -> Result<Snapshot> {
                 .cloned()
                 .collect()
         };
-        let (mut components, _) = components::read_named(world, &types, entity, &names)?;
+        let (mut components, _) = components::read_named_exact(world, &types, entity, &names)?;
         components.remove("ChildOf");
         components.remove("Children");
         // Keep the row even with no visible components: hierarchy (parent)
@@ -153,7 +153,7 @@ struct Planned<'a> {
     rust: Vec<(&'a TypeEntry, Value)>,
     scripts: Vec<(String, Value)>,
 }
-fn remap_entities(
+pub(crate) fn remap_entities(
     registry: &bevy::reflect::TypeRegistry,
     info: &'static bevy::reflect::TypeInfo,
     value: &mut Value,

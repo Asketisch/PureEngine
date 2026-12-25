@@ -11,14 +11,17 @@ pub mod asset;
 pub mod audio;
 pub mod collision;
 pub(crate) mod components;
+pub mod data;
 pub mod experiment;
 pub mod input;
 pub mod log;
 pub mod operation;
 pub mod registry;
 pub mod render;
+pub mod replay;
 pub mod scene;
 pub mod script;
+pub mod state;
 pub mod system;
 pub mod time;
 pub mod ui;
@@ -61,6 +64,9 @@ pub fn build_registry() -> CapabilityRegistry {
     script::register(&mut registry);
     operation::register(&mut registry);
     experiment::register(&mut registry);
+    data::register(&mut registry);
+    state::register(&mut registry);
+    replay::register(&mut registry);
     registry
 }
 
@@ -172,7 +178,13 @@ impl TestCtx {
             },
         ));
         crate::engine::register_types(&mut app);
+        crate::engine::register_defaults(&mut app);
+        app.world_mut()
+            .add_observer(crate::caps::ui::on_button_activate)
+            .insert(crate::engine::EngineOwned);
         app.init_resource::<crate::runtime_assets::RuntimeAssets>();
+        app.init_resource::<crate::data_store::GameDataStore>();
+        app.init_resource::<crate::data_store::DeterministicRngRes>();
         app.init_resource::<crate::type_index::TypeIndexRes>();
         app.init_resource::<crate::screenshot::PendingCaptures>();
         app.init_resource::<crate::events::EventQueue>();

@@ -6,7 +6,7 @@ fn err(msg: &str) -> EngineError {
         "path",
         msg,
         Some(
-            "write only under `.pure/screenshots/` or `.pure/saves/`, relative to the project root"
+            "write only under `.pure/screenshots/`, `.pure/saves/`, `.pure/data/`, or `.pure/replays/`, relative to the project root"
                 .into(),
         ),
     )
@@ -22,6 +22,9 @@ fn normalized_rel(path: &Path) -> Option<PathBuf> {
             Component::CurDir => {}
             _ => return None,
         }
+    }
+    if out.as_os_str().is_empty() {
+        return None;
     }
     Some(out)
 }
@@ -80,9 +83,14 @@ pub fn is_blacklisted(root: &Path, target: &Path) -> bool {
     }
     false
 }
-/// Resolve a caller-relative output path into `.pure/saves` (bare name) or validate inside `.pure/{screenshots,saves}`.
+/// Resolve a caller-relative output path into `.pure/{screenshots,saves,data,replays}`.
 pub fn resolve_output(root: &Path, relative: &Path, kind: &str) -> Result<PathBuf, EngineError> {
-    let rel = normalized_rel(relative)
+    if !matches!(kind, "screenshots" | "saves" | "data" | "replays") {
+        return Err(err("unknown `.pure` output domain"));
+    }
+    let prefix = PathBuf::from(".pure").join(kind);
+    let stripped = relative.strip_prefix(&prefix).unwrap_or(relative);
+    let rel = normalized_rel(stripped)
         .ok_or_else(|| err("output paths must be relative and stay inside the project"))?;
     let target = root.join(".pure").join(kind).join(&rel);
     if is_blacklisted(root, &target) {
@@ -94,6 +102,41 @@ pub fn resolve_output(root: &Path, relative: &Path, kind: &str) -> Result<PathBu
         return Err(err("output path escapes its `.pure` domain"));
     }
     Ok(target)
+}
+/// Resolve a read path under `.pure/{kind}` (or any allowed `.pure` read domain if `kind` matches).
+pub fn resolve_domain_read(
+    root: &Path,
+    relative: &Path,
+    kind: &str,
+) -> Result<PathBuf, EngineError> {
+    resolve_output(root, relative, kind)
+}
+/// Atomically write bytes to `target` using a sibling temp file + rename to prevent
+/// half-written files on crash.
+pub fn atomic_write(target: &Path, bytes: &[u8]) -> Result<(), EngineError> {
+    use std::io::Write;
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| EngineError::io(parent.display(), &e))?;
+    }
+    let file_name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("data");
+    let tmp = target.with_file_name(format!(".{file_name}.tmp.{}", std::process::id()));
+    {
+        let mut file =
+            std::fs::File::create(&tmp).map_err(|e| EngineError::io(tmp.display(), &e))?;
+        file.write_all(bytes)
+            .map_err(|e| EngineError::io(tmp.display(), &e))?;
+        file.sync_all()
+            .map_err(|e| EngineError::io(tmp.display(), &e))?;
+    }
+    std::fs::rename(&tmp, target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        EngineError::io(target.display(), &e)
+    })
 }
 /// Screenshot: accept `<domain>/<name>` or bare filename (-> screenshots domain).
 pub fn resolve_screenshot(root: &Path, relative: &Path) -> Result<PathBuf, EngineError> {

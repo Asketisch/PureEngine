@@ -27,6 +27,7 @@ mod exp_archive;
 mod exp_ast;
 mod exp_cmd;
 mod exp_flow;
+mod replay_cmd;
 mod sim_runner;
 mod types_gen;
 
@@ -89,7 +90,7 @@ enum Command {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Run built-in smoke checks (project entry scripts load on startup).
+    /// Run built-in smoke checks, golden replay tests, or checkpoint-based tests.
     Test(TestArgs),
     /// Generate TypeScript declarations, Lua annotations, api.json and llms.txt.
     Types {
@@ -110,6 +111,11 @@ enum Command {
     Exp {
         #[command(subcommand)]
         sub: exp_cmd::ExpCommand,
+    },
+    /// Deterministic replay inspection, execution, field diffing, restore, and pack/unpack (ADR-0009).
+    Replay {
+        #[command(subcommand)]
+        sub: replay_cmd::ReplaySub,
     },
 }
 
@@ -152,6 +158,15 @@ struct CallArgs {
 struct TestArgs {
     #[arg(long)]
     frames: Option<u64>,
+    /// Arm in-memory flight recorder during test execution and export `.pure/replays/failures/<case>.purereplay.json` on failure.
+    #[arg(long)]
+    record_on_fail: bool,
+    /// Verify a recorded replay directory or `*.purereplay.json` bundle as a regression test.
+    #[arg(long)]
+    replay: Option<PathBuf>,
+    /// Restore a `CheckpointV1` JSON file as the initial world state before stepping each test case.
+    #[arg(long)]
+    from_checkpoint: Option<PathBuf>,
 }
 
 fn main() {
@@ -190,6 +205,7 @@ fn run(cli: Cli) -> i32 {
             headless,
         } => mcp::serve(cli.project.as_deref(), !oneshot, headless),
         Command::Exp { sub } => exp_cmd::run(cli.project.as_deref(), sub, json_mode),
+        Command::Replay { sub } => replay_cmd::run(cli.project.as_deref(), sub, json_mode),
     }
 }
 
@@ -943,6 +959,26 @@ fn project_test_files(root: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
+fn sanitize_case_filename(case: Option<&str>) -> String {
+    let raw = case.unwrap_or("smoke");
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('_');
+    if trimmed.is_empty() {
+        "smoke".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn cmd_test(project_arg: Option<&Path>, args: TestArgs, json_mode: bool) -> i32 {
     let mut project = match find_project(project_arg) {
         Ok(p) => p,
@@ -951,11 +987,89 @@ fn cmd_test(project_arg: Option<&Path>, args: TestArgs, json_mode: bool) -> i32 
             return 1;
         }
     };
+    project.config.scripts.watch = false;
+
+    // Mode 1: Golden replay regression verification (`pure test --replay <path>`).
+    if let Some(replay_path) = &args.replay {
+        match replay_cmd::execute_replay(
+            Some(&project),
+            replay_path,
+            Mode::NoRender,
+            None,
+            true,
+            None,
+        ) {
+            Ok((ok, report)) => {
+                if json_mode {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "ok": ok,
+                            "mode": "replay",
+                            "replay": report,
+                        }))
+                        .unwrap()
+                    );
+                } else if ok {
+                    eprintln!(
+                        "replay test passed (`{}` step={}, verified={})",
+                        report["replay_id"].as_str().unwrap_or(""),
+                        report["result"]["sim_step"],
+                        report["result"]["verified_keyframes"],
+                    );
+                } else {
+                    eprintln!(
+                        "replay test failed:\n{}",
+                        serde_json::to_string_pretty(&report).unwrap()
+                    );
+                }
+                return if ok { 0 } else { 1 };
+            }
+            Err(err) => {
+                if json_mode {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({ "ok": false, "error": err }))
+                            .unwrap()
+                    );
+                } else {
+                    eprintln!("replay test failed: {err}");
+                }
+                return 1;
+            }
+        }
+    }
+
     let frames = args.frames.unwrap_or(30);
     if !(1..=10_000).contains(&frames) {
         return usage_err("test frames must be between 1 and 10000");
     }
-    project.config.scripts.watch = false;
+
+    // Pre-read `--from-checkpoint` once if requested.
+    let initial_checkpoint: Option<Value> = if let Some(cp_path) = &args.from_checkpoint {
+        let resolved = if cp_path.exists() {
+            cp_path.clone()
+        } else {
+            project.root.join(cp_path)
+        };
+        let text = match std::fs::read_to_string(&resolved) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("cannot read checkpoint `{}`: {e}", resolved.display());
+                return 1;
+            }
+        };
+        match serde_json::from_str::<Value>(&text) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                eprintln!("invalid checkpoint JSON in `{}`: {e}", resolved.display());
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
+
     let files = match project_test_files(&project.root) {
         Ok(files) => files,
         Err(err) => {
@@ -972,60 +1086,261 @@ fn cmd_test(project_arg: Option<&Path>, args: TestArgs, json_mode: bool) -> i32 
     let mut all_output = Vec::new();
     let mut errors = 0usize;
     let mut ok = true;
+
     for case in cases {
-        let request = |id, method: &str, params| Request {
-            jsonrpc: "2.0".into(),
-            id: Some(RequestId::Number(id)),
-            method: method.into(),
-            params: Some(params),
-        };
-        let mut reqs = vec![request(1, "app.pause", json!({}))];
-        if let Some(path) = &case {
-            reqs.push(request(2, "script.load", json!({"path": path})));
-        }
-        reqs.push(request(3, "app.step", json!({"frames": frames})));
-        reqs.push(request(4, "script.errors", json!({})));
-        reqs.push(request(5, "app.quit", json!({})));
-        let res = run_one_shot(Some(&project), reqs, Mode::NoRender, Some(frames + 10));
-        let responses: Vec<Value> = res
-            .output
-            .iter()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect();
-        let case_ok = res.error.is_none()
-            && res.script_errors == 0
-            && res.update_frames == frames
-            && responses.iter().all(|r| r.get("error").is_none())
-            && responses
+        if !args.record_on_fail && initial_checkpoint.is_none() {
+            let request = |id, method: &str, params| Request {
+                jsonrpc: "2.0".into(),
+                id: Some(RequestId::Number(id)),
+                method: method.into(),
+                params: Some(params),
+            };
+            let mut reqs = vec![request(1, "app.pause", json!({}))];
+            if let Some(path) = &case {
+                reqs.push(request(2, "script.load", json!({"path": path})));
+            }
+            reqs.push(request(3, "app.step", json!({"frames": frames})));
+            reqs.push(request(4, "script.errors", json!({})));
+            reqs.push(request(5, "app.quit", json!({})));
+            let res = run_one_shot(Some(&project), reqs, Mode::NoRender, Some(frames + 10));
+            let responses: Vec<Value> = res
+                .output
                 .iter()
-                .any(|r| r.get("id") == Some(&json!(3)) && r.get("result").is_some());
-        let mut case_errors: Vec<Value> = responses
-            .iter()
-            .filter_map(|r| r.get("error").cloned())
-            .collect();
-        if let Some(script_errors) = responses
-            .iter()
-            .find(|r| r.get("id") == Some(&json!(4)))
-            .and_then(|r| r.get("result"))
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect();
+            let case_ok = res.error.is_none()
+                && res.script_errors == 0
+                && res.update_frames == frames
+                && responses.iter().all(|r| r.get("error").is_none())
+                && responses
+                    .iter()
+                    .any(|r| r.get("id") == Some(&json!(3)) && r.get("result").is_some());
+            let mut case_errors: Vec<Value> = responses
+                .iter()
+                .filter_map(|r| r.get("error").cloned())
+                .collect();
+            if let Some(script_errors) = responses
+                .iter()
+                .find(|r| r.get("id") == Some(&json!(4)))
+                .and_then(|r| r.get("result"))
+                .and_then(|r| r.get("errors"))
+                .and_then(Value::as_array)
+            {
+                case_errors.extend(script_errors.iter().cloned());
+            }
+            if let Some(err) = &res.error
+                && case_errors.is_empty()
+            {
+                case_errors.push(err.clone());
+            }
+            if !case_ok && case_errors.is_empty() {
+                case_errors
+                    .push(json!({"message":"test did not complete the requested update frames"}));
+            }
+            ok &= case_ok;
+            errors += res.script_errors;
+            results.push(json!({"path": case, "ok": case_ok, "frames": res.update_frames, "requested_frames":frames, "script_errors": res.script_errors, "errors":case_errors}));
+            all_output.extend(res.output);
+            continue;
+        }
+
+        // Interactive manual-tick execution for `--record-on-fail` and/or `--from-checkpoint`.
+        let mut cfg = base_config(Some(&project), Mode::NoRender);
+        cfg.rpc = true;
+        let hosts = hosts_for(Some(&project));
+        let mut engine = match Engine::build(cfg, hosts) {
+            Ok(e) => e,
+            Err(e) => {
+                ok = false;
+                results.push(json!({
+                    "path": case,
+                    "ok": false,
+                    "frames": 0,
+                    "requested_frames": frames,
+                    "script_errors": 0,
+                    "errors": [e.to_value()],
+                }));
+                continue;
+            }
+        };
+        engine.start_manual(true);
+
+        let mut req_id = 1i64;
+        let mut case_errors: Vec<Value> = Vec::new();
+        let mut case_output: Vec<String> = Vec::new();
+        let mut step_succeeded = false;
+
+        fn call_step(
+            engine: &mut Engine,
+            req_id: &mut i64,
+            case_output: &mut Vec<String>,
+            case_errors: &mut Vec<Value>,
+            method: &str,
+            params: Value,
+            max_ticks: usize,
+        ) -> Option<Value> {
+            let id = *req_id;
+            *req_id += 1;
+            match replay_cmd::send_and_wait(engine, id, method, params, max_ticks) {
+                Ok(resp) => {
+                    if let Ok(line) = serde_json::to_string(&resp) {
+                        case_output.push(line);
+                    }
+                    if let Some(err) = resp.get("error") {
+                        case_errors.push(err.clone());
+                    }
+                    Some(resp)
+                }
+                Err(msg) => {
+                    case_errors.push(json!({ "message": msg }));
+                    None
+                }
+            }
+        }
+
+        if let Some(cp_val) = &initial_checkpoint {
+            let _ = call_step(
+                &mut engine,
+                &mut req_id,
+                &mut case_output,
+                &mut case_errors,
+                "state.restore",
+                json!({ "checkpoint": cp_val, "strict": false }),
+                32,
+            );
+        }
+        if args.record_on_fail {
+            let _ = call_step(
+                &mut engine,
+                &mut req_id,
+                &mut case_output,
+                &mut case_errors,
+                "replay.arm_recorder",
+                json!({
+                    "enabled": true,
+                    "keyframe_interval": (frames / 2).clamp(1, 30),
+                    "hash_every_frame": false,
+                    "auto_freeze_on_error": false,
+                }),
+                32,
+            );
+        }
+        if let Some(path) = &case {
+            let _ = call_step(
+                &mut engine,
+                &mut req_id,
+                &mut case_output,
+                &mut case_errors,
+                "script.load",
+                json!({ "path": path }),
+                32,
+            );
+        }
+        if let Some(resp) = call_step(
+            &mut engine,
+            &mut req_id,
+            &mut case_output,
+            &mut case_errors,
+            "app.step",
+            json!({ "frames": frames }),
+            (frames as usize).saturating_add(64),
+        ) && resp.get("result").is_some()
+        {
+            step_succeeded = true;
+        }
+        let mut case_script_errors = 0usize;
+        if let Some(resp) = call_step(
+            &mut engine,
+            &mut req_id,
+            &mut case_output,
+            &mut case_errors,
+            "script.errors",
+            json!({}),
+            32,
+        ) && let Some(arr) = resp
+            .get("result")
             .and_then(|r| r.get("errors"))
             .and_then(Value::as_array)
         {
-            case_errors.extend(script_errors.iter().cloned());
+            case_script_errors = arr.len();
+            case_errors.extend(arr.iter().cloned());
         }
-        if let Some(err) = &res.error
-            && case_errors.is_empty()
-        {
-            case_errors.push(err.clone());
-        }
+        let update_frames = engine
+            .app
+            .world()
+            .get_resource::<pureengine::ctx::Session>()
+            .map_or(0, |s| s.update_frames);
+        let case_ok = case_errors.is_empty()
+            && case_script_errors == 0
+            && step_succeeded
+            && update_frames == frames;
         if !case_ok && case_errors.is_empty() {
             case_errors
-                .push(json!({"message":"test did not complete the requested update frames"}));
+                .push(json!({"message": "test did not complete the requested update frames"}));
         }
+
+        let mut incident_bundle: Option<String> = None;
+        let mut repro_command: Option<String> = None;
+        if !case_ok && args.record_on_fail {
+            let rel = format!(
+                "failures/{}.purereplay.json",
+                sanitize_case_filename(case.as_deref())
+            );
+            let reason = format!(
+                "pure test failure (case={:?}, script_errors={case_script_errors})",
+                case.as_deref().unwrap_or("smoke")
+            );
+            if let Some(dump_resp) = call_step(
+                &mut engine,
+                &mut req_id,
+                &mut case_output,
+                &mut case_errors,
+                "replay.dump_incident",
+                json!({ "path": rel, "single_file": true, "reason": reason }),
+                32,
+            ) && let Some(saved_path) = dump_resp
+                .get("result")
+                .and_then(|r| r.get("path"))
+                .and_then(Value::as_str)
+            {
+                incident_bundle = Some(saved_path.to_string());
+                repro_command = Some(format!(
+                    "pure --project {} replay run {}",
+                    project.root.display(),
+                    saved_path
+                ));
+            }
+        }
+        let _ = call_step(
+            &mut engine,
+            &mut req_id,
+            &mut case_output,
+            &mut case_errors,
+            "app.quit",
+            json!({ "code": 0 }),
+            16,
+        );
+
         ok &= case_ok;
-        errors += res.script_errors;
-        results.push(json!({"path": case, "ok": case_ok, "frames": res.update_frames, "requested_frames":frames, "script_errors": res.script_errors, "errors":case_errors}));
-        all_output.extend(res.output);
+        errors += case_script_errors;
+        let mut row = json!({
+            "path": case,
+            "ok": case_ok,
+            "frames": update_frames,
+            "requested_frames": frames,
+            "script_errors": case_script_errors,
+            "errors": case_errors,
+        });
+        if let Some(bundle_path) = &incident_bundle {
+            row["incident_bundle"] = json!(bundle_path);
+        }
+        if let Some(cmd) = &repro_command {
+            row["repro_command"] = json!(cmd);
+        }
+        results.push(row);
+        all_output.extend(case_output);
     }
+
     if json_mode {
         println!(
             "{}",
@@ -1037,6 +1352,11 @@ fn cmd_test(project_arg: Option<&Path>, args: TestArgs, json_mode: bool) -> i32 
     } else {
         for line in &all_output {
             eprintln!("{line}");
+        }
+        for row in &results {
+            if let Some(cmd) = row.get("repro_command").and_then(Value::as_str) {
+                eprintln!("incident bundle saved; reproduce with:\n  {cmd}");
+            }
         }
         if ok {
             eprintln!("test passed");
@@ -1180,6 +1500,31 @@ mod mcp {
                 "required": ["target"]
             }
         }));
+        tools.push(json!({
+            "name": "replay_inspect",
+            "description": "Inspect a replay directory or `.purereplay.json` bundle offline (integrity, keyframes, fingerprint drift, diagnostics) (ADR-0009)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        }));
+        tools.push(json!({
+            "name": "replay_diff",
+            "description": "Diff two replay bundles or CheckpointV1 JSON files offline at field-path granularity (ADR-0009)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path_a": { "type": "string" },
+                    "path_b": { "type": "string" },
+                    "step": { "type": "integer" },
+                    "max_changes": { "type": "integer" }
+                },
+                "required": ["path_a", "path_b"]
+            }
+        }));
         let mut stdout = std::io::stdout();
         let (line_tx, line_rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -1314,6 +1659,9 @@ mod mcp {
             "eval" => ("script.eval", arguments),
             "exp_flow_slice" | "exp_flow_diff" | "exp_flow_impact" => {
                 return crate::exp_flow::handle_mcp_tool(name, &arguments, project_arg);
+            }
+            "replay_inspect" | "replay_diff" => {
+                return crate::replay_cmd::handle_mcp_tool(name, &arguments, project_arg);
             }
             other => {
                 return json!({"content": [{"type": "text", "text": format!("unknown tool `{other}`")}], "isError": true});

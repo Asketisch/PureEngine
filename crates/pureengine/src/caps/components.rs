@@ -246,6 +246,26 @@ pub fn read(
     entity: Entity,
     entry: &TypeEntry,
 ) -> Result<Option<Value>, EngineError> {
+    read_with_precision(world, types, entity, entry, false)
+}
+
+/// Lossless JSON of one Rust component (no 6-decimal float trimming) for checkpoints and hashing.
+pub fn read_exact(
+    world: &World,
+    types: &Types,
+    entity: Entity,
+    entry: &TypeEntry,
+) -> Result<Option<Value>, EngineError> {
+    read_with_precision(world, types, entity, entry, true)
+}
+
+fn read_with_precision(
+    world: &World,
+    types: &Types,
+    entity: Entity,
+    entry: &TypeEntry,
+    exact: bool,
+) -> Result<Option<Value>, EngineError> {
     let Ok(entity_ref) = world.get_entity(entity) else {
         return Err(stale(entity));
     };
@@ -253,11 +273,12 @@ pub fn read(
     let Some(value) = reflect_component(&guard, entry)?.reflect(entity_ref) else {
         return Ok(None);
     };
-    Ok(Some(Codec::new(&guard).to_json(
-        world,
-        value,
-        &entry.name,
-    )?))
+    let codec = if exact {
+        Codec::new_exact(&guard)
+    } else {
+        Codec::new(&guard)
+    };
+    Ok(Some(codec.to_json(world, value, &entry.name)?))
 }
 
 /// A copy of the component's current value, when the entity has it.
@@ -525,12 +546,38 @@ pub fn read_named(
     entity: Entity,
     names: &[String],
 ) -> Result<(BTreeMap<String, Value>, Vec<String>), EngineError> {
+    read_named_with_precision(world, types, entity, names, false)
+}
+
+/// Lossless JSON of named components (exact float precision) for checkpoints and snapshots.
+pub fn read_named_exact(
+    world: &World,
+    types: &Types,
+    entity: Entity,
+    names: &[String],
+) -> Result<(BTreeMap<String, Value>, Vec<String>), EngineError> {
+    read_named_with_precision(world, types, entity, names, true)
+}
+
+fn read_named_with_precision(
+    world: &World,
+    types: &Types,
+    entity: Entity,
+    names: &[String],
+    exact: bool,
+) -> Result<(BTreeMap<String, Value>, Vec<String>), EngineError> {
     let mut found = BTreeMap::new();
     let mut missing = Vec::new();
     for name in names {
         let class = classify(types, world, name)?;
         let value = match class {
-            Class::Rust(entry) => read(world, types, entity, entry)?,
+            Class::Rust(entry) => {
+                if exact {
+                    read_exact(world, types, entity, entry)?
+                } else {
+                    read(world, types, entity, entry)?
+                }
+            }
             Class::Script => read_script(world, entity, name),
         };
         match value {

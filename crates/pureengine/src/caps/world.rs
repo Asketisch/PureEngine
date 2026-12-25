@@ -306,8 +306,8 @@ fn compile<'a>(
     })
 }
 
-/// Entities an agent should see: not engine-owned, not the entities backing resources.
-pub(super) fn agent_entities(world: &World) -> Vec<Entity> {
+/// Entities an agent should see: not engine-owned, not observers, not the entities backing resources.
+pub(crate) fn agent_entities(world: &World) -> Vec<Entity> {
     let resources: HashSet<Entity> = world
         .resource_entities()
         .iter()
@@ -316,7 +316,9 @@ pub(super) fn agent_entities(world: &World) -> Vec<Entity> {
     world
         .iter_entities()
         .filter(|reference| {
-            !reference.contains::<EngineOwned>() && !resources.contains(&reference.id())
+            !reference.contains::<EngineOwned>()
+                && !reference.contains::<bevy::ecs::observer::Observer>()
+                && !resources.contains(&reference.id())
         })
         .map(|reference| reference.id())
         .collect()

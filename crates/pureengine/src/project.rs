@@ -260,7 +260,7 @@ impl Permissions {
     }
 }
 
-/// `[limits]` session quotas (ADR-0006 §3). Zero in any field means the default.
+/// `[limits]` session quotas (ADR-0006 §3, ADR-0009). Zero in any field is rejected.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
@@ -270,6 +270,14 @@ pub struct Limits {
     pub max_runtime_assets: u64,
     #[serde(default = "default_max_runtime_asset_bytes")]
     pub max_runtime_asset_bytes: u64,
+    #[serde(default = "default_max_checkpoint_slots")]
+    pub max_checkpoint_slots: usize,
+    #[serde(default = "default_max_checkpoint_bytes")]
+    pub max_checkpoint_bytes: u64,
+    #[serde(default = "default_max_data_store_bytes")]
+    pub max_data_store_bytes: u64,
+    #[serde(default = "default_max_replay_journal_events")]
+    pub max_replay_journal_events: usize,
 }
 const fn default_max_entities() -> u64 {
     10_000
@@ -280,12 +288,28 @@ const fn default_max_runtime_assets() -> u64 {
 const fn default_max_runtime_asset_bytes() -> u64 {
     256 * 1024 * 1024
 }
+const fn default_max_checkpoint_slots() -> usize {
+    16
+}
+const fn default_max_checkpoint_bytes() -> u64 {
+    64 * 1024 * 1024
+}
+const fn default_max_data_store_bytes() -> u64 {
+    16 * 1024 * 1024
+}
+const fn default_max_replay_journal_events() -> usize {
+    100_000
+}
 impl Default for Limits {
     fn default() -> Self {
         Self {
             max_entities: default_max_entities(),
             max_runtime_assets: default_max_runtime_assets(),
             max_runtime_asset_bytes: default_max_runtime_asset_bytes(),
+            max_checkpoint_slots: default_max_checkpoint_slots(),
+            max_checkpoint_bytes: default_max_checkpoint_bytes(),
+            max_data_store_bytes: default_max_data_store_bytes(),
+            max_replay_journal_events: default_max_replay_journal_events(),
         }
     }
 }
@@ -296,6 +320,13 @@ impl Limits {
             ("max_entities", self.max_entities),
             ("max_runtime_assets", self.max_runtime_assets),
             ("max_runtime_asset_bytes", self.max_runtime_asset_bytes),
+            ("max_checkpoint_slots", self.max_checkpoint_slots as u64),
+            ("max_checkpoint_bytes", self.max_checkpoint_bytes),
+            ("max_data_store_bytes", self.max_data_store_bytes),
+            (
+                "max_replay_journal_events",
+                self.max_replay_journal_events as u64,
+            ),
         ] {
             if value == 0 {
                 errors.push((
