@@ -21,6 +21,7 @@ interface Engine {
   replay: EngineGroup_replay;
   scene: EngineGroup_scene;
   script: EngineGroup_script;
+  spatial: EngineGroup_spatial;
   state: EngineGroup_state;
   system: EngineGroup_system;
   time: EngineGroup_time;
@@ -47,8 +48,10 @@ interface StepUntilParams { max_frames: number; dt?: number | null; until: StepU
 interface CreateMaterial2dParams { color?: string | [number, number, number] | [number, number, number, number]; texture?: string | null; }
 interface CreatedMaterial { ref: string; asset_type: string; }
 type CreateMaterial3dParams = Record<string, unknown>;
-interface CreateMeshParams { shape: string; size?: number | null; radius?: number | null; half_width?: number | null; half_height?: number | null; height?: number | null; tube_radius?: number | null; sides?: number; }
+interface CreateMeshParams { shape: string; size?: number | null; radius?: number | null; half_width?: number | null; half_height?: number | null; height?: number | null; tube_radius?: number | null; sides?: number; positions?: number[][] | null; normals?: number[][] | null; uvs?: number[][] | null; indices?: number[] | null; heights?: number[][] | null; cell_size?: number | null; height_scale?: number | null; }
 interface CreatedMesh { ref: string; shape: string; vertices: number; indices: number; }
+interface CreatePixelArtParams { palette?: Record<string, unknown>; rows?: string[]; scale?: number; pattern?: string | null; width?: number | null; height?: number | null; color?: string | [number, number, number] | [number, number, number, number]; color_b?: unknown; cell_size?: number | null; seed?: number | null; }
+interface CreateSfxParams { preset?: string | null; waveform?: string | null; freq_start?: number | null; freq_end?: number | null; duration_secs?: number | null; attack_secs?: number | null; decay_secs?: number | null; volume?: number | null; sample_rate?: number | null; seed?: number | null; }
 interface CreateTextureParams { width: number; height: number; color?: string | [number, number, number] | [number, number, number, number]; }
 interface FilesParams { extension?: string | null; search?: string | null; limit?: number; offset?: number; }
 interface FilesResult { root: string; count: number; files: string[]; }
@@ -95,7 +98,7 @@ interface MouseButtonParams { button: string; down?: boolean; }
 interface MouseMoveParams { x: number; y: number; delta?: number[] | null; }
 interface MouseWheelParams { x?: number; y?: number; unit?: string; }
 interface OkResult { ok: boolean; }
-interface InputState { keys: string[]; mouse_buttons: string[]; mouse_motion: number[]; mouse_scroll: number[]; }
+interface InputState { keys: string[]; just_pressed_keys: string[]; just_released_keys: string[]; mouse_buttons: string[]; just_pressed_mouse: string[]; just_released_mouse: string[]; mouse_motion: number[]; mouse_scroll: number[]; }
 interface Cleared { removed: number; }
 interface LogEntry { t_ms: number; level: string; target: string; message: string; origin?: string | null; }
 interface Tail { entries: LogEntry[]; dropped: number; }
@@ -149,6 +152,12 @@ interface ScriptLoadParamsLoadParams { path?: string | null; source?: string | n
 interface ScriptLoadResultScriptInfo { id: string; language: Language; status: ScriptStatus; hooks: string[]; load_ms: number; error?: string | null; }
 interface Reloaded { reloaded: number; unchanged: number; }
 interface UnloadParams { id: string; }
+interface FindPath2dParams { tilemap: EntityRef; start: number[]; goal: number[]; allow_diagonal?: boolean; max_nodes?: number; }
+interface NearestParams { origin: number[]; max_distance?: number | null; with?: string[]; limit?: number; }
+interface OverlapCircleParams { center: number[]; radius: number; }
+interface OverlapSphereParams { center: number[]; radius: number; }
+interface Raycast2dParams { origin: number[]; direction: number[]; max_distance?: number; ignore?: EntityRef[]; }
+interface Raycast3dParams { origin: number[]; direction: number[]; max_distance?: number; ignore?: EntityRef[]; }
 interface CheckpointParams { label?: string | null; pinned?: boolean; path?: string | null; inline?: boolean; include_scripts?: boolean; }
 interface FieldDiff { domain: string; path: string; kind: string; expected?: unknown; actual?: unknown; }
 interface StateDiffParams { expected_slot_id?: string | null; expected_path?: string | null; expected_checkpoint?: unknown; actual_slot_id?: string | null; actual_path?: string | null; actual_checkpoint?: unknown; max_changes?: number; }
@@ -178,10 +187,15 @@ interface FixedDelta { fixed_delta: number; note: string; }
 interface MaxDelta { max_delta: number; }
 interface ScaleParams { scale: number; }
 interface Scale { time_scale: number; }
-interface ButtonParams { text: string; position: number[]; size: number[]; font_size?: number; color?: string | [number, number, number] | [number, number, number, number]; background?: unknown; camera?: EntityRef | null; }
+interface ButtonParams { text: string; position: number[]; size: number[]; font_size?: number; color?: string | [number, number, number] | [number, number, number, number]; background?: unknown; parent?: EntityRef | null; camera?: EntityRef | null; }
 interface ButtonResult { entity: string; text_entity: string; }
-interface LabelParams { text: string; position: number[]; font_size?: number; color?: string | [number, number, number] | [number, number, number, number]; camera?: EntityRef | null; }
+interface LabelParams { text: string; position: number[]; font_size?: number; color?: string | [number, number, number] | [number, number, number, number]; parent?: EntityRef | null; camera?: EntityRef | null; }
 interface LabelResult { entity: string; }
+interface PanelParams { direction?: string; position?: number[] | null; size?: number[] | null; gap?: number; padding?: number; align_items?: string | null; justify_content?: string | null; background?: unknown; parent?: EntityRef | null; camera?: EntityRef | null; }
+interface ProgressBarParams { position?: number[] | null; size: number[]; value: number; background?: unknown; fill_color?: unknown; parent?: EntityRef | null; camera?: EntityRef | null; }
+interface ProgressBarResult { entity: string; fill_entity: string; }
+interface SetTextParams { entity: EntityRef; text: string; }
+interface SetTextResult { entity: string; text_entity: string; text: string; }
 type InvariantKind = { kind: "no_nan_transform"; } | { kind: "no_script_errors"; } | { kind: "entity_count_max"; max: number; } | { kind: "ui_no_overlap"; } | { kind: "in_bounds"; min: number[]; max: number[]; key?: string | null; } | { kind: "data_rule"; key: string; op: CompareOp; value?: unknown; require_present?: boolean; };
 interface AddParams { id: string; enabled?: boolean; rule: InvariantKind; }
 interface InvariantViolationReport { id: string; kind: string; sim_step: number; frame: number; detail: string; incident_path?: string | null; }
@@ -334,8 +348,14 @@ interface Components {
   "PointerPressState"?: PointerPressState;
   "Popover"?: Popover;
   "Projection"?: Projection;
+  "PureBody2d"?: PureBody2d;
   "PureCollider2d"?: PureCollider2d;
+  "PureCollider3d"?: PureCollider3d;
   "PureEntityKey"?: PureEntityKey;
+  "PureSpriteAnim"?: PureSpriteAnim;
+  "PureTilemap2d"?: PureTilemap2d;
+  "PureTimer"?: PureTimer;
+  "PureTween"?: PureTween;
   "RectLight"?: RectLight;
   "RelativeCursorPosition"?: RelativeCursorPosition;
   "RenderTarget"?: RenderTarget;
@@ -839,11 +859,56 @@ interface Popover {
   window_margin?: number;
 }
 type Projection = { "Perspective": unknown } | { "Orthographic": unknown } | { "Custom": unknown };
+interface PureBody2d {
+  velocity?: unknown;
+  gravity_scale?: number;
+  solid?: boolean;
+  half_size?: unknown;
+}
 interface PureCollider2d {
   size?: unknown;
   offset?: unknown;
 }
+interface PureCollider3d {
+  shape?: string;
+  size?: unknown;
+  radius?: number;
+  height?: number;
+  offset?: unknown;
+}
 type PureEntityKey = string;
+interface PureSpriteAnim {
+  frames?: number;
+  fps?: number;
+  elapsed?: number;
+  current_frame?: number;
+  looping?: boolean;
+  active?: boolean;
+}
+interface PureTilemap2d {
+  tile_size?: number;
+  origin?: unknown;
+  rows?: string[];
+  solid_chars?: string;
+}
+interface PureTimer {
+  name?: string;
+  duration?: number;
+  elapsed?: number;
+  repeating?: boolean;
+  active?: boolean;
+}
+interface PureTween {
+  property?: string;
+  from?: unknown;
+  to?: unknown;
+  duration?: number;
+  elapsed?: number;
+  easing?: string;
+  looping?: boolean;
+  ping_pong?: boolean;
+  active?: boolean;
+}
 interface RectLight {
   color?: string | [number, number, number] | [number, number, number, number];
   intensity?: number;
@@ -1152,7 +1217,9 @@ interface EngineGroup_app {
 interface EngineGroup_asset {
   create_material_2d(params?: CreateMaterial2dParams): CreatedMaterial; // Make a 2D material (color, optional texture)
   create_material_3d(params?: CreateMaterial3dParams): CreatedMaterial; // Make a PBR material from `StandardMaterial` fields
-  create_mesh(params: CreateMeshParams): CreatedMesh; // Make a primitive mesh and get its `runtime:` key
+  create_mesh(params: CreateMeshParams): CreatedMesh; // Make a primitive, custom, or heightmap mesh and get its `runtime:` key
+  create_pixel_art(params?: CreatePixelArtParams): unknown; // Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)
+  create_sfx(params?: CreateSfxParams): unknown; // Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)
   create_texture(params: CreateTextureParams): unknown; // Make a solid-color texture and get its `runtime:` key
   files(params?: FilesParams): FilesResult; // List asset files under the project's assets folder
   inspect(params: InspectParams): unknown; // What a reference is: a file (and whether it exists) or a runtime asset
@@ -1250,6 +1317,14 @@ interface EngineGroup_script {
   reload(params?: Record<string, never>): Reloaded; // Re-read scripts from disk and reload the changed ones
   unload(params: UnloadParams): ScriptLoadResultScriptInfo; // Unload a script; returns what was removed
 }
+interface EngineGroup_spatial {
+  find_path_2d(params: FindPath2dParams): unknown; // Deterministic A* grid pathfinding over a PureTilemap2d entity
+  nearest(params: NearestParams): unknown; // Find closest entities to a world point sorted by distance
+  overlap_circle(params: OverlapCircleParams): unknown; // Find PureCollider2d entities overlapping a 2D circle
+  overlap_sphere(params: OverlapSphereParams): unknown; // Find PureCollider3d entities overlapping a 3D sphere
+  raycast_2d(params: Raycast2dParams): unknown; // Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles
+  raycast_3d(params: Raycast3dParams): unknown; // Cast a 3D ray against PureCollider3d volumes
+}
 interface EngineGroup_state {
   checkpoint(params?: CheckpointParams): unknown; // Capture a lossless authoritative checkpoint into memory and optionally persist it
   checkpoints(params?: Record<string, never>): unknown; // List in-memory checkpoint ring slots and memory quota usage (control bypass)
@@ -1275,6 +1350,9 @@ interface EngineGroup_ui {
   button(params: ButtonParams): ButtonResult; // Create a clickable screen-space button
   click(params: EntityParams): OkResult; // Activate a UI button
   label(params: LabelParams): LabelResult; // Create a screen-space text label
+  panel(params?: PanelParams): LabelResult; // Create a flex layout UI panel container
+  progress_bar(params: ProgressBarParams): ProgressBarResult; // Create a UI progress bar with background and inner fill node
+  set_text(params: SetTextParams): SetTextResult; // Update text of a UI label or button child text entity
 }
 interface EngineGroup_verify {
   add(params: AddParams): unknown; // Register or replace a continuous per-frame invariant guard (ADR-0010)

@@ -1199,7 +1199,7 @@
     {
       "name": "asset.create_mesh",
       "group": "asset",
-      "summary": "Make a primitive mesh and get its `runtime:` key",
+      "summary": "Make a primitive, custom, or heightmap mesh and get its `runtime:` key",
       "description": "Use the key as the `Mesh3d` / `Mesh2d` component. Scale and position come from `Transform`.",
       "params": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1270,6 +1270,103 @@
             "format": "uint32",
             "minimum": 0,
             "default": 32
+          },
+          "positions": {
+            "description": "Custom mesh vertex positions (when `shape == \"custom\"`).",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "default": null
+          },
+          "normals": {
+            "description": "Optional vertex normals (when `shape == \"custom\"`).",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "default": null
+          },
+          "uvs": {
+            "description": "Optional vertex UVs (when `shape == \"custom\"`).",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "default": null
+          },
+          "indices": {
+            "description": "Optional triangle indices (when `shape == \"custom\"`).",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "default": null
+          },
+          "heights": {
+            "description": "2D elevation grid `[row][col]` (when `shape == \"heightmap\"`).",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "float"
+              }
+            },
+            "default": null
+          },
+          "cell_size": {
+            "description": "Grid cell spacing in world units (when `shape == \"heightmap\"`). Default `1.0`.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          },
+          "height_scale": {
+            "description": "Multiplier applied to heightmap elevations. Default `1.0`.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
           }
         },
         "additionalProperties": false,
@@ -1318,6 +1415,227 @@
           "params": {
             "shape": "sphere",
             "radius": 0.5
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "asset.create_pixel_art",
+      "group": "asset",
+      "summary": "Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CreatePixelArtParams",
+        "type": "object",
+        "properties": {
+          "palette": {
+            "description": "Palette mapping single-character keys (e.g. `\"#\"`, `\"o\"`) to colors. `\".\"` and `\" \"` default to transparent.",
+            "type": "object",
+            "additionalProperties": true,
+            "default": {}
+          },
+          "rows": {
+            "description": "ASCII pixel rows (e.g. 16 strings of 16 chars). Mutually exclusive with `pattern`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "scale": {
+            "description": "Nearest-neighbor integer scale factor (`1..=16`). Default `1`.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "default": 1
+          },
+          "pattern": {
+            "description": "Optional procedural pattern mode: `checker`, `gradient`, `noise`, or `rounded_panel`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "color": {
+            "default": null
+          },
+          "color_b": {
+            "default": null
+          },
+          "cell_size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "seed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "4x4 heart sprite",
+          "params": {
+            "palette": {
+              "#": "#ff3366"
+            },
+            "rows": [
+              "#..#",
+              "####",
+              ".##.",
+              "...."
+            ],
+            "scale": 4
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "asset.create_sfx",
+      "group": "asset",
+      "summary": "Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CreateSfxParams",
+        "type": "object",
+        "properties": {
+          "preset": {
+            "description": "Optional chiptune preset: `jump`, `coin`, `hit`, `explosion`, `select`, `powerup`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "waveform": {
+            "description": "Waveform: `sine`, `square`, `saw`, `triangle`, `noise`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "freq_start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "freq_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "duration_secs": {
+            "description": "Duration in seconds (`0.02..=5.0`).",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "attack_secs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "decay_secs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "volume": {
+            "description": "Peak volume (`0.0..=1.0`). Default `0.4`.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "sample_rate": {
+            "description": "Sample rate in Hz (`8000..=48000`). Default `22050`.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "seed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "coin preset",
+          "params": {
+            "preset": "coin"
           }
         }
       ],
@@ -3275,8 +3593,36 @@
               "type": "string"
             }
           },
+          "just_pressed_keys": {
+            "description": "Key codes pressed this frame (edge-triggered).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "just_released_keys": {
+            "description": "Key codes released this frame (edge-triggered).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "mouse_buttons": {
             "description": "Mouse buttons currently held.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "just_pressed_mouse": {
+            "description": "Mouse buttons pressed this frame (edge-triggered).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "just_released_mouse": {
+            "description": "Mouse buttons released this frame (edge-triggered).",
             "type": "array",
             "items": {
               "type": "string"
@@ -3305,7 +3651,11 @@
         },
         "required": [
           "keys",
+          "just_pressed_keys",
+          "just_released_keys",
           "mouse_buttons",
+          "just_pressed_mouse",
+          "just_released_mouse",
           "mouse_motion",
           "mouse_scroll"
         ]
@@ -5965,6 +6315,428 @@
       "control_plane_only": true
     },
     {
+      "name": "spatial.find_path_2d",
+      "group": "spatial",
+      "summary": "Deterministic A* grid pathfinding over a PureTilemap2d entity",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "FindPath2dParams",
+        "type": "object",
+        "properties": {
+          "tilemap": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "start": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "goal": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "allow_diagonal": {
+            "type": "boolean",
+            "default": false
+          },
+          "max_nodes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 4096
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tilemap",
+          "start",
+          "goal"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "grid path",
+          "params": {
+            "tilemap": "1v0",
+            "start": [
+              0,
+              0
+            ],
+            "goal": [
+              3,
+              2
+            ]
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "spatial.nearest",
+      "group": "spatial",
+      "summary": "Find closest entities to a world point sorted by distance",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "NearestParams",
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "max_distance": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "with": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "limit": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 64
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "origin"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "nearest entity",
+          "params": {
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "limit": 5
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "spatial.overlap_circle",
+      "group": "spatial",
+      "summary": "Find PureCollider2d entities overlapping a 2D circle",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "OverlapCircleParams",
+        "type": "object",
+        "properties": {
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "radius": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "center",
+          "radius"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "circle query",
+          "params": {
+            "center": [
+              0,
+              0
+            ],
+            "radius": 32
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "spatial.overlap_sphere",
+      "group": "spatial",
+      "summary": "Find PureCollider3d entities overlapping a 3D sphere",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "OverlapSphereParams",
+        "type": "object",
+        "properties": {
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "radius": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "center",
+          "radius"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "sphere query",
+          "params": {
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "radius": 2
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "spatial.raycast_2d",
+      "group": "spatial",
+      "summary": "Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Raycast2dParams",
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "direction": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "max_distance": {
+            "type": "number",
+            "format": "float",
+            "default": 10000.0
+          },
+          "ignore": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/EntityRef"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "origin",
+          "direction"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "rightward ray",
+          "params": {
+            "origin": [
+              0,
+              0
+            ],
+            "direction": [
+              1,
+              0
+            ],
+            "max_distance": 500
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "spatial.raycast_3d",
+      "group": "spatial",
+      "summary": "Cast a 3D ray against PureCollider3d volumes",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Raycast3dParams",
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "direction": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "max_distance": {
+            "type": "number",
+            "format": "float",
+            "default": 10000.0
+          },
+          "ignore": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/EntityRef"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "origin",
+          "direction"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "forward ray",
+          "params": {
+            "origin": [
+              0,
+              0,
+              5
+            ],
+            "direction": [
+              0,
+              0,
+              -1
+            ],
+            "max_distance": 100
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
       "name": "state.checkpoint",
       "group": "state",
       "summary": "Capture a lossless authoritative checkpoint into memory and optionally persist it",
@@ -7510,6 +8282,16 @@
           "background": {
             "default": "#375e93"
           },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "camera": {
             "anyOf": [
               {
@@ -7668,6 +8450,16 @@
           "color": {
             "default": "#ffffff"
           },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "camera": {
             "anyOf": [
               {
@@ -7722,6 +8514,334 @@
               10,
               10
             ]
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "ui.panel",
+      "group": "ui",
+      "summary": "Create a flex layout UI panel container",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "PanelParams",
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "default": "column"
+          },
+          "position": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "default": null
+          },
+          "size": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "default": null
+          },
+          "gap": {
+            "type": "number",
+            "format": "float",
+            "default": 0.0
+          },
+          "padding": {
+            "type": "number",
+            "format": "float",
+            "default": 0.0
+          },
+          "align_items": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "justify_content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "background": {
+            "default": null
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "LabelResult",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity"
+        ]
+      },
+      "examples": [
+        {
+          "title": "panel",
+          "params": {
+            "direction": "column",
+            "position": [
+              12,
+              12
+            ],
+            "gap": 8,
+            "padding": 12,
+            "background": "#0f172acc"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "ui.progress_bar",
+      "group": "ui",
+      "summary": "Create a UI progress bar with background and inner fill node",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ProgressBarParams",
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "default": null
+          },
+          "size": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "value": {
+            "description": "Normalized fill fraction clamped to `0.0..=1.0`.",
+            "type": "number",
+            "format": "float"
+          },
+          "background": {
+            "default": "#1e293b"
+          },
+          "fill_color": {
+            "default": "#22c55e"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "size",
+          "value"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ProgressBarResult",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "fill_entity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "fill_entity"
+        ]
+      },
+      "examples": [
+        {
+          "title": "hp bar",
+          "params": {
+            "position": [
+              12,
+              12
+            ],
+            "size": [
+              200,
+              20
+            ],
+            "value": 0.75
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "ui.set_text",
+      "group": "ui",
+      "summary": "Update text of a UI label or button child text entity",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SetTextParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity",
+          "text"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SetTextResult",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "text_entity": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "text_entity",
+          "text"
+        ]
+      },
+      "examples": [
+        {
+          "title": "rename",
+          "params": {
+            "entity": "1v0",
+            "text": "Score 10"
           }
         }
       ],
@@ -9506,6 +10626,8 @@
       "asset.create_material_2d",
       "asset.create_material_3d",
       "asset.create_mesh",
+      "asset.create_pixel_art",
+      "asset.create_sfx",
       "asset.create_texture",
       "asset.files",
       "asset.inspect",
@@ -9603,6 +10725,14 @@
       "script.reload",
       "script.unload"
     ],
+    "spatial": [
+      "spatial.find_path_2d",
+      "spatial.nearest",
+      "spatial.overlap_circle",
+      "spatial.overlap_sphere",
+      "spatial.raycast_2d",
+      "spatial.raycast_3d"
+    ],
     "state": [
       "state.checkpoint",
       "state.checkpoints",
@@ -9627,7 +10757,10 @@
     "ui": [
       "ui.button",
       "ui.click",
-      "ui.label"
+      "ui.label",
+      "ui.panel",
+      "ui.progress_bar",
+      "ui.set_text"
     ],
     "verify": [
       "verify.add",

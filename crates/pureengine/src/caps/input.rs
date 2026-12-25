@@ -51,8 +51,16 @@ fn primary_window(world: &World) -> Entity {
 pub struct InputState {
     /// Key codes currently held, e.g. `["KeyW", "ShiftLeft"]`.
     pub keys: Vec<String>,
+    /// Key codes pressed this frame (edge-triggered).
+    pub just_pressed_keys: Vec<String>,
+    /// Key codes released this frame (edge-triggered).
+    pub just_released_keys: Vec<String>,
     /// Mouse buttons currently held.
     pub mouse_buttons: Vec<String>,
+    /// Mouse buttons pressed this frame (edge-triggered).
+    pub just_pressed_mouse: Vec<String>,
+    /// Mouse buttons released this frame (edge-triggered).
+    pub just_released_mouse: Vec<String>,
     /// Mouse motion accumulated this frame, `[dx, dy]`.
     pub mouse_motion: [f64; 2],
     /// Scroll accumulated this frame, `[x, y]`.
@@ -61,13 +69,25 @@ pub struct InputState {
 
 fn state(ctx: &mut EngineCtx, (): ()) -> Result<InputState> {
     let world = ctx.world();
-    let keys = world
+    let (keys, just_pressed_keys, just_released_keys) = world
         .get_resource::<ButtonInput<bevy::input::keyboard::KeyCode>>()
-        .map(|b| b.get_pressed().map(|k| format!("{k:?}")).collect())
+        .map(|b| {
+            (
+                b.get_pressed().map(|k| format!("{k:?}")).collect(),
+                b.get_just_pressed().map(|k| format!("{k:?}")).collect(),
+                b.get_just_released().map(|k| format!("{k:?}")).collect(),
+            )
+        })
         .unwrap_or_default();
-    let mouse_buttons = world
+    let (mouse_buttons, just_pressed_mouse, just_released_mouse) = world
         .get_resource::<ButtonInput<bevy::input::mouse::MouseButton>>()
-        .map(|b| b.get_pressed().map(|b| format!("{b:?}")).collect())
+        .map(|b| {
+            (
+                b.get_pressed().map(|b| format!("{b:?}")).collect(),
+                b.get_just_pressed().map(|b| format!("{b:?}")).collect(),
+                b.get_just_released().map(|b| format!("{b:?}")).collect(),
+            )
+        })
         .unwrap_or_default();
     let mouse_motion = world
         .get_resource::<AccumulatedMouseMotion>()
@@ -79,7 +99,11 @@ fn state(ctx: &mut EngineCtx, (): ()) -> Result<InputState> {
         .unwrap_or([0.0; 2]);
     Ok(InputState {
         keys,
+        just_pressed_keys,
+        just_released_keys,
         mouse_buttons,
+        just_pressed_mouse,
+        just_released_mouse,
         mouse_motion,
         mouse_scroll,
     })

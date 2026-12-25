@@ -21,6 +21,7 @@ pub mod render;
 pub mod replay;
 pub mod scene;
 pub mod script;
+pub mod spatial;
 pub mod state;
 pub mod system;
 pub mod time;
@@ -61,6 +62,7 @@ pub fn build_registry() -> CapabilityRegistry {
     input::register(&mut registry);
     audio::register(&mut registry);
     collision::register(&mut registry);
+    spatial::register(&mut registry);
     ui::register(&mut registry);
     script::register(&mut registry);
     operation::register(&mut registry);
@@ -257,8 +259,22 @@ mod contract_tests {
             "duplicate capability names registered"
         );
         for group in [
-            "system", "app", "registry", "world", "time", "log", "render", "asset", "scene",
-            "input", "audio", "script",
+            "system",
+            "app",
+            "registry",
+            "world",
+            "time",
+            "log",
+            "render",
+            "asset",
+            "scene",
+            "input",
+            "audio",
+            "collision",
+            "spatial",
+            "ui",
+            "verify",
+            "script",
         ] {
             assert!(
                 names.iter().any(|n| n.starts_with(&format!("{group}."))),

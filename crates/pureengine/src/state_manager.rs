@@ -751,12 +751,12 @@ pub fn restore_checkpoint(
         std::mem::take(&mut *res)
     };
 
-    // Rebuild runtime assets in dependency order: Mesh/Texture first, then Material2d/Material3d.
+    // Rebuild runtime assets in dependency order: Texture/PixelArt/Mesh/Sfx first, then Material2d/Material3d.
     let mut ordered_assets: Vec<&pure_spec::replay::RuntimeAssetRecord> =
         checkpoint.runtime_assets.entries.iter().collect();
     ordered_assets.sort_by_key(|rec| match rec.recipe {
-        Some(AssetRecipe::Texture { .. }) => 0u8,
-        Some(AssetRecipe::Mesh { .. }) => 1u8,
+        Some(AssetRecipe::Texture { .. } | AssetRecipe::PixelArt { .. }) => 0u8,
+        Some(AssetRecipe::Mesh { .. } | AssetRecipe::Sfx { .. }) => 1u8,
         Some(AssetRecipe::Material2d { .. }) => 2u8,
         Some(AssetRecipe::Material3d { .. }) => 3u8,
         None => 4u8,

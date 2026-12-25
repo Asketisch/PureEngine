@@ -957,6 +957,7 @@ fn script_update(world: &mut World) {
         ctx.session().pending_world_rev_bump = true;
         ctx.session().update_frames += 1;
         rpc::mark_step_inflight(ctx);
+        crate::gameplay::tick_gameplay(ctx, dt as f32);
         let payload = update_payload(dt, elapsed, ctx.frame());
         let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, crate::script::EVENT_UPDATE, payload));
     });
@@ -1164,6 +1165,12 @@ fn register_world_components(app: &mut App) {
         MeshMaterial3d<StandardMaterial>,
         MeshMaterial2d<ColorMaterial>,
         crate::caps::collision::PureCollider2d,
+        crate::gameplay::PureCollider3d,
+        crate::gameplay::PureTilemap2d,
+        crate::gameplay::PureBody2d,
+        crate::gameplay::PureTween,
+        crate::gameplay::PureTimer,
+        crate::gameplay::PureSpriteAnim,
         PureEntityKey,
     );
 }
@@ -1218,19 +1225,28 @@ pub fn register_types(app: &mut App) {
         Handle<Mesh>,
         Handle<StandardMaterial>,
         Handle<ColorMaterial>,
+        Handle<bevy::audio::AudioSource>,
         crate::caps::collision::PureCollider2d,
+        crate::gameplay::PureCollider3d,
+        crate::gameplay::PureTilemap2d,
+        crate::gameplay::PureBody2d,
+        crate::gameplay::PureTween,
+        crate::gameplay::PureTimer,
+        crate::gameplay::PureSpriteAnim,
         PureEntityKey,
     );
     register_world_components(app);
-    // Assets usable without a renderer: procedural meshes, materials and textures still work.
+    // Assets usable without a renderer: procedural meshes, materials, textures and SFX still work.
     app.init_resource::<Assets<Image>>();
     app.init_resource::<Assets<Mesh>>();
     app.init_resource::<Assets<StandardMaterial>>();
     app.init_resource::<Assets<ColorMaterial>>();
+    app.init_resource::<Assets<bevy::audio::AudioSource>>();
     app.register_type_data::<Handle<Image>, bevy::asset::ReflectHandle>();
     app.register_type_data::<Handle<Mesh>, bevy::asset::ReflectHandle>();
     app.register_type_data::<Handle<StandardMaterial>, bevy::asset::ReflectHandle>();
     app.register_type_data::<Handle<ColorMaterial>, bevy::asset::ReflectHandle>();
+    app.register_type_data::<Handle<bevy::audio::AudioSource>, bevy::asset::ReflectHandle>();
 }
 
 /// `ReflectDefault` for built-ins that implement `Default` but do not declare
@@ -1266,6 +1282,7 @@ pub(crate) fn register_defaults(app: &mut App) {
         Handle<Mesh>,
         Handle<StandardMaterial>,
         Handle<ColorMaterial>,
+        Handle<bevy::audio::AudioSource>,
         PureEntityKey,
     );
 }

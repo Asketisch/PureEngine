@@ -25,7 +25,7 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 
 ## Groups
 - `app` (11): app.info, app.pause, app.quit, app.resume, app.screenshot, app.screenshot_diff, app.set_window, app.stats, app.step, app.step_until, app.window
-- `asset` (10): asset.create_material_2d, asset.create_material_3d, asset.create_mesh, asset.create_texture, asset.files, asset.inspect, asset.list, asset.load, asset.release, asset.status
+- `asset` (12): asset.create_material_2d, asset.create_material_3d, asset.create_mesh, asset.create_pixel_art, asset.create_sfx, asset.create_texture, asset.files, asset.inspect, asset.list, asset.load, asset.release, asset.status
 - `audio` (6): audio.list, audio.pause, audio.play, audio.resume, audio.set_volume, audio.stop
 - `collision` (1): collision.overlap_2d
 - `data` (8): data.delete, data.get, data.list, data.load, data.rng_next, data.rng_seed, data.save, data.set
@@ -38,10 +38,11 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `replay` (8): replay.arm_recorder, replay.dump_incident, replay.load, replay.play, replay.seek, replay.start, replay.status, replay.stop
 - `scene` (4): scene.restore, scene.save, scene.snapshot, scene.spawn
 - `script` (8): script.clear_errors, script.errors, script.eval, script.events, script.list, script.load, script.reload, script.unload
+- `spatial` (6): spatial.find_path_2d, spatial.nearest, spatial.overlap_circle, spatial.overlap_sphere, spatial.raycast_2d, spatial.raycast_3d
 - `state` (5): state.checkpoint, state.checkpoints, state.diff, state.hash, state.restore
 - `system` (6): system.call, system.capabilities, system.describe, system.guide, system.ping, system.schema
 - `time` (4): time.info, time.set_fixed_delta, time.set_max_delta, time.set_scale
-- `ui` (3): ui.button, ui.click, ui.label
+- `ui` (6): ui.button, ui.click, ui.label, ui.panel, ui.progress_bar, ui.set_text
 - `verify` (5): verify.add, verify.check, verify.configure, verify.list, verify.remove
 - `world` (15): world.batch, world.clear, world.count, world.despawn, world.entities, world.get, world.get_resource, world.look_at, world.observe, world.query, world.remove, world.reparent, world.set, world.set_resource, world.spawn
 
@@ -59,7 +60,9 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `app.window` — Current window title, size and flags
 - `asset.create_material_2d` — Make a 2D material (color, optional texture)
 - `asset.create_material_3d` — Make a PBR material from `StandardMaterial` fields
-- `asset.create_mesh` — Make a primitive mesh and get its `runtime:` key
+- `asset.create_mesh` — Make a primitive, custom, or heightmap mesh and get its `runtime:` key
+- `asset.create_pixel_art` — Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)
+- `asset.create_sfx` — Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)
 - `asset.create_texture` — Make a solid-color texture and get its `runtime:` key
 - `asset.files` — List asset files under the project's assets folder [perm:fs.read]
 - `asset.inspect` — What a reference is: a file (and whether it exists) or a runtime asset [perm:fs.read]
@@ -132,6 +135,12 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `script.load` — Load a script file (or inline source) into its own VM
 - `script.reload` — Re-read scripts from disk and reload the changed ones
 - `script.unload` — Unload a script; returns what was removed
+- `spatial.find_path_2d` — Deterministic A* grid pathfinding over a PureTilemap2d entity
+- `spatial.nearest` — Find closest entities to a world point sorted by distance
+- `spatial.overlap_circle` — Find PureCollider2d entities overlapping a 2D circle
+- `spatial.overlap_sphere` — Find PureCollider3d entities overlapping a 3D sphere
+- `spatial.raycast_2d` — Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles
+- `spatial.raycast_3d` — Cast a 3D ray against PureCollider3d volumes
 - `state.checkpoint` — Capture a lossless authoritative checkpoint into memory and optionally persist it
 - `state.checkpoints` — List in-memory checkpoint ring slots and memory quota usage (control bypass)
 - `state.diff` — Compare two checkpoints (or live world vs a checkpoint) at field-path granularity
@@ -150,6 +159,9 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `ui.button` — Create a clickable screen-space button
 - `ui.click` — Activate a UI button [perm:input.inject]
 - `ui.label` — Create a screen-space text label
+- `ui.panel` — Create a flex layout UI panel container
+- `ui.progress_bar` — Create a UI progress bar with background and inner fill node
+- `ui.set_text` — Update text of a UI label or button child text entity
 - `verify.add` — Register or replace a continuous per-frame invariant guard (ADR-0010)
 - `verify.check` — Evaluate all enabled invariants immediately against the live world
 - `verify.configure` — Configure invariant auto incident dumping and clear recorded violations

@@ -166,6 +166,8 @@ pub enum AssetRecipe {
     Texture { params: Value },
     Material2d { params: Value },
     Material3d { params: Value },
+    PixelArt { params: Value },
+    Sfx { params: Value },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

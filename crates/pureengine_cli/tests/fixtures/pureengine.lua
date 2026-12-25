@@ -18,7 +18,9 @@
 ---@class PureEngineasset
 ---@field create_material_2d fun(params?: table): table -- Make a 2D material (color, optional texture)
 ---@field create_material_3d fun(params?: table): table -- Make a PBR material from `StandardMaterial` fields
----@field create_mesh fun(params?: table): table -- Make a primitive mesh and get its `runtime:` key
+---@field create_mesh fun(params?: table): table -- Make a primitive, custom, or heightmap mesh and get its `runtime:` key
+---@field create_pixel_art fun(params?: table): table -- Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)
+---@field create_sfx fun(params?: table): table -- Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)
 ---@field create_texture fun(params?: table): table -- Make a solid-color texture and get its `runtime:` key
 ---@field files fun(params?: table): table -- List asset files under the project's assets folder
 ---@field inspect fun(params?: table): table -- What a reference is: a file (and whether it exists) or a runtime asset
@@ -103,6 +105,13 @@
 ---@field load fun(params?: table): table -- Load a script file (or inline source) into its own VM
 ---@field reload fun(params?: table): table -- Re-read scripts from disk and reload the changed ones
 ---@field unload fun(params?: table): table -- Unload a script; returns what was removed
+---@class PureEnginespatial
+---@field find_path_2d fun(params?: table): table -- Deterministic A* grid pathfinding over a PureTilemap2d entity
+---@field nearest fun(params?: table): table -- Find closest entities to a world point sorted by distance
+---@field overlap_circle fun(params?: table): table -- Find PureCollider2d entities overlapping a 2D circle
+---@field overlap_sphere fun(params?: table): table -- Find PureCollider3d entities overlapping a 3D sphere
+---@field raycast_2d fun(params?: table): table -- Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles
+---@field raycast_3d fun(params?: table): table -- Cast a 3D ray against PureCollider3d volumes
 ---@class PureEnginestate
 ---@field checkpoint fun(params?: table): table -- Capture a lossless authoritative checkpoint into memory and optionally persist it
 ---@field checkpoints fun(params?: table): table -- List in-memory checkpoint ring slots and memory quota usage (control bypass)
@@ -125,6 +134,9 @@
 ---@field button fun(params?: table): table -- Create a clickable screen-space button
 ---@field click fun(params?: table): table -- Activate a UI button
 ---@field label fun(params?: table): table -- Create a screen-space text label
+---@field panel fun(params?: table): table -- Create a flex layout UI panel container
+---@field progress_bar fun(params?: table): table -- Create a UI progress bar with background and inner fill node
+---@field set_text fun(params?: table): table -- Update text of a UI label or button child text entity
 ---@class PureEngineverify
 ---@field add fun(params?: table): table -- Register or replace a continuous per-frame invariant guard (ADR-0010)
 ---@field check fun(params?: table): table -- Evaluate all enabled invariants immediately against the live world

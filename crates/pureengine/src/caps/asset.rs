@@ -451,9 +451,30 @@ pub struct CreateMeshParams {
     /// Sides of a regular polygon. Default 32.
     #[serde(default = "default_sides")]
     pub sides: u32,
+    /// Custom mesh vertex positions (when `shape == "custom"`).
+    #[serde(default)]
+    pub positions: Option<Vec<[f32; 3]>>,
+    /// Optional vertex normals (when `shape == "custom"`).
+    #[serde(default)]
+    pub normals: Option<Vec<[f32; 3]>>,
+    /// Optional vertex UVs (when `shape == "custom"`).
+    #[serde(default)]
+    pub uvs: Option<Vec<[f32; 2]>>,
+    /// Optional triangle indices (when `shape == "custom"`).
+    #[serde(default)]
+    pub indices: Option<Vec<u32>>,
+    /// 2D elevation grid `[row][col]` (when `shape == "heightmap"`).
+    #[serde(default)]
+    pub heights: Option<Vec<Vec<f32>>>,
+    /// Grid cell spacing in world units (when `shape == "heightmap"`). Default `1.0`.
+    #[serde(default)]
+    pub cell_size: Option<f64>,
+    /// Multiplier applied to heightmap elevations. Default `1.0`.
+    #[serde(default)]
+    pub height_scale: Option<f64>,
 }
 
-const SHAPES: &str = "cube, plane, sphere, circle, ellipse, rectangle, regular_polygon, cylinder, cone, torus, capsule";
+const SHAPES: &str = "cube, plane, sphere, circle, ellipse, rectangle, regular_polygon, cylinder, cone, torus, capsule, custom, heightmap";
 
 fn dimension(value: Option<f64>, fallback: f64, field: &str) -> Result<f32> {
     let value = value.unwrap_or(fallback);
@@ -513,6 +534,122 @@ fn build_mesh_asset(params: &CreateMeshParams) -> Result<bevy::mesh::Mesh> {
         }
         "capsule" => {
             Capsule3dMeshBuilder::new(radius, (height / 2.0).max(radius), sides, 8).build()
+        }
+        "custom" => {
+            let positions = params.positions.clone().ok_or_else(|| {
+                EngineError::param_error("positions", "required for `shape: \"custom\"`", None)
+            })?;
+            if positions.is_empty() || positions.len() > 65_535 {
+                return Err(EngineError::param_error(
+                    "positions",
+                    "must contain 1..=65535 vertices",
+                    None,
+                ));
+            }
+            let vcount = positions.len();
+            let mut m = bevy::mesh::Mesh::new(
+                bevy::mesh::PrimitiveTopology::TriangleList,
+                RenderAssetUsages::default(),
+            );
+            m.insert_attribute(bevy::mesh::Mesh::ATTRIBUTE_POSITION, positions);
+            if let Some(norms) = params.normals.clone() {
+                if norms.len() != vcount {
+                    return Err(EngineError::param_error(
+                        "normals",
+                        format!("expected {vcount} normals, got {}", norms.len()),
+                        None,
+                    ));
+                }
+                m.insert_attribute(bevy::mesh::Mesh::ATTRIBUTE_NORMAL, norms);
+            } else {
+                m.insert_attribute(
+                    bevy::mesh::Mesh::ATTRIBUTE_NORMAL,
+                    vec![[0.0f32, 1.0, 0.0]; vcount],
+                );
+            }
+            if let Some(uvs) = params.uvs.clone() {
+                if uvs.len() != vcount {
+                    return Err(EngineError::param_error(
+                        "uvs",
+                        format!("expected {vcount} uvs, got {}", uvs.len()),
+                        None,
+                    ));
+                }
+                m.insert_attribute(bevy::mesh::Mesh::ATTRIBUTE_UV_0, uvs);
+            }
+            if let Some(idx) = params.indices.clone() {
+                if idx.iter().any(|&i| i as usize >= vcount) {
+                    return Err(EngineError::param_error(
+                        "indices",
+                        "triangle index out of range for positions",
+                        None,
+                    ));
+                }
+                m.insert_indices(bevy::mesh::Indices::U32(idx));
+            }
+            m
+        }
+        "heightmap" => {
+            let heights = params.heights.as_ref().ok_or_else(|| {
+                EngineError::param_error("heights", "required for `shape: \"heightmap\"`", None)
+            })?;
+            let rows = heights.len();
+            let cols = heights.first().map(|r| r.len()).unwrap_or(0);
+            if rows < 2
+                || cols < 2
+                || rows > 128
+                || cols > 128
+                || heights.iter().any(|r| r.len() != cols)
+            {
+                return Err(EngineError::param_error(
+                    "heights",
+                    "must be a rectangular grid with 2..=128 rows and cols",
+                    None,
+                ));
+            }
+            let cell = dimension(params.cell_size, 1.0, "cell_size")?;
+            let scale = params.height_scale.unwrap_or(1.0) as f32;
+            let ox = ((cols - 1) as f32) * cell * 0.5;
+            let oz = ((rows - 1) as f32) * cell * 0.5;
+            let mut positions = Vec::with_capacity(rows * cols);
+            let mut uvs = Vec::with_capacity(rows * cols);
+            let mut normals = Vec::with_capacity(rows * cols);
+            for (r, row) in heights.iter().enumerate() {
+                for (c, &h) in row.iter().enumerate() {
+                    let y = if h.is_finite() { h * scale } else { 0.0 };
+                    positions.push([c as f32 * cell - ox, y, r as f32 * cell - oz]);
+                    uvs.push([c as f32 / (cols - 1) as f32, r as f32 / (rows - 1) as f32]);
+                    let hl = if c > 0 { row[c - 1] * scale } else { y };
+                    let hr = if c + 1 < cols { row[c + 1] * scale } else { y };
+                    let hu = if r > 0 { heights[r - 1][c] * scale } else { y };
+                    let hd = if r + 1 < rows {
+                        heights[r + 1][c] * scale
+                    } else {
+                        y
+                    };
+                    let n = Vec3::new(hl - hr, 2.0 * cell, hu - hd).normalize_or_zero();
+                    normals.push(n.to_array());
+                }
+            }
+            let mut indices = Vec::with_capacity((rows - 1) * (cols - 1) * 6);
+            for r in 0..(rows - 1) {
+                for c in 0..(cols - 1) {
+                    let i0 = (r * cols + c) as u32;
+                    let i1 = i0 + 1;
+                    let i2 = i0 + cols as u32;
+                    let i3 = i2 + 1;
+                    indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+                }
+            }
+            let mut m = bevy::mesh::Mesh::new(
+                bevy::mesh::PrimitiveTopology::TriangleList,
+                RenderAssetUsages::default(),
+            );
+            m.insert_attribute(bevy::mesh::Mesh::ATTRIBUTE_POSITION, positions);
+            m.insert_attribute(bevy::mesh::Mesh::ATTRIBUTE_NORMAL, normals);
+            m.insert_attribute(bevy::mesh::Mesh::ATTRIBUTE_UV_0, uvs);
+            m.insert_indices(bevy::mesh::Indices::U32(indices));
+            m
         }
         other => {
             return Err(EngineError::param_error(
@@ -720,6 +857,20 @@ pub(crate) fn validate_asset_record(
                 })?;
             Ok(4096)
         }
+        pure_spec::replay::AssetRecipe::PixelArt { params } => {
+            let p: CreatePixelArtParams = serde_json::from_value(params.clone()).map_err(|e| {
+                EngineError::param_error(path, format!("invalid pixel_art recipe: {e}"), None)
+            })?;
+            let (img, _, _) = build_pixel_art_asset(&p)?;
+            Ok(image_bytes(img.width(), img.height()))
+        }
+        pure_spec::replay::AssetRecipe::Sfx { params } => {
+            let p: CreateSfxParams = serde_json::from_value(params.clone()).map_err(|e| {
+                EngineError::param_error(path, format!("invalid sfx recipe: {e}"), None)
+            })?;
+            let (wav, _, _) = build_sfx_wav(&p)?;
+            Ok(wav.len() as u64)
+        }
     }
 }
 
@@ -810,8 +961,403 @@ pub(crate) fn restore_asset_record(
                 Some(recipe.clone()),
             );
         }
+        pure_spec::replay::AssetRecipe::PixelArt { params } => {
+            let p: CreatePixelArtParams = serde_json::from_value(params.clone()).map_err(|e| {
+                EngineError::invalid_params(format!("invalid pixel_art recipe: {e}"))
+            })?;
+            let (image, _, _) = build_pixel_art_asset(&p)?;
+            let bytes = image_bytes(image.width(), image.height());
+            let handle = ctx.world().resource_mut::<Assets<Image>>().add(image);
+            ctx.world().resource_mut::<RuntimeAssets>().insert_with_key(
+                &record.key,
+                &record.kind,
+                "Image",
+                handle.into(),
+                bytes,
+                record.owner.clone(),
+                Some(recipe.clone()),
+            );
+        }
+        pure_spec::replay::AssetRecipe::Sfx { params } => {
+            let p: CreateSfxParams = serde_json::from_value(params.clone())
+                .map_err(|e| EngineError::invalid_params(format!("invalid sfx recipe: {e}")))?;
+            let (wav, _, _) = build_sfx_wav(&p)?;
+            let bytes = wav.len() as u64;
+            let src = bevy::audio::AudioSource { bytes: wav.into() };
+            let handle = ctx
+                .world()
+                .resource_mut::<Assets<bevy::audio::AudioSource>>()
+                .add(src);
+            ctx.world().resource_mut::<RuntimeAssets>().insert_with_key(
+                &record.key,
+                &record.kind,
+                "AudioSource",
+                handle.into(),
+                bytes,
+                record.owner.clone(),
+                Some(recipe.clone()),
+            );
+        }
     }
     Ok(())
+}
+
+fn default_scale() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreatePixelArtParams {
+    /// Palette mapping single-character keys (e.g. `"#"`, `"o"`) to colors. `"."` and `" "` default to transparent.
+    #[serde(default)]
+    pub palette: BTreeMap<String, Value>,
+    /// ASCII pixel rows (e.g. 16 strings of 16 chars). Mutually exclusive with `pattern`.
+    #[serde(default)]
+    pub rows: Vec<String>,
+    /// Nearest-neighbor integer scale factor (`1..=16`). Default `1`.
+    #[serde(default = "default_scale")]
+    pub scale: u32,
+    /// Optional procedural pattern mode: `checker`, `gradient`, `noise`, or `rounded_panel`.
+    #[serde(default)]
+    pub pattern: Option<String>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub color: Option<Value>,
+    #[serde(default)]
+    pub color_b: Option<Value>,
+    #[serde(default)]
+    pub cell_size: Option<u32>,
+    #[serde(default)]
+    pub seed: Option<u64>,
+}
+
+fn rgba_u8(v: &Value, path: &str) -> Result<[u8; 4]> {
+    let (r, g, b, a) = color_from_json(v, path)?;
+    Ok([
+        (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (a.clamp(0.0, 1.0) * 255.0).round() as u8,
+    ])
+}
+
+fn build_pixel_art_asset(params: &CreatePixelArtParams) -> Result<(Image, u32, u32)> {
+    let scale = params.scale.clamp(1, 16);
+    let (base_w, base_h, pixels): (u32, u32, Vec<[u8; 4]>) = if let Some(pat) =
+        params.pattern.as_deref()
+    {
+        let w = params.width.unwrap_or(32).clamp(1, 512);
+        let h = params.height.unwrap_or(32).clamp(1, 512);
+        let c1 = match &params.color {
+            Some(v) => rgba_u8(v, "color")?,
+            None => [255, 255, 255, 255],
+        };
+        let c2 = match &params.color_b {
+            Some(v) => rgba_u8(v, "color_b")?,
+            None => [40, 48, 68, 255],
+        };
+        let mut buf = Vec::with_capacity((w * h) as usize);
+        match pat {
+            "checker" => {
+                let cs = params.cell_size.unwrap_or(4).max(1);
+                for y in 0..h {
+                    for x in 0..w {
+                        buf.push(if ((x / cs) + (y / cs)).is_multiple_of(2) {
+                            c1
+                        } else {
+                            c2
+                        });
+                    }
+                }
+            }
+            "gradient" => {
+                for y in 0..h {
+                    let t = if h <= 1 {
+                        0.0
+                    } else {
+                        y as f32 / (h - 1) as f32
+                    };
+                    for _x in 0..w {
+                        buf.push([
+                            (c1[0] as f32 * (1.0 - t) + c2[0] as f32 * t).round() as u8,
+                            (c1[1] as f32 * (1.0 - t) + c2[1] as f32 * t).round() as u8,
+                            (c1[2] as f32 * (1.0 - t) + c2[2] as f32 * t).round() as u8,
+                            (c1[3] as f32 * (1.0 - t) + c2[3] as f32 * t).round() as u8,
+                        ]);
+                    }
+                }
+            }
+            "noise" => {
+                let mut rng =
+                    pure_spec::replay::DeterministicRngStream::from_seed(params.seed.unwrap_or(42));
+                for _ in 0..(w * h) {
+                    let t = rng.next_f64() as f32;
+                    buf.push([
+                        (c1[0] as f32 * (1.0 - t) + c2[0] as f32 * t).round() as u8,
+                        (c1[1] as f32 * (1.0 - t) + c2[1] as f32 * t).round() as u8,
+                        (c1[2] as f32 * (1.0 - t) + c2[2] as f32 * t).round() as u8,
+                        255,
+                    ]);
+                }
+            }
+            "rounded_panel" => {
+                let r = (w.min(h) / 6).max(2) as f32;
+                for y in 0..h {
+                    for x in 0..w {
+                        let dx = (x as f32 - (r - 0.5))
+                            .min(0.0)
+                            .abs()
+                            .max((x as f32 - (w as f32 - r - 0.5)).max(0.0));
+                        let dy = (y as f32 - (r - 0.5))
+                            .min(0.0)
+                            .abs()
+                            .max((y as f32 - (h as f32 - r - 0.5)).max(0.0));
+                        let d = (dx * dx + dy * dy).sqrt();
+                        if d > r + 0.5 {
+                            buf.push([0, 0, 0, 0]);
+                        } else if x == 0 || y == 0 || x + 1 == w || y + 1 == h || d > r - 0.8 {
+                            buf.push(c2);
+                        } else {
+                            buf.push(c1);
+                        }
+                    }
+                }
+            }
+            other => {
+                return Err(EngineError::param_error(
+                    "pattern",
+                    format!("unknown pattern `{other}`"),
+                    Some("checker, gradient, noise, rounded_panel".into()),
+                ));
+            }
+        }
+        (w, h, buf)
+    } else {
+        if params.rows.is_empty() || params.rows.len() > 256 {
+            return Err(EngineError::param_error(
+                "rows",
+                "supply 1..=256 ASCII rows (or specify `pattern`)",
+                None,
+            ));
+        }
+        let h = params.rows.len() as u32;
+        let w = params
+            .rows
+            .iter()
+            .map(|r| r.chars().count())
+            .max()
+            .unwrap_or(0) as u32;
+        if w == 0 || w > 256 {
+            return Err(EngineError::param_error(
+                "rows",
+                "row width must be in 1..=256 characters",
+                None,
+            ));
+        }
+        let mut pal: BTreeMap<char, [u8; 4]> = BTreeMap::new();
+        for (k, v) in &params.palette {
+            let Some(ch) = k.chars().next() else {
+                continue;
+            };
+            if k.chars().count() != 1 {
+                return Err(EngineError::param_error(
+                    "palette",
+                    format!("palette key `{k}` must be a single character"),
+                    None,
+                ));
+            }
+            pal.insert(ch, rgba_u8(v, &format!("palette.{k}"))?);
+        }
+        let mut buf = Vec::with_capacity((w * h) as usize);
+        for (ry, row) in params.rows.iter().enumerate() {
+            let chars: Vec<char> = row.chars().collect();
+            for rx in 0..w as usize {
+                let ch = chars.get(rx).copied().unwrap_or('.');
+                let px = if let Some(&c) = pal.get(&ch) {
+                    c
+                } else if ch == '.' || ch == ' ' {
+                    [0, 0, 0, 0]
+                } else {
+                    return Err(EngineError::param_error(
+                        format!("rows[{ry}]"),
+                        format!("palette character `{ch}` is undefined"),
+                        Some("add it to `palette` or use `.` for transparency".into()),
+                    ));
+                };
+                buf.push(px);
+            }
+        }
+        (w, h, buf)
+    };
+
+    let out_w = (base_w * scale).min(4096);
+    let out_h = (base_h * scale).min(4096);
+    let mut raw = Vec::with_capacity((out_w * out_h * 4) as usize);
+    for y in 0..out_h {
+        let sy = (y / scale).min(base_h - 1);
+        for x in 0..out_w {
+            let sx = (x / scale).min(base_w - 1);
+            raw.extend_from_slice(&pixels[(sy * base_w + sx) as usize]);
+        }
+    }
+    let image = Image::new(
+        Extent3d {
+            width: out_w,
+            height: out_h,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        raw,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    Ok((image, out_w, out_h))
+}
+
+fn create_pixel_art(ctx: &mut EngineCtx, params: CreatePixelArtParams) -> Result<Value> {
+    let (image, width, height) = build_pixel_art_asset(&params)?;
+    let bytes = image_bytes(width, height);
+    let recipe = pure_spec::replay::AssetRecipe::PixelArt {
+        params: serde_json::to_value(&params).unwrap_or(Value::Null),
+    };
+    let reference = register_asset(ctx, "texture", image, bytes, Some(recipe))?;
+    Ok(json!({ "ref": reference, "width": width, "height": height, "bytes": bytes }))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateSfxParams {
+    /// Optional chiptune preset: `jump`, `coin`, `hit`, `explosion`, `select`, `powerup`.
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// Waveform: `sine`, `square`, `saw`, `triangle`, `noise`.
+    #[serde(default)]
+    pub waveform: Option<String>,
+    #[serde(default)]
+    pub freq_start: Option<f32>,
+    #[serde(default)]
+    pub freq_end: Option<f32>,
+    /// Duration in seconds (`0.02..=5.0`).
+    #[serde(default)]
+    pub duration_secs: Option<f32>,
+    #[serde(default)]
+    pub attack_secs: Option<f32>,
+    #[serde(default)]
+    pub decay_secs: Option<f32>,
+    /// Peak volume (`0.0..=1.0`). Default `0.4`.
+    #[serde(default)]
+    pub volume: Option<f32>,
+    /// Sample rate in Hz (`8000..=48000`). Default `22050`.
+    #[serde(default)]
+    pub sample_rate: Option<u32>,
+    #[serde(default)]
+    pub seed: Option<u64>,
+}
+
+fn build_sfx_wav(params: &CreateSfxParams) -> Result<(Vec<u8>, u32, f32)> {
+    let (def_wave, def_f0, def_f1, def_dur, def_atk) = match params.preset.as_deref() {
+        None => ("square", 440.0, 440.0, 0.20, 0.01),
+        Some("jump") => ("square", 260.0, 620.0, 0.18, 0.005),
+        Some("coin") => ("square", 880.0, 1320.0, 0.22, 0.005),
+        Some("hit") => ("noise", 220.0, 80.0, 0.15, 0.002),
+        Some("explosion") => ("noise", 160.0, 35.0, 0.45, 0.005),
+        Some("select") => ("triangle", 520.0, 740.0, 0.10, 0.004),
+        Some("powerup") => ("saw", 330.0, 990.0, 0.35, 0.01),
+        Some(other) => {
+            return Err(EngineError::param_error(
+                "preset",
+                format!("unknown sfx preset `{other}`"),
+                Some("jump, coin, hit, explosion, select, powerup".into()),
+            ));
+        }
+    };
+    let waveform = params.waveform.as_deref().unwrap_or(def_wave);
+    if !matches!(waveform, "sine" | "square" | "saw" | "triangle" | "noise") {
+        return Err(EngineError::param_error(
+            "waveform",
+            format!("unknown waveform `{waveform}`"),
+            Some("sine, square, saw, triangle, noise".into()),
+        ));
+    }
+    let f0 = params.freq_start.unwrap_or(def_f0).clamp(20.0, 16_000.0);
+    let f1 = params.freq_end.unwrap_or(def_f1).clamp(20.0, 16_000.0);
+    let dur = params.duration_secs.unwrap_or(def_dur).clamp(0.02, 5.0);
+    let atk = params.attack_secs.unwrap_or(def_atk).clamp(0.0, dur * 0.5);
+    let dec = params.decay_secs.unwrap_or(dur - atk).max(0.001);
+    let vol = params.volume.unwrap_or(0.4).clamp(0.0, 1.0);
+    let sample_rate = params.sample_rate.unwrap_or(22_050).clamp(8_000, 48_000);
+    let total_samples = ((sample_rate as f32) * dur).round().max(1.0) as usize;
+    let mut rng = pure_spec::replay::DeterministicRngStream::from_seed(params.seed.unwrap_or(1));
+    let mut phase = 0.0f32;
+    let mut pcm = Vec::with_capacity(total_samples * 2);
+
+    for i in 0..total_samples {
+        let t = i as f32 / sample_rate as f32;
+        let progress = (t / dur).clamp(0.0, 1.0);
+        let freq = f0 + (f1 - f0) * progress;
+        phase = (phase + freq / sample_rate as f32).fract();
+        let raw = match waveform {
+            "sine" => (phase * std::f32::consts::TAU).sin(),
+            "square" => {
+                if phase < 0.5 {
+                    1.0
+                } else {
+                    -1.0
+                }
+            }
+            "saw" => phase * 2.0 - 1.0,
+            "triangle" => 4.0 * (phase - 0.5).abs() - 1.0,
+            "noise" => (rng.next_f64() as f32) * 2.0 - 1.0,
+            _ => 0.0,
+        };
+        let env = if t < atk && atk > 0.0 {
+            t / atk
+        } else {
+            (1.0 - (t - atk) / dec).clamp(0.0, 1.0)
+        };
+        let sample = (raw * env * vol).clamp(-1.0, 1.0);
+        let s16 = (sample * i16::MAX as f32).round() as i16;
+        pcm.extend_from_slice(&s16.to_le_bytes());
+    }
+
+    let data_len = pcm.len() as u32;
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes()); // byte rate
+    wav.extend_from_slice(&2u16.to_le_bytes()); // block align
+    wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    Ok((wav, sample_rate, dur))
+}
+
+fn create_sfx(ctx: &mut EngineCtx, params: CreateSfxParams) -> Result<Value> {
+    let (wav, sample_rate, dur) = build_sfx_wav(&params)?;
+    let bytes = wav.len() as u64;
+    let src = bevy::audio::AudioSource { bytes: wav.into() };
+    let recipe = pure_spec::replay::AssetRecipe::Sfx {
+        params: serde_json::to_value(&params).unwrap_or(Value::Null),
+    };
+    let reference = register_asset(ctx, "sfx", src, bytes, Some(recipe))?;
+    Ok(json!({
+        "ref": reference,
+        "sample_rate": sample_rate,
+        "duration_secs": dur,
+        "bytes": bytes,
+        "preset": params.preset,
+    }))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -878,7 +1424,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(load);
 
     registry
-        .capability::<CreateMeshParams, CreatedMesh>("asset.create_mesh", "Make a primitive mesh and get its `runtime:` key")
+        .capability::<CreateMeshParams, CreatedMesh>("asset.create_mesh", "Make a primitive, custom, or heightmap mesh and get its `runtime:` key")
         .description("Use the key as the `Mesh3d` / `Mesh2d` component. Scale and position come from `Transform`.")
         .example("a unit cube", json!({ "shape": "cube" }))
         .example("a ball", json!({ "shape": "sphere", "radius": 0.5 }))
@@ -891,6 +1437,29 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         )
         .example("white 64x64", json!({ "width": 64, "height": 64 }))
         .handler(create_texture);
+
+    registry
+        .capability::<CreatePixelArtParams, Value>(
+            "asset.create_pixel_art",
+            "Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)",
+        )
+        .example(
+            "4x4 heart sprite",
+            json!({
+                "palette": { "#": "#ff3366" },
+                "rows": ["#..#", "####", ".##.", "...."],
+                "scale": 4
+            }),
+        )
+        .handler(create_pixel_art);
+
+    registry
+        .capability::<CreateSfxParams, Value>(
+            "asset.create_sfx",
+            "Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)",
+        )
+        .example("coin preset", json!({ "preset": "coin" }))
+        .handler(create_sfx);
 
     registry
         .capability::<CreateMaterial2dParams, CreatedMaterial>(

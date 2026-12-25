@@ -14,6 +14,7 @@
 | [0008](0008-scalable-ab-experiment-architecture.md) | 超大规模 A/B 实验架构（非 AOP、全链路解析与独立冷归档） | 部分实现 [V0 非GPU]（2026-12-24，L3；Phase 1–4 核心代码与测试已落，见 [experiments.md](../experiments.md) 与 [status.md](../status.md)） |
 | [0009](0009-game-data-management-and-deterministic-replay.md) | 统一游戏数据管理、高保真现场恢复与确定性回放架构 | 已接受（2026-12-25，L2/L3；设计规范见 [data-and-replay.md](../data-and-replay.md)，实现证据回填至 [status.md](../status.md)） |
 | [0010](0010-verification-invariants-and-fuzz-shrinking.md) | 条件推进（`app.step_until`）、持续不变量守卫与自动最小化复现 | 已接受并实现 [V0 非GPU]（2026-12-25，L1/L2） |
+| [0011](0011-procedural-assets-spatial-and-gameplay-primitives.md) | 程序化资产、空间查询与声明式玩法原语 | 已接受并实现 [V0 非GPU]（2026-12-25，L1） |
 
 ## 编写规范
 

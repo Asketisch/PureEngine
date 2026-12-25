@@ -64,11 +64,30 @@ pub struct PlayParams {
 }
 
 fn play(ctx: &mut EngineCtx, params: PlayParams) -> Result<Value> {
-    requires_audio(ctx)?;
-    crate::caps::asset::check_path(ctx, &params.path)?;
-    let types = types(ctx.world());
     let handle: bevy::prelude::Handle<AudioSource> =
-        components::build_typed(ctx.world(), &types, &json!(params.path), "path")?;
+        if crate::runtime_assets::RuntimeAssets::looks_like_key(&params.path) {
+            let (untyped, type_id) = ctx
+                .world()
+                .get_resource::<crate::runtime_assets::RuntimeAssets>()
+                .and_then(|a| a.get(&params.path))
+                .ok_or_else(|| EngineError::not_found("runtime asset", &params.path))?;
+            if type_id != std::any::TypeId::of::<AudioSource>() {
+                return Err(EngineError::param_error(
+                    "path",
+                    format!("runtime asset `{}` is not an AudioSource", params.path),
+                    Some("create audio with `asset.create_sfx`".into()),
+                ));
+            }
+            untyped.typed::<AudioSource>()
+        } else {
+            requires_audio(ctx)?;
+            crate::caps::asset::check_path(ctx, &params.path)?;
+            let types = types(ctx.world());
+            let h: bevy::prelude::Handle<AudioSource> =
+                components::build_typed(ctx.world(), &types, &json!(params.path), "path")?;
+            let _ = types;
+            h
+        };
     let mut settings = PlaybackSettings::ONCE;
     settings.mode = if params.r#loop {
         PlaybackMode::Loop
@@ -97,7 +116,6 @@ fn play(ctx: &mut EngineCtx, params: PlayParams) -> Result<Value> {
             bundle.id()
         }
     };
-    let _ = types;
     Ok(
         json!({ "entity": entity_id::encode(entity), "path": params.path, "playing": !params.paused }),
     )
@@ -268,4 +286,59 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .danger(Danger::ReadOnly)
         .requires("audio")
         .handler(list);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::caps::TestCtx;
+
+    #[test]
+    fn play_accepts_runtime_sfx_and_rejects_wrong_runtime_type() {
+        let mut ctx = TestCtx::new();
+        let sfx = ctx
+            .call("asset.create_sfx", json!({ "preset": "jump" }))
+            .expect("create_sfx");
+        let sfx_ref = sfx["ref"].as_str().unwrap().to_string();
+        let tex = ctx
+            .call(
+                "asset.create_texture",
+                json!({ "color": "#ff0000", "width": 4, "height": 4 }),
+            )
+            .expect("create_texture");
+        let tex_ref = tex["ref"].as_str().unwrap().to_string();
+
+        ctx.with(|c, _| {
+            let ok = play(
+                c,
+                PlayParams {
+                    path: sfx_ref.clone(),
+                    entity: None,
+                    r#loop: false,
+                    volume: 1.0,
+                    speed: 1.0,
+                    paused: false,
+                    name: None,
+                },
+            )
+            .expect("runtime sfx play");
+            assert_eq!(ok["playing"], true);
+            assert_eq!(ok["path"], sfx_ref);
+
+            let err = play(
+                c,
+                PlayParams {
+                    path: tex_ref,
+                    entity: None,
+                    r#loop: false,
+                    volume: 1.0,
+                    speed: 1.0,
+                    paused: false,
+                    name: None,
+                },
+            )
+            .expect_err("texture rejected by audio.play");
+            assert_eq!(err.code, pure_spec::ErrorCode::InvalidParams);
+        });
+    }
 }
