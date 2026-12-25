@@ -153,21 +153,133 @@ struct Planned<'a> {
     rust: Vec<(&'a TypeEntry, Value)>,
     scripts: Vec<(String, Value)>,
 }
-fn remap_entities(v: &mut Value, map: &std::collections::BTreeMap<String, String>) {
-    match v {
-        Value::String(s) => {
-            if let Some(n) = map.get(s.as_str()) {
-                *s = n.clone();
+fn remap_entities(
+    registry: &bevy::reflect::TypeRegistry,
+    info: &'static bevy::reflect::TypeInfo,
+    value: &mut Value,
+    map: &BTreeMap<String, String>,
+) {
+    use bevy::reflect::{NamedField, TypeInfo, UnnamedField, enums::VariantInfo};
+    use std::any::TypeId;
+
+    if info.type_id() == TypeId::of::<Entity>() {
+        if let Value::String(s) = value
+            && let Some(new_id) = map.get(s.as_str())
+        {
+            *s = new_id.clone();
+        }
+        return;
+    }
+
+    match (info, value) {
+        (TypeInfo::Struct(si), Value::Object(obj)) => {
+            for (key, field_val) in obj.iter_mut() {
+                if let Some(field_info) = si.field(key).and_then(NamedField::type_info) {
+                    remap_entities(registry, field_info, field_val, map);
+                }
             }
         }
-        Value::Array(a) => {
-            for x in a {
-                remap_entities(x, map);
+        (TypeInfo::TupleStruct(tsi), val) if tsi.field_len() == 1 => {
+            if let Some(inner) = tsi.field_at(0).and_then(UnnamedField::type_info) {
+                remap_entities(registry, inner, val, map);
             }
         }
-        Value::Object(o) => {
-            for (_, x) in o {
-                remap_entities(x, map);
+        (TypeInfo::TupleStruct(tsi), Value::Array(items)) => {
+            for (idx, item) in items.iter_mut().enumerate() {
+                if let Some(field_info) = tsi.field_at(idx).and_then(UnnamedField::type_info) {
+                    remap_entities(registry, field_info, item, map);
+                }
+            }
+        }
+        (TypeInfo::Tuple(ti), Value::Array(items)) => {
+            for (idx, item) in items.iter_mut().enumerate() {
+                if let Some(field_info) = ti.field_at(idx).and_then(UnnamedField::type_info) {
+                    remap_entities(registry, field_info, item, map);
+                }
+            }
+        }
+        (TypeInfo::List(li), Value::Array(items)) => {
+            if let Some(item_info) = li.item_info() {
+                for item in items.iter_mut() {
+                    remap_entities(registry, item_info, item, map);
+                }
+            }
+        }
+        (TypeInfo::Array(ai), Value::Array(items)) => {
+            if let Some(item_info) = ai.item_info() {
+                for item in items.iter_mut() {
+                    remap_entities(registry, item_info, item, map);
+                }
+            }
+        }
+        (TypeInfo::Set(si), Value::Array(items)) => {
+            if let Some(item_info) = registry.get_type_info(si.value_ty().id()) {
+                for item in items.iter_mut() {
+                    remap_entities(registry, item_info, item, map);
+                }
+            }
+        }
+        (TypeInfo::Map(mi), Value::Object(obj)) => {
+            let remap_keys = mi
+                .key_info()
+                .is_some_and(|k| k.type_id() == TypeId::of::<Entity>());
+            let val_info = mi.value_info();
+            let entries: Vec<(String, Value)> = std::mem::take(obj).into_iter().collect();
+            for (mut k, mut v) in entries {
+                if remap_keys && let Some(new_k) = map.get(k.as_str()) {
+                    k = new_k.clone();
+                }
+                if let Some(vi) = val_info {
+                    remap_entities(registry, vi, &mut v, map);
+                }
+                obj.insert(k, v);
+            }
+        }
+        (TypeInfo::Map(mi), Value::Array(pairs)) => {
+            let key_info = mi.key_info();
+            let val_info = mi.value_info();
+            for pair in pairs.iter_mut() {
+                if let Value::Array(kv) = pair
+                    && kv.len() == 2
+                {
+                    if let Some(ki) = key_info {
+                        remap_entities(registry, ki, &mut kv[0], map);
+                    }
+                    if let Some(vi) = val_info {
+                        remap_entities(registry, vi, &mut kv[1], map);
+                    }
+                }
+            }
+        }
+        (TypeInfo::Enum(ei), val) if ei.type_path().starts_with("core::option::Option<") => {
+            if !val.is_null()
+                && let Some(VariantInfo::Tuple(tv)) = ei.variant("Some")
+                && let Some(inner) = tv.field_at(0).and_then(UnnamedField::type_info)
+            {
+                remap_entities(registry, inner, val, map);
+            }
+        }
+        (TypeInfo::Enum(ei), Value::Object(obj)) if obj.len() == 1 => {
+            let Some((name, payload)) = obj.iter_mut().next() else {
+                return;
+            };
+            match (ei.variant(name), payload) {
+                (Some(VariantInfo::Struct(sv)), Value::Object(fields)) => {
+                    for (key, field_val) in fields.iter_mut() {
+                        if let Some(field_info) = sv.field(key).and_then(NamedField::type_info) {
+                            remap_entities(registry, field_info, field_val, map);
+                        }
+                    }
+                }
+                (Some(VariantInfo::Tuple(tv)), Value::Array(items)) => {
+                    for (idx, item) in items.iter_mut().enumerate() {
+                        if let Some(field_info) = tv.field_at(idx).and_then(UnnamedField::type_info)
+                        {
+                            remap_entities(registry, field_info, item, map);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         _ => {}
@@ -254,10 +366,19 @@ fn restore(ctx: &mut EngineCtx, params: RestoreParams) -> Result<Restored> {
         mapping.insert(item.old.clone(), entity_id::encode(entity));
         spawned.push((entity, item));
     }
+    let type_registry = ctx
+        .world()
+        .resource::<bevy::ecs::reflect::AppTypeRegistry>()
+        .clone();
     for (entity, item) in spawned {
         let mut built = Vec::new();
         for (entry, mut value) in item.rust {
-            remap_entities(&mut value, &mapping);
+            {
+                let guard = type_registry.read();
+                if let Some(info) = guard.get(entry.type_id).map(|reg| reg.type_info()) {
+                    remap_entities(&guard, info, &mut value, &mapping);
+                }
+            }
             built.push((
                 entry,
                 components::build(ctx.world(), &types, entry, &value)?,

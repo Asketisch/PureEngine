@@ -233,7 +233,7 @@ import { engine, type Entity } from "pureengine";
 3. **原子候选验证与世界归属回收（规划演进）**：
    - **安全编译切换（Step5 冻结候选隔离）**：候选源码先在独立临时上下文完成解析/编译；顶层执行在**候选沙箱**中进行，候选顶层调用 `engine.world.spawn` 等世界写操作时只写候选暂存集（不落真实世界），验证通过切换时再按序应用，失败则整集丢弃——顶层即副作用，故「先校验后切换」必须含世界写隔离，旧 VM 在切换前继续运行；
    - **事务边界三条**：① 候选失败零副作用——旧 VM、其错误折叠视图与订阅集合均不置位、不清除；② 归属引用计数——`ScriptOwned` 为引用计数标记，两脚本共建实体计数>1 时任一侧重载不删，仅计数归零且 `clean_on_reload=true` 时回收；③ `unload` 钩子抛错不阻断切换（记诊断后继续），钩子受短超时保护；
-   - **归属与卸载清理（已实现：`world.spawn`、`ui.label`/`ui.button` 与 `asset.create_*` 打 `ScriptOwned` 归属；`script.unload` 时触发 `unload` 钩子并清理；`clean_on_reload=true` 时 `reload` 先清理再替换）**：经脚本调用创建的实体与 `runtime:` 资产标记 `ScriptOwned(script_id)`（或由脚本在 `unload` 钩子主动清理）；`[scripts].clean_on_reload`（project-format §3.5 落点）为 true 时，在旧 VM 调用 `unload` 后按引用计数回收独占归属，再向新 VM 投递 `reload`，防止每改一次代码场景实体翻倍复制；
+   - **归属与卸载清理（已实现：`world.spawn`、`ui.label`/`ui.button` 与 `asset.create_*` 打 `ScriptOwned` 归属；`script.unload` 时触发 `unload` 钩子并清理；`clean_on_reload=true` 时 `reload_changed` 先快照旧归属，仅在 `load` 成功后回收旧实体与未替换的旧 `runtime:` 资产，失败保留旧归属；旧 VM 的 `unload` 钩子待 `ScriptHost` 增加校验/切换接口后补齐）**：经脚本调用创建的实体与 `runtime:` 资产标记 `ScriptOwned(script_id)`（或由脚本在 `unload` 钩子主动清理）；`[scripts].clean_on_reload`（project-format §3.5 落点）为 true 时，在旧 VM 调用 `unload` 后按引用计数回收独占归属，再向新 VM 投递 `reload`，防止每改一次代码场景实体翻倍复制；
 4. **路径安全与半写保护**：读取与重载统一经项目根路径检查（拒绝符号链接逃逸）；读文件失败或空文件写一半时跳过并保留旧实例与告警。
 
 > **复议记录（2026-12-16 第二轮架构自省）：候选暂存集的实体身份问题**。状态：**待决策**；本节规则未改动。

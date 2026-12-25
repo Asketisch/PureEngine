@@ -246,6 +246,11 @@ impl std::fmt::Debug for ScriptHub {
     }
 }
 
+struct OwnedSnapshot {
+    entities: Vec<bevy::ecs::entity::Entity>,
+    assets: Vec<(String, bevy::asset::UntypedAssetId)>,
+}
+
 impl ScriptHub {
     pub fn new(config: ScriptsConfig) -> Self {
         Self {
@@ -354,29 +359,53 @@ impl ScriptHub {
             }
         }
     }
-    /// Decrement ScriptOwned for `id`; despawn entities whose owner list empties.
-    fn cleanup_owned(&mut self, ctx: &mut EngineCtx, id: &str) {
+    /// Capture entities and runtime assets currently owned by `id`.
+    fn snapshot_owned(&mut self, ctx: &mut EngineCtx, id: &str) -> OwnedSnapshot {
         let world = ctx.world();
-        let mut victims = Vec::new();
-        // Collect via iteration over all entities with ScriptOwned.
         let mut q = bevy::ecs::query::QueryState::<(
             bevy::ecs::entity::Entity,
             &crate::engine::ScriptOwned,
         )>::new(world);
+        let entities = q
+            .iter(world)
+            .filter(|(_, owned)| owned.0.iter().any(|o| o == id))
+            .map(|(ent, _)| ent)
+            .collect();
+        let assets = world
+            .get_resource::<crate::runtime_assets::RuntimeAssets>()
+            .map(|store| {
+                store
+                    .keys_owned_by(id)
+                    .into_iter()
+                    .filter_map(|key| store.get(&key).map(|(handle, _)| (key, handle.id())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        OwnedSnapshot { entities, assets }
+    }
+
+    /// Decrement ScriptOwned for `id` on snapshotted entities and drop unchanged runtime assets.
+    fn cleanup_snapshot(&mut self, ctx: &mut EngineCtx, id: &str, snapshot: &OwnedSnapshot) {
+        let world = ctx.world();
+        let mut victims = Vec::new();
         let mut updates: Vec<(bevy::ecs::entity::Entity, Vec<String>)> = Vec::new();
-        for (ent, owned) in q.iter(world) {
-            if owned.0.iter().any(|o| o == id) {
-                let remaining: Vec<String> = owned
-                    .0
-                    .iter()
-                    .filter(|o| o.as_str() != id)
-                    .cloned()
-                    .collect();
-                if remaining.is_empty() {
-                    victims.push(ent);
-                } else {
-                    updates.push((ent, remaining));
-                }
+        for &ent in &snapshot.entities {
+            let Some(owned) = world.get::<crate::engine::ScriptOwned>(ent) else {
+                continue;
+            };
+            if !owned.0.iter().any(|o| o == id) {
+                continue;
+            }
+            let remaining: Vec<String> = owned
+                .0
+                .iter()
+                .filter(|o| o.as_str() != id)
+                .cloned()
+                .collect();
+            if remaining.is_empty() {
+                victims.push(ent);
+            } else {
+                updates.push((ent, remaining));
             }
         }
         for (ent, remaining) in updates {
@@ -387,16 +416,21 @@ impl ScriptHub {
         for ent in victims {
             world.despawn(ent);
         }
-        // Runtime assets owned solely by this script.
-        let keys = world
-            .get_resource::<crate::runtime_assets::RuntimeAssets>()
-            .map(|a| a.keys_owned_by(id))
-            .unwrap_or_default();
         if let Some(mut assets) = world.get_resource_mut::<crate::runtime_assets::RuntimeAssets>() {
-            for k in keys {
-                assets.remove(&k);
+            for (key, old_id) in &snapshot.assets {
+                if let Some((handle, _)) = assets.get(key)
+                    && handle.id() == *old_id
+                {
+                    assets.remove(key);
+                }
             }
         }
+    }
+
+    /// Decrement ScriptOwned for `id`; despawn entities whose owner list empties.
+    fn cleanup_owned(&mut self, ctx: &mut EngineCtx, id: &str) {
+        let snapshot = self.snapshot_owned(ctx, id);
+        self.cleanup_snapshot(ctx, id, &snapshot);
     }
     pub fn unload(&mut self, ctx: &mut EngineCtx, id: &str) -> Result<ScriptInfo, EngineError> {
         for _host in &mut self.hosts {
@@ -532,10 +566,20 @@ impl ScriptHub {
         let count = sources.len();
         for (id, source) in sources {
             if self.config.clean_on_reload {
-                self.emit_unload(ctx, &id, "reload");
-                self.cleanup_owned(ctx, &id);
-            }
-            if let Err(err) = self.load(ctx, &id, &source) {
+                // Capture pre-existing ownership before loading so a failed reload preserves
+                // the old script's world state, and a successful reload cleans only objects
+                // from the previous run (not newly spawned ones from top-level/init).
+                // Note: `unload` hook is not fired on the old VM here because `ScriptHost`
+                // has no separate validate/swap step yet (tracked in followup Phase 3).
+                let prev = self.snapshot_owned(ctx, &id);
+                match self.load(ctx, &id, &source) {
+                    Ok(_) => self.cleanup_snapshot(ctx, &id, &prev),
+                    Err(err) => ctx.log(
+                        crate::log_buffer::LogLevel::Warn,
+                        format!("hot reload of `{id}` failed: {err}"),
+                    ),
+                }
+            } else if let Err(err) = self.load(ctx, &id, &source) {
                 ctx.log(
                     crate::log_buffer::LogLevel::Warn,
                     format!("hot reload of `{id}` failed: {err}"),
@@ -698,5 +742,181 @@ local bad = require("../../outside")
             vec!["other", "third"]
         );
         assert_eq!(errors[0].count, 1);
+    }
+
+    #[test]
+    fn reload_changed_preserves_owned_on_error_and_swaps_on_success() {
+        struct FakeHost {
+            scripts: BTreeMap<String, (ScriptInfo, String)>,
+            spawned: Vec<bevy::ecs::entity::Entity>,
+        }
+
+        impl ScriptHost for FakeHost {
+            fn language(&self) -> Language {
+                Language::Lua
+            }
+
+            fn load(
+                &mut self,
+                ctx: &mut EngineCtx,
+                id: &str,
+                source: &str,
+                _modules: &BTreeMap<String, String>,
+            ) -> Result<ScriptInfo, EngineError> {
+                if source.contains("BROKEN") {
+                    let info = ScriptInfo {
+                        id: id.to_string(),
+                        language: Language::Lua,
+                        status: ScriptStatus::Error,
+                        hooks: vec![],
+                        load_ms: 0,
+                        error: Some("syntax error".into()),
+                    };
+                    self.scripts
+                        .insert(id.to_string(), (info, source.to_string()));
+                    return Err(EngineError::new(ErrorCode::ScriptError, "syntax error"));
+                }
+                if source.contains("SPAWN") {
+                    let ent = ctx
+                        .world()
+                        .spawn(crate::engine::ScriptOwned(vec![id.to_string()]))
+                        .id();
+                    self.spawned.push(ent);
+                }
+                let info = ScriptInfo {
+                    id: id.to_string(),
+                    language: Language::Lua,
+                    status: ScriptStatus::Loaded,
+                    hooks: vec![],
+                    load_ms: 0,
+                    error: None,
+                };
+                self.scripts
+                    .insert(id.to_string(), (info.clone(), source.to_string()));
+                Ok(info)
+            }
+
+            fn unload(&mut self, id: &str) -> bool {
+                self.scripts.remove(id).is_some()
+            }
+
+            fn list(&self) -> Vec<ScriptInfo> {
+                self.scripts
+                    .values()
+                    .map(|(info, _)| info.clone())
+                    .collect()
+            }
+
+            fn eval(
+                &mut self,
+                _ctx: &mut EngineCtx,
+                _code: &str,
+                _name: &str,
+            ) -> Result<Value, EngineError> {
+                Ok(Value::Null)
+            }
+
+            fn emit(&mut self, _ctx: &mut EngineCtx, _event: &str, _payload: Value) {}
+
+            fn emit_to(
+                &mut self,
+                _ctx: &mut EngineCtx,
+                _id: &str,
+                _event: &str,
+                _payload: Value,
+            ) -> Result<(), EngineError> {
+                Ok(())
+            }
+
+            fn source_matches(&self, id: &str, source: &str) -> bool {
+                self.scripts
+                    .get(id)
+                    .is_some_and(|(_, saved)| saved == source)
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!("pure-reload-safe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        let entry = root.join("scripts/main.lua");
+        std::fs::write(&entry, "v1 SPAWN").unwrap();
+
+        let mut world = bevy::ecs::world::World::new();
+        let registry = std::sync::Arc::new(crate::caps::build_registry());
+        let mut session = crate::ctx::Session::new(registry);
+        let mut hub = ScriptHub::new(ScriptsConfig {
+            clean_on_reload: true,
+            ..ScriptsConfig::default()
+        });
+        hub.add_host(Box::new(FakeHost {
+            scripts: BTreeMap::new(),
+            spawned: Vec::new(),
+        }));
+
+        let shared = world
+            .spawn(crate::engine::ScriptOwned(vec![
+                "scripts/main.lua".to_string(),
+                "scripts/other.lua".to_string(),
+            ]))
+            .id();
+
+        let old_ent = {
+            let mut ctx = EngineCtx::new(&mut world, &mut session, &mut hub);
+            let _ = ctx.in_vm(|ctx, hub| hub.load(ctx, "scripts/main.lua", "v1 SPAWN"));
+            let mut q = ctx
+                .world()
+                .query::<(bevy::ecs::entity::Entity, &crate::engine::ScriptOwned)>();
+            q.iter(ctx.world())
+                .find(|(e, o)| *e != shared && o.0 == vec!["scripts/main.lua".to_string()])
+                .map(|(e, _)| e)
+                .expect("v1 entity spawned")
+        };
+
+        // Broken edit: must not delete old_ent or decrement shared ownership.
+        std::fs::write(&entry, "BROKEN").unwrap();
+        {
+            let mut ctx = EngineCtx::new(&mut world, &mut session, &mut hub);
+            let reloaded = ctx.in_vm(|ctx, hub| hub.reload_changed(ctx, &root));
+            assert_eq!(reloaded.unwrap(), 1);
+        }
+        assert!(
+            world.get_entity(old_ent).is_ok(),
+            "failed reload must preserve previously owned entity"
+        );
+        assert_eq!(
+            world.get::<crate::engine::ScriptOwned>(shared).unwrap().0,
+            vec![
+                "scripts/main.lua".to_string(),
+                "scripts/other.lua".to_string()
+            ]
+        );
+
+        // Fixed edit: old_ent is cleaned up, new_ent survives, shared drops only main.lua.
+        std::fs::write(&entry, "v2 SPAWN").unwrap();
+        {
+            let mut ctx = EngineCtx::new(&mut world, &mut session, &mut hub);
+            let reloaded = ctx.in_vm(|ctx, hub| hub.reload_changed(ctx, &root));
+            assert_eq!(reloaded.unwrap(), 1);
+        }
+        assert!(
+            world.get_entity(old_ent).is_err(),
+            "successful reload with clean_on_reload must remove old owned entity"
+        );
+        assert_eq!(
+            world.get::<crate::engine::ScriptOwned>(shared).unwrap().0,
+            vec!["scripts/other.lua".to_string()]
+        );
+        let new_count = {
+            let mut q = world.query::<(bevy::ecs::entity::Entity, &crate::engine::ScriptOwned)>();
+            q.iter(&world)
+                .filter(|(e, o)| *e != shared && o.0 == vec!["scripts/main.lua".to_string()])
+                .count()
+        };
+        assert_eq!(
+            new_count, 1,
+            "newly spawned entity from successful reload must remain"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

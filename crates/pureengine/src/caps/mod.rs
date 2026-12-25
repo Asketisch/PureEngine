@@ -863,4 +863,86 @@ mod collision_tests {
             .unwrap();
         assert_eq!(max["max_delta"], 0.25);
     }
+
+    #[test]
+    fn scene_restore_remaps_only_entity_fields_not_strings() {
+        use bevy::{
+            ecs::{component::Component, entity::Entity, reflect::ReflectComponent},
+            reflect::{Reflect, std_traits::ReflectDefault},
+        };
+
+        #[derive(Component, Reflect, Default, Clone, Debug, PartialEq, Eq)]
+        #[reflect(Component, Default)]
+        struct RefAndLabel {
+            target: Option<Entity>,
+            targets: Vec<Entity>,
+            label: String,
+        }
+
+        let mut ctx = TestCtx::new();
+        ctx.with(|ctx, _| {
+            let registry = ctx
+                .world()
+                .resource::<bevy::ecs::reflect::AppTypeRegistry>()
+                .clone();
+            {
+                let mut reg = registry.write();
+                reg.register::<RefAndLabel>();
+                reg.register_type_data::<RefAndLabel, ReflectComponent>();
+                reg.register_type_data::<RefAndLabel, ReflectDefault>();
+            }
+            ctx.world().register_component::<RefAndLabel>();
+        })
+        .unwrap();
+
+        let a = ctx
+            .call("world.spawn", json!({ "components": { "Name": "target" } }))
+            .unwrap();
+        let old_a = a["entity"].as_str().unwrap().to_string();
+        let b = ctx
+            .call(
+                "world.spawn",
+                json!({
+                    "components": {
+                        "Name": old_a,
+                        "RefAndLabel": {
+                            "target": old_a,
+                            "targets": [old_a],
+                            "label": old_a
+                        }
+                    }
+                }),
+            )
+            .unwrap();
+        let old_b = b["entity"].as_str().unwrap().to_string();
+
+        let snap = ctx.call("scene.snapshot", json!({})).unwrap();
+        let restored = ctx
+            .call("scene.restore", json!({ "snapshot": snap }))
+            .unwrap();
+        let new_a = restored["entities"][&old_a].as_str().unwrap().to_string();
+        let new_b = restored["entities"][&old_b].as_str().unwrap().to_string();
+        assert_ne!(old_a, new_a);
+
+        ctx.with(|ctx, _| {
+            let new_a_ent = crate::entity_id::resolve(ctx.world(), &json!(new_a)).unwrap();
+            let new_b_ent = crate::entity_id::resolve(ctx.world(), &json!(new_b)).unwrap();
+            let comp = ctx
+                .world()
+                .get::<RefAndLabel>(new_b_ent)
+                .expect("restored RefAndLabel");
+            assert_eq!(comp.target, Some(new_a_ent));
+            assert_eq!(comp.targets, vec![new_a_ent]);
+            assert_eq!(
+                comp.label, old_a,
+                "plain String field matching an old entity id must not be rewritten"
+            );
+            let name = ctx
+                .world()
+                .get::<bevy::ecs::name::Name>(new_b_ent)
+                .expect("restored Name");
+            assert_eq!(name.as_str(), old_a);
+        })
+        .unwrap();
+    }
 }

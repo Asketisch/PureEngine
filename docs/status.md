@@ -15,25 +15,25 @@
 | Lua 宿主 | 已验证 [V0 非GPU CI] | `cargo test -p pureengine_lua` 通过（含隔离/沙箱/超时/内存上限） |
 | JS/TS 宿主 | 已验证 [V0 非GPU CI] | `cargo test -p pureengine_js` 通过（含类型剥离/模块/错误折叠/沙箱/超时） |
 | CLI `pure` | 已验证 [V0 非GPU CI] | `cargo test -p pureengine_cli` 通过；子命令 caps/describe/schema/guide/init/check/run/call/eval/test/types/mcp |
-| MCP | 部分实现 [V0 非GPU CI] | stdio JSON-RPC initialize/tools/list/tools/call + 元工具与专工具冒烟通过；默认持久会话为 `[目标态→followup 第三阶段]` |
+| MCP | 已验证 [V0 非GPU CI] | stdio JSON-RPC initialize/tools/list/tools/call + 元工具与专工具冒烟通过；默认持久会话已落地（保留 `--oneshot` 与兼容 `--session`）；Control Plane 工具分层见 followup 第三阶段 |
 | 示例与模板 | 已验证 [V0 非GPU CI] | 六示例与六新建项目 `pure check`+`pure test` 通过；两套 TS 示例 `tsc --strict` 通过 |
-| CI | 部分实现 | `.github/workflows/ci.yml` 三平台矩阵。最近一次托管运行 49519332168（`a35726a`，2026-12-15）：macOS 与 Windows 的 check-test 作业通过；Ubuntu 作业在构建 `bevy_ui`/`bevy_sprite_render` 归档时失败（`failed to build archive`），未跑到测试断言。其后 4 个提交未推送，现行代码没有托管运行记录 |
+| CI | 已验证 [V0 非GPU CI] | `.github/workflows/ci.yml` 三平台矩阵。最近一次托管运行 49767038437（`82f4ed3`，2026-12-16）：`ubuntu-latest`（1h12m24s）、`macos-latest`（34m45s）、`windows-latest`（1h29m56s）的 `check-test` 作业全部通过（覆盖 fmt/check/clippy/unit+frame_loop/六示例 check+test） |
 
-> 上表各行的 `[V0 非GPU CI]` 指「非 GPU 自动化测试，可在托管 CI 复现」。在 Ubuntu 作业修复前，这一复现只有 macOS 作业的运行记录作支撑（见 CI 行）。
+> 上表各行的 `[V0 非GPU CI]` 指「非 GPU 自动化测试，可在托管 CI 复现」，已由运行 49767038437（`82f4ed3`）三平台全绿记录支撑（见 CI 行）。
 
-本机总验证（2026-12-16）：`cargo fmt --check`、`cargo check --offline --workspace --all-targets`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、`cargo test --offline --workspace` 通过（非 GPU 全过；2 项 GPU 截图测试默认忽略，G-01 已关闭为 V1 证据）。第二轮架构自省当日重跑两项 GPU 测试通过，日志入 `docs/evidence/logs/gpu-headless-2026-12-16.log`。
+本机总验证（2026-12-16）：`cargo fmt --check`、`cargo check --offline --workspace --all-targets`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、`cargo test --offline --workspace` 通过（非 GPU 全过；2 项 GPU 截图测试默认忽略，G-01 已关闭为 V1 证据）。第二轮架构自省当日重跑两项 GPU 测试通过，日志入 `docs/evidence/logs/gpu-headless-2026-12-16.log`（绑定 `ad1411d`，`82f4ed3` 待 GPU 机补跑）。
 
-已新增 `collision.overlap_2d`、`ui.label`、`ui.button`、`ui.click`（M6a）。其 Phase 5 `GlobalTransform` 消费语义为 `[目标态→followup 第二阶段]`，当前基线为保立即可用的沿祖先链计算。
+已新增 `collision.overlap_2d`、`ui.label`、`ui.button`、`ui.click`（M6a）。其 Phase 5 `GlobalTransform` 消费语义为 `[目标态→followup 第二阶段]`，当前基线使用 `TransformHelper::compute_global_transform`。
 
 ## 已知差距与未验证项
 
 | 编号 | 项 | 状态 |
 |---|---|---|
-| G-01 | GPU headless 截图像素断言 | 已关闭为 V1 证据（2026-12-16 本地 GPU 机通过，日志 `docs/evidence/logs/gpu-headless-2026-12-16.log`）；残余：托管 CI 无 GPU（见 testing V1 定义），逐像素金图未做、容差按实测标定（可能跨驱动漂移） |
-| G-02 | Windows 运行时行为 | 托管运行 49519332168 的 windows-latest check-test 作业已通过（`a35726a`，耗时约 4.5 小时），但此后的代码未再推送；每次推送后需重新验证，未作 V2 宣告 |
+| G-01 | GPU headless 截图像素断言 | 已关闭为 V1 证据（2026-12-16 本地 GPU 机通过，日志 `docs/evidence/logs/gpu-headless-2026-12-16.log`，对应 `ad1411d`）；残余：`82f4ed3` 尚未在 GPU 机重跑、托管 CI 无 GPU（见 testing V1 定义）、逐像素金图未做、容差按实测标定（可能跨驱动漂移） |
+| G-02 | Windows 运行时行为 | 托管运行 49767038437 的 `windows-latest` `check-test` 作业已通过（`82f4ed3`，耗时 1h29m56s）；每次推送后需重新验证，仍未作桌面实机 V2 宣告 |
 | G-03 | 脚本内存上限、热重载专项测试 | 已关闭（2026-12-15）：正反例 + 变异验证（禁用 `set_memory_limit` 后真实 FAIL），证据入 `docs/evidence/logs/` |
 | G-04 | `pure types` 非 featured / 脚本组件字段精度 | 大部关闭（2026-12-15）：字段级生成 + tsc 正反例；残余：脚本组件索引签名回退、深度第 3 层 `unknown`——关闭条件与计数统一登记于本表，见 `docs/evidence/2026-12-15-audit.md` |
-| G-05 | 截图像素金图比对 | 未做逐像素比对；ScreenshotInfo 的 `world_rev` 绑定为 `[目标态→followup 第二阶段]`，落地前截图可能为陈旧帧，验证时须注明 |
+| G-05 | 截图像素金图比对 | 未做逐像素比对；`ScreenshotInfo` 已携带 `(session_id, world_rev)`，但七阶段管线尚未切换（`[目标态→followup 第二阶段]`），验证时须注明 |
 | G-06 | M6 扩展 | M6a（collision/ui 便捷能力）已落，语义待管线对齐；M6b（物理/WebSocket/打包导出）未立项，须经 [roadmap.md](roadmap.md) 扩展准入后启动 |
 | G-07 | 真实窗口键鼠点击自动化 | 未验证：按键注入/按钮激活已在无渲染测试验证，窗口路径不在 V0/V1 证据内 |
 
@@ -55,7 +55,9 @@
 
 > 2026-12-16 第二/三阶段子集：collision 改用 TransformHelper/GlobalTransform；Session 新增 session_id/sim_step/world_rev（time.info/app.stats/ScreenshotInfo 输出）；rpc 控制旁路仅 operation.*（op_id 精确匹配）+ Pending 等待遥测（app.stats）；MCP 默认持久（--oneshot/--session 兼容）；Lua engine.array/object 标记剥离；RuntimeAssets by_id 强类型 AssetKey；world.batch（顺序应用、首失败停并附 ops[i] 路径——跨 op 零副作用预检未完全实现，见 capability-spec）与 world.observe（expected_*_rev 校验）已注册。七阶段管线替换、依赖级热重载、operation 双前端 accepted 契约仍为目标态。
 
-> 2026-12-16 续：accepted 信封与 `op_id`（`op-<session_id>-<seq>`）已实现，`operation_completed` 仅脚本来源触发（RPC 保持行序 1:1）；`unload` 钩子、`ScriptOwned` 归属标记与清理、`clean_on_reload` 已落地；`world.batch` Phase A 增加值级预检：spawn/set/remove（resolvable）的组件构建与必需关系检查；`script_update` 后接 `TransformSystems::Propagate` 传播；`runtime_assets` 记录 owner。
-> 已知差距：七阶段管线、`result` 内嵌信封、`asset_loaded`/`scene_spawned` 细分事件、alerts typo、热重载依赖模块追踪、回调隔离类型级隔离、GPU 测试本机无 GPU。
+> 2026-12-16 续：accepted 信封与 `op_id`（`op-<session_id>-<seq>`）已实现，`operation_completed` 仅脚本来源触发（RPC 保持行序 1:1）；`unload` 钩子、`ScriptOwned` 归属标记与清理、`clean_on_reload` 已落地；`world.batch` Phase A 增加值级预检：spawn/set/remove（resolvable）的组件构建与必需关系检查；`runtime_assets` 记录 owner。（注：原记录曾称“`script_update` 后接 `TransformSystems::Propagate` 传播”，2026-12-24 核查 `crates/` 内 0 命中，`engine.rs` 尚未接线，仍待 followup 第二阶段。）
+> 已知差距：七阶段管线、`result` 内嵌信封、`asset_loaded`/`scene_spawned` 细分事件、alerts typo、热重载依赖模块追踪、回调隔离类型级隔离、`TransformSystems::Propagate` 接线、`82f4ed3` V1 GPU 重跑证据。
 
 > 2026-12-16 续（第三阶段依赖追踪）：`script::collect_modules` 静态扫描相对/裸名 `require`/`import` 并在项目根内读取（Lua 缺扩展名补 `.lua`），`ScriptHub.loaded_modules` 存快照，`reload_changed` 同时比对入口与依赖；Lua 注入受限 `require`（`pureengine` + 已收集模块），JS 把模块填入 loader `sources`（`.ts` 依赖先转译）；`ui.label`/`ui.button` 自建实体也打 `ScriptOwned`。已知限制：依赖扫描仅一层、`script.eval` 无模块快照、宿主 `watched_files` 未加入 trait（Hub 侧实现）。
+
+> 2026-12-24 方案 A 收口（局部缺陷修复 + 文档对齐）：`scene.rs` `remap_entities` 改为基于反射 `TypeInfo`（结构体/元组/列表/数组/集合/Map/Option/Enum）精准重写 `Entity` 引用；`reflect_json.rs` `new_inline_value` 为 `Entity` 提供 `Entity::PLACEHOLDER` 初值以支持 `Option<Entity>`/`Vec<Entity>`；`script.rs` `reload_changed` 改为重载前快照 `ScriptOwned` 实体与 `RuntimeAssets` ID，仅在 `load` 成功后回收旧归属（避免加载失败误删旧实体及误删新创建同名资产；旧 VM 的 `unload` 钩子待第三阶段 `ScriptHost` 增加校验/切换接口后补齐）。验证：`cargo fmt --check`、`cargo clippy -p pureengine --all-targets -- -D warnings`、`cargo test -p pure_spec`、`cargo test -p pureengine --lib`、`cargo test -p pureengine --test frame_loop` 全过（两条新增回归测试均已在旧代码实测红灯、改后转绿）；未重跑 `pureengine_lua`/`pureengine_js`/`pureengine_cli` 及 GPU `--ignored` 测试。

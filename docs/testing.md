@@ -82,7 +82,7 @@ PureEngine 的测试必须覆盖三件经常被混淆的事：
 ### M5：示例、文档与 CI
 
 - [x] 2D/3D × Lua/JS/TS 示例可运行；
-- [ ] macOS/Linux/Windows CI 执行 fmt、clippy、test（最近一次托管运行 49519332168 中 macOS、Windows 作业通过，Ubuntu 作业在构建阶段失败；现行代码尚未推送，见 status 现行表 CI 行）；
+- [x] macOS/Linux/Windows CI 执行 fmt、clippy、test（托管运行 49767038437，`82f4ed3`，2026-12-16：`ubuntu-latest`、`macos-latest`、`windows-latest` 均通过，见 status 现行表 CI 行；GPU 截图测试仍为 V1）；
 - [x] 文档中的已验证示例与仓库示例一致；
 - [x] `AGENTS.md` 与 `system.guide` 不互相矛盾。
 

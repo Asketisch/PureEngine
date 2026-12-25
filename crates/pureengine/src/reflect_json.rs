@@ -418,6 +418,11 @@ impl<'a> Codec<'a> {
         json: &Value,
         path: &str,
     ) -> Result<Box<dyn Reflect>, EngineError> {
+        if info.type_id() == TypeId::of::<Entity>() {
+            let mut value: Box<dyn Reflect> = Box::new(Entity::PLACEHOLDER);
+            self.apply(value.as_partial_reflect_mut(), json, path, &[])?;
+            return Ok(value);
+        }
         let mut value = self.default_value(info.type_id(), path)?;
         self.apply(value.as_partial_reflect_mut(), json, path, &[])?;
         Ok(value)
