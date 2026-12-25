@@ -12,6 +12,9 @@
 // See pure_spec lib.rs: `EngineError` is 128B by design.
 #![allow(clippy::result_large_err)]
 
+pub mod ast_analyze;
+pub use ast_analyze::{JsAstFact, JsAstFacts, analyze_script_ast};
+
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -413,6 +416,16 @@ fn install_engine<'js>(
     )
     .map_err(&je)?;
     engine.set("on", on_fn).map_err(&je)?;
+    let flow_obj = Object::new(ctx.clone()).map_err(&je)?;
+    let stage_fn = Function::new(
+        ctx.clone(),
+        |_c: Ctx<'js>, _stage_id: String, cb: rquickjs::Function<'js>| {
+            cb.call::<(), JsValue<'js>>(())
+        },
+    )
+    .map_err(&je)?;
+    flow_obj.set("stage", stage_fn).map_err(&je)?;
+    engine.set("flow", flow_obj).map_err(&je)?;
     let log_obj = Object::new(ctx.clone()).map_err(&je)?;
     engine.set("log", log_obj.clone()).map_err(&je)?;
     for level_name in ["trace", "debug", "info", "warn", "error"] {

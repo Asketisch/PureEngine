@@ -11,7 +11,7 @@
 项目描述        README.md（定位、特性、快速开始、导航）
   └ 总体规划    docs/roadmap.md（本文件：愿景/原则/范围/里程碑/路线/待决）
     └ 决策      docs/adr/（ADR-0001…，结论层）
-      └ 取舍    docs/tradeoffs.md（T-01…T-38，事实层：理由/代价/推翻信号）
+      └ 取舍    docs/tradeoffs.md（T-01…T-43，事实层：理由/代价/推翻信号）
         └ 设计  docs/architecture.md + docs/technical/module-design.md
           └ 契约 docs/capabilities.md + docs/technical/capability-spec.md
                   + docs/reflect-json.md + docs/technical/protocols.md
@@ -64,7 +64,7 @@ PureEngine 的目标只有一个：**让一个 Agent（或只想用命令行的�
 | 不重复造轮子 | 渲染/ECS/资产/窗口用现成 | T-01、architecture.md §10 |
 | 单一事实来源 | 文档、类型声明、MCP 工具同源生成 | T-34、本规划链路 |
 
-新旧取舍的理由、代价与推翻信号见 [tradeoffs.md](tradeoffs.md)（T-01…T-38）；如何挑战与推翻见 [evolution.md](evolution.md)。
+新旧取舍的理由、代价与推翻信号见 [tradeoffs.md](tradeoffs.md)（T-01…T-43）；如何挑战与推翻见 [evolution.md](evolution.md)。大规模 A/B 实验子系统（部分实现 [V0 非GPU]）见 [ADR-0008](adr/0008-scalable-ab-experiment-architecture.md) 与 [experiments.md](experiments.md)。
 
 ## 4. 架构总览（指针版）
 

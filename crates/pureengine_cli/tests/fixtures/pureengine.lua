@@ -32,6 +32,14 @@
 ---@field stop fun(params?: table): table -- Stop a sound and remove its player
 ---@class PureEnginecollision
 ---@field overlap_2d fun(params?: table): table -- Find overlapping 2D collider rectangles
+---@class PureEngineexperiment
+---@field assignment fun(params?: table): table -- Return the current frozen experiment assignment snapshot and attached scopes
+---@field attach_feature fun(params?: table): table -- Attach an experiment feature scope at a stable boundary
+---@field detach_feature fun(params?: table): table -- Detach an experiment feature scope and reclaim ScopeOwned entities/assets/VMs
+---@field exposures fun(params?: table): table -- Return idempotent exposure events recorded during this session
+---@field override fun(params?: table): table -- Override a layer assignment in debug or headless sessions
+---@field param fun(params?: table): table -- Read a frozen experiment parameter and idempotently record exposure
+---@field trace fun(params?: table): table -- Control or dump the on-demand CausalTraceCollector
 ---@class PureEngineinput
 ---@field key fun(params?: table): table -- Press or release a key
 ---@field key_codes fun(params?: table): table -- List the key codes `input.key` accepts

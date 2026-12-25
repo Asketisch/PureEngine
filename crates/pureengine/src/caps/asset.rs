@@ -134,10 +134,20 @@ fn register_asset<A: Asset>(
         handle.into(),
         bytes,
     );
-    if let crate::ctx::Origin::Script { script, .. } = ctx.session().origin.clone() {
+    let origin = ctx.session().origin.clone();
+    let owner = ctx
+        .session()
+        .experiments
+        .exp_id_for_origin(&origin)
+        .map(|id| crate::experiments::ScopeId::Experiment(id).owner_key())
+        .or(match origin {
+            crate::ctx::Origin::Script { script, .. } => Some(script),
+            _ => None,
+        });
+    if let Some(owner) = owner {
         ctx.world()
             .resource_mut::<RuntimeAssets>()
-            .set_owner(&key, script);
+            .set_owner(&key, owner);
     }
     Ok(key)
 }

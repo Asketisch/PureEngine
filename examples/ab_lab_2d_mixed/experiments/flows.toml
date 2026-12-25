@@ -1,0 +1,13 @@
+schema_version = 1
+
+[[flows]]
+id = "flow.combat_kill_reward"
+description = "Enemy defeat -> crit evaluation -> optional side quest -> completion notification"
+entries = ["event:combat:enemy_killed"]
+terminals = ["event:slot.match.side_quest:completed"]
+
+[flows.complexity_budget]
+max_active_layers = 4
+max_structural_slots = 2
+max_event_hops = 4
+max_indirect_cross_layer_edges = 0

@@ -60,6 +60,13 @@ object per line on stdin/stdout), or through the `pure` CLI.
 - `audio.set_volume` — Set the volume of a playing sound (script permission: audio.write)
 - `audio.stop` — Stop a sound and remove its player (script permission: audio.write)
 - `collision.overlap_2d` — Find overlapping 2D collider rectangles
+- `experiment.assignment` — Return the current frozen experiment assignment snapshot and attached scopes
+- `experiment.attach_feature` — Attach an experiment feature scope at a stable boundary
+- `experiment.detach_feature` — Detach an experiment feature scope and reclaim ScopeOwned entities/assets/VMs
+- `experiment.exposures` — Return idempotent exposure events recorded during this session
+- `experiment.override` — Override a layer assignment in debug or headless sessions
+- `experiment.param` — Read a frozen experiment parameter and idempotently record exposure
+- `experiment.trace` — Control or dump the on-demand CausalTraceCollector
 - `input.key` — Press or release a key (script permission: input.inject)
 - `input.key_codes` — List the key codes `input.key` accepts
 - `input.mouse_button` — Press or release a mouse button (script permission: input.inject)

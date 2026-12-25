@@ -11,6 +11,7 @@
 | [0005](0005-agent-verification.md) | 统一七阶段受控管线、会话修订与异步闭环 | 已接受（方向；细节待第零阶段原型确认，待代码对齐；确定性的操作定义待决策，见文末复议记录） |
 | [0006](0006-security-boundaries-and-extension-layers.md) | 安全权限边界、资源配额与 M6 能力三层扩展 | 已接受（设计定稿，待代码对齐；§1 权限矩阵已由 ADR-0007 修订） |
 | [0007](0007-trust-boundaries-and-script-authorization.md) | 信任边界、默认拒绝与按脚本授权 | 已接受（设计定稿 2026-12-16，L2，待代码对齐；B′ 归属授权条款与项目授权确认待决策，见文末复议记录） |
+| [0008](0008-scalable-ab-experiment-architecture.md) | 超大规模 A/B 实验架构（非 AOP、全链路解析与独立冷归档） | 部分实现 [V0 非GPU]（2026-12-24，L3；Phase 1–4 核心代码与测试已落，见 [experiments.md](../experiments.md) 与 [status.md](../status.md)） |
 
 ## 编写规范
 

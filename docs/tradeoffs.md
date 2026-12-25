@@ -68,6 +68,11 @@
 | T-36 | 六标签权限矩阵 + 控制面独占 `script.*` | 现行代码基线已验证；六标签矩阵仅设计/规划 [目标态→followup 第一阶段] | 消除 `script` 死权限与 `fs.read` 僵尸标签，覆盖时间/资源/输入风险 | 授权配置较原默认放行略增 | 安全需求要求细粒度到字段/主机策略 |
 | T-37 | 统一路径域边界 `path_guard`（禁覆写配置/脚本） | 现行代码基线已验证；`path_guard` 仅设计/规划 [目标态→followup 第一阶段] | 切断 `fs.write → 热重载` 提权链，防符号链接逃逸 | 绝对路径场景需复制进工作区 | 受信任本地工作流要求任意路径 |
 | T-38 | 统一日志环复制 | 已验证 | Agent 能以 JSON 读日志而非抓终端 | 内存上限 2000、字段有限 | 需要持久日志/检索系统 |
+| T-39 | 非 AOP 三级显式扩展（Param / Slot / RIBs Scope） | 已验证 [V0 非GPU]（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 依赖单向可证、支持静态影响面与 `ScopeOwned` 零泄漏回收 | 主干须显式声明槽位与 `feature.toml` | 声明成本持续大于收益且宏/生成无法缓解 |
+| T-40 | Google 正交分层分流 + 游戏 `FreezeScope` | 已验证 [V0 非GPU]（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 有限流量并发大量实验、避免局内状态撕裂与曝光稀释 | 需维护 `catalog.toml` 层归属与存档降级策略 | 大多数实验均为高耦合联动改写导致层频繁撞车 |
+| T-41 | 覆盖 Rust ECS 系统的独立子 crate + Cargo feature 裁剪 | 部分实现 [V0 非GPU]（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 编译依赖图天然禁反向引用、未入选实验零编入产物 | 活跃 Rust 实验 crate 过多会抬升编译开销 | 活跃 Rust 实验数超百导致构建耗时失控 |
+| T-42 | 全链路业务解析超图 + 静动校核门禁（`pure exp flow`） | 部分实现 [V0 非GPU]（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 抑制 AB 带来的认知爆炸、间接串扰与事件死循环（覆盖 CLI/Mermaid/MCP/离线 HTML） | 禁用动态拼串事件名、需维护 `flows.toml` 与多语言抽取器（Lua 为词法扫描） | 间接串扰误报率过高或 AST 维护成本失控 |
+| T-43 | 独立 Archive Git 仓 + CAS + Tombstone 冷归档 + v1 本地交付 | 部分实现 [V0 非GPU]（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 物理移除废弃实验保持主仓精瘦、永久防复用、契约感知复活且严守 v1 无 `net` 边界 | 本地/`file://` 驱动已验证，云 `s3://` 与 Tier 1 AST 重写未实现 | 单一归档仓过重（需按年分片）或远程热更成硬刚需 |
 
 ---
 
@@ -1088,6 +1093,117 @@
 - 子串过滤在大日志量下线性扫描。
 
 **演进信号**：需要跨运行检索/告警时接专用日志系统，环形缓冲退为近窗视图。
+
+---
+
+# G. 大规模 A/B 实验与全链路治理
+
+## T-39 非 AOP 三级显式扩展（Param / Slot / RIBs Scope）
+
+**问题**：超大量 A/B 实验若使用 AOP 隐式织入，主干代码无法感知挂载了哪些切面，多个环绕拦截器顺序敏感且难以清理下线。
+
+**当前选择**：仅设计/规划（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)）。彻底拒绝 AOP，采用三级显式扩展（Tier 1 强类型参数 / Tier 2 1-of-N 策略槽位或显式多阶段管线 / Tier 3 RIBs 业务范围节点与 `ScopeOwned` 回收），保持依赖单向（主干不引实验、实验不互引）。
+
+**为什么**：把影响范围从运行期隐式切面变为编译/检查期显式拓扑与运行时 `FeatureAccessScope` 白名单拦截。
+
+**好处**
+
+- 影响范围可静态证明，运行时越界直接 `PERMISSION_DENIED{reason:"scope_violation"}`；
+- `Detach` 即按 `ScopeOwned` 回收实体、`runtime:` 资产、事件订阅与 VM，零残留；
+- 物理移除实验目录对主干零破坏。
+
+**弊端与代价**
+
+- 须前置设计主干 Slot 契约与维护 `feature.toml` 声明；
+- 跨实验协同不能靠隐式拦截，需显式建模多阶段管线。
+
+**备选对比**：AOP 切面/拦截器（短期编写快，但实验规模过百后影响面、顺序冲突与清理彻底失控——明确否决）。
+
+**适用边界**：需同时维护大量并发实验且存在持续新增/下线/归档周期的游戏项目。
+
+**演进/推翻信号**：超过 20% 实验在 PR 阶段因声明繁琐频繁返工且宏/脚手架无法缓解 → 评估由宏或编译器辅助反推清单。
+
+**状态**：仅设计/规划 `[目标态→ADR-0008]`。
+
+## T-40 Google 正交分层分流 + 游戏 `FreezeScope`
+
+**问题**：单一全局互斥流量池无法支持数百上千并发实验；而游戏具有跨帧模拟、单局状态与持久化存档，直接套用 Web 无状态实验会导致局内撕裂与坏档。
+
+**当前选择**：仅设计/规划（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)）。采用 Google `Domain → Layer → Parameter/Slot → LaunchLayer` 正交分层（每层独立 salt 确定性哈希，单 Parameter/Slot 同域唯一归属），叠加 `boot | session | match | save_slot` 四档快照冻结、存档 `ephemeral | explicit_downgrade` 协议与 Phase 6 显式幂等曝光账本。
+
+**为什么**：流量容量随正交层数线性扩展；`FreezeScope` 保护局内与存档一致性；显式触发曝光防止未触达路径稀释统计。
+
+**好处**：有限流量高并发；跨运行确定性分桶；下线持久化实验不坏老档。
+
+**弊端与代价**：需维护 `catalog.toml` 层归属与存档降级函数；极高耦合的跨系统联动实验仍需切入 `NonOverlappingDomain` 独占流量。
+
+**备选对比**：扁平全局互斥分桶（流量上限低——否决）；运行中随时热切参数（破坏单局公平与确定性——否决）。
+
+**适用边界**：拥有多正交业务域（数值、UI、玩法、关卡等）的中大型游戏。
+
+**演进/推翻信号**：多数实验均需跨多个 Layer 协同改写导致层划分频繁失效 → 重新聚类 Layer 边界或提升 `NonOverlappingDomain` 策略。
+
+**状态**：仅设计/规划 `[目标态→ADR-0008]`。
+
+## T-41 覆盖 Rust ECS 系统的独立子 crate + Cargo feature 裁剪
+
+**问题**：仅隔离 Lua/JS/TS 脚本无法覆盖性能敏感的 Rust 原生玩法/AI/物理系统实验，也无法在构建期把未入选的原生实验代码从产物中裁剪。
+
+**当前选择**：仅设计/规划（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)）。含原生 Rust 的实验置于 `experiments/active/<id>/rs/` 作为独立子 crate，由装配层以 optional dependency + Cargo feature 汇聚，系统仅登记至 Phase 4/5 受控调度并受 `.run_if(experiment_active(...))` 守卫。
+
+**为什么**：Cargo 依赖图在编译期天然禁止主干反向依赖实验与循环依赖，且构建期关闭 feature 即可实现零代码链接膨胀。
+
+**好处**：原语级单向边界硬保障；兼容 ADR-0005 单步确定性；未入选实验零运行时与包体开销。
+
+**弊端与代价**：活跃 Rust 实验 crate 数量极大时增加 `cargo check`/链接耗时；需引入 `syn` 扫描签名校核 `feature.toml`。
+
+**备选对比**：主干内用 `if cfg!` 堆叠实验代码（耦合主干、极难整块归档——否决）；动态库 `.so/.dll` 热加载（跨平台 ABI/安全性/确定性风险极高——否决）。
+
+**适用边界**：同时包含脚本实验与原生 Rust 系统实验的 PureEngine 游戏项目。
+
+**演进/推翻信号**：活跃 Rust 实验子 crate 超过百个且 CI 构建耗时突破团队阈值 → 按 Domain 合并编译单元或迁移非热点实验至脚本层。
+
+**状态**：仅设计/规划 `[目标态→ADR-0008]`。
+
+## T-42 全链路业务解析超图 + 静动校核门禁（`pure exp flow`）
+
+**问题**：即使去除 AOP，一条核心业务流叠加多个正交 Layer、Slot、Rust 系统、脚本与事件通道后，开发者与 AI Agent 仍难以还原端到端链路，也难以发现跨层间接串扰与事件环路。
+
+**当前选择**：仅设计/规划（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)）。强制 `flows.toml` 显式入口/预算、注册事件并禁止动态拼串事件名；在 `pure_spec` 建立 `BusinessFlowGraph` 超图 IR，结合 `oxc` / `syn` / Lua AST 与无头 `CausalTraceCollector` 提供 `trace / slice / diff / impact / audit / record / view` 全链路能力，覆盖 CLI 树、Mermaid、MCP 紧凑切片与单文件离线 HTML 浏览器。间接串扰与复杂度超预算默认为 `Error`（支持带 `owner + reason + expires_at` 的有时限豁免）。
+
+**为什么**：为可解析性而设计（Analyzable by Construction）把“人肉搜全仓猜因果”变成确定性的静态图分析 + 玩家条件切片 + 静动漂移检测。
+
+**好处**：单玩家排障与 PR Review 只需看折叠后的切片/Diff；提前拦截跨层间接串扰与事件死循环；Agent 可通过 MCP 获得低 Token 精准链路上下文。
+
+**弊端与代价**：禁用动态拼串事件名；需维护多语言 AST 抽取器（新增 `syn` 与 Lua parser 依赖）及 `flows.toml` 复杂度预算。
+
+**备选对比**：纯运行时日志事后拼接（无法在合入前拦截环路/串扰/超预算——否决）；仅做依赖图不含玩家切片与静动校核（面对数百并发分支仍不可读——否决）。
+
+**适用边界**：并发实验导致单条核心业务流涉及多模块/多团队协作的场景。
+
+**演进/推翻信号**：间接串扰误报率过高引发大量豁免 → 细化字段级读写敏感度与只读广播豁免规则；AST 抽取器维护成本失控 → 优先收敛到宏/代码生成统一产图。
+
+**状态**：仅设计/规划 `[目标态→ADR-0008]`。
+
+## T-43 独立 Archive Git 仓 + CAS + Tombstone 冷归档与 v1 本地交付
+
+**问题**：废弃或未生效实验留在主仓（或同仓历史分支）会持续胀大工作树与 `.git` 对象库，并可能因复用旧 ID 引发类似 Knight Capital 的事故；同时 v1 明确不支持不可信网络热更执行。
+
+**当前选择**：仅设计/规划（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)）。未生效/下线实验按线上发布态决议打包迁移至**独立只读 Archive Git 仓**（`archive/<year>/<exp_id>` 附注标签，含源码、`flow_snapshot.json`、`contract_fingerprint.json`、`postmortem.md`），独占大资产迁入 **CAS 对象存储**，主仓仅保留单行不可变 `tombstones.toml` 防复用锁并执行物理删除与 AST 清理；复活时强制分配新 ID 并输出契约与链路双重漂移 Diff。客户端交付在 v1 冻结为**构建期裁剪 + 本地 Bundle 挂载**，在 `pure_spec` 预留 `BundleLoader` 签名包接口。
+
+**为什么**：彻底斩断历史实验对主仓的体积与认知污染，同时保留完整可追溯/可按需复活的冷归档，并严守 v1 无 `net` 权限安全边界。
+
+**好处**：主仓体积与审查面保持稳态；杜绝旧 ID 静默复活；归档即附带契约与链路快照，复活可精准评估适配成本。
+
+**弊端与代价**：需运维独立 Archive Git 仓与 CAS 存储（单机/测试可用 `file://` 本地裸仓与目录同构运行）；v1 不支持线上不发版远程热下发新实验脚本。
+
+**备选对比**：主仓 `enabled = false` 长期保留（持续污染代码与评审——否决）；同仓 Orphan 归档分支（含大资产时 `.git` 历史仍持续膨胀——否决）；v1 即上远程动态代码热更（违反 ADR-0006/0007 与 roadmap §2 安全边界——否决）。
+
+**适用边界**：实验迭代快、含大体积美术/场景资产、需要长期保留可审计冷归档的游戏项目。
+
+**演进/推翻信号**：独立 Archive Git 仓自身体量过重 → 按年份分片（如 `archive-2026`）；未来业务强需求线上免发版热更脚本 → 基于 `BundleLoader` 另立网络传输、签名与进程级隔离新 ADR。
+
+**状态**：仅设计/规划 `[目标态→ADR-0008]`。
 
 ---
 

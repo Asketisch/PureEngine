@@ -83,8 +83,9 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 | `pure test` | 执行项目测试脚本或内置测试入口 | 运行 |
 | `pure call <capability> [--params JSON]` | 一次性调用能力并打印结果 | 运行 |
 | `pure eval <code> [--language lua\|js\|ts]` | 求值脚本片段 | 运行 |
-| `pure types [--out FILE]` | 生成 TS 声明和 Lua 注解 | 代码生成 |
-| `pure mcp` | 启动 MCP Server | stdio 服务 |
+| `pure types [--out FILE]` | 生成 TS 声明和 Lua 注解（含实验目录时额外生成 `experiments.d.ts`） | 代码生成 |
+| `pure exp <new\|check\|flow\|verify\|promote\|archive\|revive>` | 大规模 A/B 实验脚手架、静态/AST 校验、全链路解析（含离线 HTML）、Pairwise 校验与独立仓冷归档（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 项目控制面 |
+| `pure mcp` | 启动 MCP Server（含只读 `exp_flow_slice`/`diff`/`impact`） | stdio 服务 |
 
 各命令均已注册，验证范围见 [status.md](status.md) 现行表；参数来源与输出模式的明细见第 8 节。
 

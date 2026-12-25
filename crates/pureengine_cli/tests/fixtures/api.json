@@ -1686,6 +1686,592 @@
       "stability": "stable"
     },
     {
+      "name": "experiment.assignment",
+      "group": "experiment",
+      "summary": "Return the current frozen experiment assignment snapshot and attached scopes",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EmptyParams",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AssignmentResult",
+        "type": "object",
+        "properties": {
+          "diversion_id": {
+            "type": "string"
+          },
+          "snapshot_hash": {
+            "type": "string"
+          },
+          "overridden": {
+            "type": "boolean"
+          },
+          "active_layers": true,
+          "attached_scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/AttachedFeatureScope"
+            }
+          }
+        },
+        "required": [
+          "diversion_id",
+          "snapshot_hash",
+          "overridden",
+          "active_layers",
+          "attached_scopes"
+        ],
+        "$defs": {
+          "AttachedFeatureScope": {
+            "type": "object",
+            "properties": {
+              "exp_id": {
+                "type": "string"
+              },
+              "variant_id": {
+                "type": "string"
+              },
+              "layer_id": {
+                "type": "string"
+              },
+              "slot": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "script_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "attached_at_rev": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "exp_id",
+              "variant_id",
+              "layer_id",
+              "script_ids",
+              "attached_at_rev"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "experiment.attach_feature",
+      "group": "experiment",
+      "summary": "Attach an experiment feature scope at a stable boundary",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AttachParams",
+        "type": "object",
+        "properties": {
+          "exp_id": {
+            "type": "string"
+          },
+          "variant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "script_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "exp_id"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AttachedFeatureScope",
+        "type": "object",
+        "properties": {
+          "exp_id": {
+            "type": "string"
+          },
+          "variant_id": {
+            "type": "string"
+          },
+          "layer_id": {
+            "type": "string"
+          },
+          "slot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "script_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "attached_at_rev": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "exp_id",
+          "variant_id",
+          "layer_id",
+          "script_ids",
+          "attached_at_rev"
+        ]
+      },
+      "examples": [
+        {
+          "title": "attach scope",
+          "params": {
+            "exp_id": "exp_demo"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
+      "name": "experiment.detach_feature",
+      "group": "experiment",
+      "summary": "Detach an experiment feature scope and reclaim ScopeOwned entities/assets/VMs",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DetachParams",
+        "type": "object",
+        "properties": {
+          "exp_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "exp_id"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "DetachResult",
+        "type": "object",
+        "properties": {
+          "exp_id": {
+            "type": "string"
+          },
+          "despawned_entities": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "freed_assets": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "unloaded_scripts": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "exp_id",
+          "despawned_entities",
+          "freed_assets",
+          "unloaded_scripts"
+        ]
+      },
+      "examples": [
+        {
+          "title": "detach scope",
+          "params": {
+            "exp_id": "exp_demo"
+          }
+        }
+      ],
+      "danger": "destructive",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
+      "name": "experiment.exposures",
+      "group": "experiment",
+      "summary": "Return idempotent exposure events recorded during this session",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "EmptyParams",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ExposuresResult",
+        "type": "object",
+        "properties": {
+          "exposures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ExposureEvent"
+            }
+          }
+        },
+        "required": [
+          "exposures"
+        ],
+        "$defs": {
+          "ExposureEvent": {
+            "description": "Idempotent exposure record emitted when a parameter or feature scope is actually triggered.",
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string"
+              },
+              "sim_step": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "world_rev": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "exp_id": {
+                "type": "string"
+              },
+              "variant_id": {
+                "type": "string"
+              },
+              "layer_id": {
+                "type": "string"
+              },
+              "trigger": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "session_id",
+              "sim_step",
+              "world_rev",
+              "exp_id",
+              "variant_id",
+              "layer_id",
+              "trigger"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "experiment.override",
+      "group": "experiment",
+      "summary": "Override a layer assignment in debug or headless sessions",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "OverrideParams",
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "string"
+          },
+          "exp_id": {
+            "type": "string"
+          },
+          "variant_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "layer",
+          "exp_id",
+          "variant_id"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AssignmentResult",
+        "type": "object",
+        "properties": {
+          "diversion_id": {
+            "type": "string"
+          },
+          "snapshot_hash": {
+            "type": "string"
+          },
+          "overridden": {
+            "type": "boolean"
+          },
+          "active_layers": true,
+          "attached_scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/AttachedFeatureScope"
+            }
+          }
+        },
+        "required": [
+          "diversion_id",
+          "snapshot_hash",
+          "overridden",
+          "active_layers",
+          "attached_scopes"
+        ],
+        "$defs": {
+          "AttachedFeatureScope": {
+            "type": "object",
+            "properties": {
+              "exp_id": {
+                "type": "string"
+              },
+              "variant_id": {
+                "type": "string"
+              },
+              "layer_id": {
+                "type": "string"
+              },
+              "slot": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "script_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "attached_at_rev": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "exp_id",
+              "variant_id",
+              "layer_id",
+              "script_ids",
+              "attached_at_rev"
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "force treatment",
+          "params": {
+            "layer": "layer.combat_core",
+            "exp_id": "exp_demo",
+            "variant_id": "treatment"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
+      "name": "experiment.param",
+      "group": "experiment",
+      "summary": "Read a frozen experiment parameter and idempotently record exposure",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ParamParams",
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ParamResult",
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": true,
+          "layer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exp_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "variant_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ]
+      },
+      "examples": [
+        {
+          "title": "read crit multiplier",
+          "params": {
+            "key": "combat.crit_multiplier"
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "experiment.trace",
+      "group": "experiment",
+      "summary": "Control or dump the on-demand CausalTraceCollector",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "TraceParams",
+        "type": "object",
+        "properties": {
+          "action": {
+            "description": "`\"start\"`, `\"stop\"`, `\"dump\"`, `\"clear\"`, or `\"status\"`.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "action"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "TraceResult",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/CausalTraceEvent"
+            }
+          }
+        },
+        "required": [
+          "enabled",
+          "count"
+        ],
+        "$defs": {
+          "CausalTraceEvent": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string"
+              },
+              "sim_step": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "world_rev": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "scope_id": {
+                "type": "string"
+              },
+              "action": {
+                "$ref": "#/$defs/TraceAction"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "session_id",
+              "sim_step",
+              "world_rev",
+              "scope_id",
+              "action",
+              "target"
+            ]
+          },
+          "TraceAction": {
+            "type": "string",
+            "enum": [
+              "scope_attach",
+              "scope_detach",
+              "slot_dispatch",
+              "param_exposure",
+              "event_emit",
+              "event_deliver",
+              "component_read",
+              "component_write",
+              "resource_read",
+              "resource_write"
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "start trace",
+          "params": {
+            "action": "start"
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "control_plane_only": true
+    },
+    {
       "name": "input.key",
       "group": "input",
       "summary": "Press or release a key",
@@ -6150,6 +6736,15 @@
     ],
     "collision": [
       "collision.overlap_2d"
+    ],
+    "experiment": [
+      "experiment.assignment",
+      "experiment.attach_feature",
+      "experiment.detach_feature",
+      "experiment.exposures",
+      "experiment.override",
+      "experiment.param",
+      "experiment.trace"
     ],
     "input": [
       "input.key",

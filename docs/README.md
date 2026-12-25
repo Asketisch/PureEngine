@@ -11,6 +11,10 @@
 5. `project.toml` 六标签权限、输出路径域防提权黑名单、`[limits]` 会话配额与 M6 三层扩展规范（[ADR-0006](adr/0006-security-boundaries-and-extension-layers.md)）；
 6. 信任边界、默认拒绝与按脚本授权（[ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md)；其中 B′ 归属授权条款与项目授权确认待决策，见该文档的复议记录）。
 
+另有扩展子系统方向提案（**仅设计/规划**，未编码，遵循「先文档后执行」）：
+
+7. 超大规模 A/B 实验架构（非 AOP、覆盖 Rust ECS 系统与脚本、全链路业务解析、独立 Archive Git 仓冷归档，见 [ADR-0008](adr/0008-scalable-ab-experiment-architecture.md) 与 [experiments.md](experiments.md)）。
+
 ## 文档索引
 
 | 文档 | 内容 | 主要读者 |
@@ -28,10 +32,11 @@
 | [technical/capability-spec.md](technical/capability-spec.md) | 已注册 Capability 与规划扩充能力的逐项规格（数量以 `pure caps` 输出为准） | 实现者、Agent 集成者 |
 | [technical/protocols.md](technical/protocols.md) | JSON-RPC、Schema 文档、场景快照、错误与事件的线格式 | 工具链开发者 |
 | [technical/implementation-plan.md](technical/implementation-plan.md) | 2026-12-15 历史恢复计划与已关闭不一致清单（D-01…D-10） | 实现者、评审者 |
-| [tradeoffs.md](tradeoffs.md) | 38 项关键设计的取舍台账：为什么这样选、好处、弊端、备选对比、适用边界、推翻信号 | 所有贡献者、评审者 |
+| [experiments.md](experiments.md) | 大规模 A/B 实验架构：正交分层、非 AOP 显式隔离（含 Rust ECS 系统）、全链路业务解析与独立冷归档（仅设计/规划） | 引擎与玩法架构师、工具链开发者 |
+| [tradeoffs.md](tradeoffs.md) | 43 项关键设计的取舍台账：为什么这样选、好处、弊端、备选对比、适用边界、推翻信号 | 所有贡献者、评审者 |
 | [evolution.md](evolution.md) | 如何讨论、实验、修订和推翻既有设计；变更分级与复审触发器 | 所有贡献者 |
 | [architecture-review-followup.md](architecture-review-followup.md) | 2026-12-16 架构自省后的代码对齐路线图（第零阶段原型加第一至第四阶段）与验收门槛 | 评审者、实现者 |
-| [adr/](adr/README.md) | 关键架构决策记录（ADR-0001…0007） | 评审者、长期维护者 |
+| [adr/](adr/README.md) | 关键架构决策记录（ADR-0001…0008） | 评审者、长期维护者 |
 
 受控模拟、统一七阶段帧管线与异步闭环已定为方向（[ADR-0005](adr/0005-agent-verification.md)，条款细节待第零阶段原型确认），安全边界与 M6 扩展规范已定稿于 [ADR-0006](adr/0006-security-boundaries-and-extension-layers.md)；当前仓库代码实况与未对齐差距仍以 [status.md](status.md) 为准。
 

@@ -220,19 +220,33 @@ pub fn collect_modules(root: &Path, entry_id: &str, source: &str) -> BTreeMap<St
 
 /// Mark `entity` as owned by the script currently calling (refcounted by script id).
 pub fn mark_owner(ctx: &mut EngineCtx, entity: bevy::ecs::entity::Entity) {
-    let Some(script) = (match ctx.session().origin.clone() {
-        crate::ctx::Origin::Script { script, .. } => Some(script),
+    let origin = ctx.session().origin.clone();
+    let script = match &origin {
+        crate::ctx::Origin::Script { script, .. } => Some(script.clone()),
         _ => None,
-    }) else {
-        return;
     };
+    let exp_owner = ctx
+        .session()
+        .experiments
+        .exp_id_for_origin(&origin)
+        .map(|id| crate::experiments::ScopeId::Experiment(id).owner_key());
+    if script.is_none() && exp_owner.is_none() {
+        return;
+    }
     if let Ok(mut target) = ctx.world().get_entity_mut(entity) {
         let mut owned = target
             .get::<crate::engine::ScriptOwned>()
             .cloned()
             .unwrap_or_default();
-        if !owned.0.contains(&script) {
-            owned.0.push(script);
+        if let Some(s) = script
+            && !owned.0.contains(&s)
+        {
+            owned.0.push(s);
+        }
+        if let Some(e) = exp_owner
+            && !owned.0.contains(&e)
+        {
+            owned.0.push(e);
         }
         target.insert(owned);
     }

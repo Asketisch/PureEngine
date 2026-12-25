@@ -1,0 +1,44 @@
+[feature]
+id = "exp_2026_bounty_hunt_v1"
+owner = "gameplay-team"
+created_at = "2026-12-24"
+expires_at = "2027-03-24"
+state = "active"
+tier = "feature_scope"
+is_kill_switch = false
+
+[experiment]
+domain = "overlapping_default"
+layer = "layer.match_events"
+slot = "slot.match.side_quest"
+freeze_scope = "match"
+
+[[experiment.variants]]
+id = "control"
+weight_bps = 5000
+impl = "none"
+
+[[experiment.variants]]
+id = "treatment"
+weight_bps = 5000
+impl = "scripts/main.ts"
+
+[rust]
+crate_path = "rs"
+cargo_feature = "exp_2026_bounty_hunt_v1"
+system_set = "BountyHuntSystems"
+schedule_phase = "phase4_simulation"
+
+[blast_radius]
+reads_components = ["Transform"]
+writes_components = ["BountyMark"]
+reads_resources = []
+writes_resources = []
+reads_parameters = []
+emits_events = ["slot.match.side_quest:completed"]
+subscribes_events = ["combat:enemy_killed"]
+capabilities_grants = []
+persistent_save_policy = "ephemeral"
+
+[assets]
+exclusive_root = "assets/"

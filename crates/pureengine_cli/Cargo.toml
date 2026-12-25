@@ -24,5 +24,7 @@ pureengine = { workspace = true, features = ["test-support"] }
 pureengine_lua = { workspace = true }
 pureengine_js = { workspace = true }
 clap = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
+syn = { version = "2.0.119", features = ["full", "visit"] }
 toml = { workspace = true }

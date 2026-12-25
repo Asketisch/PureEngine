@@ -23,6 +23,10 @@ use pureengine::{
     project::{Dimension, Language, LoadedProject, manifest_template},
 };
 
+mod exp_archive;
+mod exp_ast;
+mod exp_cmd;
+mod exp_flow;
 mod sim_runner;
 mod types_gen;
 
@@ -102,6 +106,11 @@ enum Command {
         #[arg(long)]
         headless: bool,
     },
+    /// Large-scale A/B experiment governance, flow analysis, and archival (ADR-0008).
+    Exp {
+        #[command(subcommand)]
+        sub: exp_cmd::ExpCommand,
+    },
 }
 
 #[derive(clap::Args)]
@@ -174,12 +183,13 @@ fn run(cli: Cli) -> i32 {
             json_mode,
         ),
         Command::Test(args) => cmd_test(cli.project.as_deref(), args, json_mode),
-        Command::Types { out } => cmd_types(out, json_mode),
+        Command::Types { out } => cmd_types(cli.project.as_deref(), out, json_mode),
         Command::Mcp {
             session: _,
             oneshot,
             headless,
         } => mcp::serve(cli.project.as_deref(), !oneshot, headless),
+        Command::Exp { sub } => exp_cmd::run(cli.project.as_deref(), sub, json_mode),
     }
 }
 
@@ -496,6 +506,26 @@ fn cmd_check(project_arg: Option<&Path>, json_mode: bool) -> i32 {
         if let Err(message) = result {
             problems.push(pureengine::project::ProjectProblem::error(name, message));
         }
+    }
+    for diag in exp_cmd::collect_check_diagnostics(&project.root, false) {
+        let mut problem = match diag.severity {
+            pure_spec::experiment::DiagnosticSeverity::Error => {
+                pureengine::project::ProjectProblem::error(
+                    format!("experiments:{}", diag.target),
+                    format!("[{}] {}", diag.rule, diag.message),
+                )
+            }
+            pure_spec::experiment::DiagnosticSeverity::Warning => {
+                pureengine::project::ProjectProblem::warning(
+                    format!("experiments:{}", diag.target),
+                    format!("[{}] {}", diag.rule, diag.message),
+                )
+            }
+        };
+        if let Some(h) = diag.hint {
+            problem.hint = Some(h);
+        }
+        problems.push(problem);
     }
     let has_error = problems.iter().any(|p| p.severity == "error");
     if json_mode {
@@ -1017,7 +1047,7 @@ fn cmd_test(project_arg: Option<&Path>, args: TestArgs, json_mode: bool) -> i32 
     if ok { 0 } else { 1 }
 }
 
-fn cmd_types(out: Option<PathBuf>, json_mode: bool) -> i32 {
+fn cmd_types(project_arg: Option<&Path>, out: Option<PathBuf>, json_mode: bool) -> i32 {
     let registry = build_registry();
     let dir = out.unwrap_or_else(|| PathBuf::from("."));
     if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -1025,7 +1055,7 @@ fn cmd_types(out: Option<PathBuf>, json_mode: bool) -> i32 {
         return 1;
     }
     let (component_docs, nested_docs) = describe_components();
-    let files: [(&str, String); 4] = [
+    let mut files: Vec<(&str, String)> = vec![
         (
             "api.json",
             serde_json::to_string_pretty(&registry.schema_document()).unwrap_or_default(),
@@ -1037,6 +1067,17 @@ fn cmd_types(out: Option<PathBuf>, json_mode: bool) -> i32 {
         ("pureengine.lua", gen_lua_annotations(&registry)),
         ("llms.txt", gen_llms(&registry)),
     ];
+    let project_root = project_arg
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    if project_root
+        .join("experiments")
+        .join("catalog.toml")
+        .is_file()
+        && let Ok((catalog, _, _, _)) = exp_cmd::load_exp_workspace(&project_root)
+    {
+        files.push(("experiments.d.ts", types_gen::gen_experiments_dts(&catalog)));
+    }
     for (name, content) in &files {
         if let Err(e) = std::fs::write(dir.join(name), content) {
             eprintln!("cannot write {name}: {e}");
@@ -1103,6 +1144,42 @@ mod mcp {
         ] {
             tools.push(tool_meta(&registry, desc, cap));
         }
+        tools.push(json!({
+            "name": "exp_flow_slice",
+            "description": "Return a compact business flow slice projected for a single player (ADR-0008)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from": { "type": "string" },
+                    "player": { "type": "string" }
+                },
+                "required": ["from", "player"]
+            }
+        }));
+        tools.push(json!({
+            "name": "exp_flow_diff",
+            "description": "Diff two business flow slices between player/variant assignments (ADR-0008)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from": { "type": "string" },
+                    "a": { "type": "string" },
+                    "b": { "type": "string" }
+                },
+                "required": ["from", "a", "b"]
+            }
+        }));
+        tools.push(json!({
+            "name": "exp_flow_impact",
+            "description": "Compute upstream/downstream impact closure for a component, event, or node (ADR-0008)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string" }
+                },
+                "required": ["target"]
+            }
+        }));
         let mut stdout = std::io::stdout();
         let (line_tx, line_rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -1235,6 +1312,9 @@ mod mcp {
             "screenshot" => ("app.screenshot", arguments),
             "query" => ("world.query", arguments),
             "eval" => ("script.eval", arguments),
+            "exp_flow_slice" | "exp_flow_diff" | "exp_flow_impact" => {
+                return crate::exp_flow::handle_mcp_tool(name, &arguments, project_arg);
+            }
             other => {
                 return json!({"content": [{"type": "text", "text": format!("unknown tool `{other}`")}], "isError": true});
             }

@@ -490,6 +490,12 @@ fn install_engine(
         })
         .map_err(lua_err)?;
     pure.set("on", on_fn).map_err(lua_err)?;
+    let flow_table = lua.create_table().map_err(lua_err)?;
+    let stage_fn = lua
+        .create_function(|_, (_stage_id, cb): (String, mlua::Function)| cb.call::<LuaValue>(()))
+        .map_err(lua_err)?;
+    flow_table.set("stage", stage_fn).map_err(lua_err)?;
+    pure.set("flow", flow_table).map_err(lua_err)?;
     // engine.log.{trace,debug,info,warn,error} — a sub-table (group proxies below would
     // otherwise overwrite it with log.* capabilities, which is also fine: both are merged).
     let log_table = lua.create_table().map_err(lua_err)?;

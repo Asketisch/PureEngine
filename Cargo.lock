@@ -5509,7 +5509,9 @@ dependencies = [
  "pureengine",
  "pureengine_js",
  "pureengine_lua",
+ "serde",
  "serde_json",
+ "syn 2.0.119",
  "toml 0.9.12+spec-1.1.0",
 ]
 
@@ -5518,6 +5520,7 @@ name = "pureengine_js"
 version = "0.1.0"
 dependencies = [
  "oxc_allocator",
+ "oxc_ast",
  "oxc_codegen",
  "oxc_parser",
  "oxc_semantic",

@@ -122,6 +122,18 @@ fn spawn(ctx: &mut EngineCtx, params: SpawnParams) -> Result<EntityRow> {
             prepared.push((*entry, value));
         }
     }
+    let origin = ctx.session().origin.clone();
+    let (session_id, sim_step, world_rev) = {
+        let s = ctx.session();
+        (s.session_id.clone(), s.sim_step, s.world_rev)
+    };
+    let scope_exp = ctx.session().experiments.exp_id_for_origin(&origin);
+    for (raw, class) in &plan {
+        let canonical = components::canonical(class, raw);
+        ctx.session()
+            .experiments
+            .check_component_write(&origin, &canonical)?;
+    }
     let entity = ctx.world().spawn(()).id();
     components::write_all(ctx.world(), &types, entity, &prepared)?;
     let scripts = plan
@@ -130,6 +142,19 @@ fn spawn(ctx: &mut EngineCtx, params: SpawnParams) -> Result<EntityRow> {
         .map(|(name, _class)| (*name, &params.components[*name]));
     components::write_scripts(ctx.world(), entity, scripts)?;
     crate::script::mark_owner(ctx, entity);
+    if let Some(exp_id) = scope_exp.as_deref() {
+        for (raw, class) in &plan {
+            let canonical = components::canonical(class, raw);
+            ctx.session().experiments.record_trace(
+                &session_id,
+                sim_step,
+                world_rev,
+                exp_id,
+                pure_spec::flow_graph::TraceAction::ComponentWrite,
+                &canonical,
+            );
+        }
+    }
     {
         let mut target = ctx.world().get_entity_mut(entity).expect("just spawned");
         if let Some(name) = params.name.filter(|n| !n.is_empty()) {
@@ -405,15 +430,43 @@ pub struct EntityData {
 }
 
 fn get(ctx: &mut EngineCtx, params: GetParams) -> Result<EntityData> {
+    let origin = ctx.session().origin.clone();
+    let (session_id, sim_step, world_rev) = {
+        let s = ctx.session();
+        (s.session_id.clone(), s.sim_step, s.world_rev)
+    };
+    let scope_exp = ctx.session().experiments.exp_id_for_origin(&origin);
     let entity = params.entity.resolve(ctx.world())?;
     let types = types(ctx.world());
-    let world: &World = ctx.world();
-    let names = if params.components.is_empty() {
-        components::names_of(world, &types, entity, params.all)
-    } else {
-        params.components
+    let names = {
+        let world: &World = ctx.world();
+        if params.components.is_empty() {
+            components::names_of(world, &types, entity, params.all)
+        } else {
+            params.components
+        }
     };
-    let (components, missing) = components::read_named(world, &types, entity, &names)?;
+    for name in &names {
+        ctx.session()
+            .experiments
+            .check_component_read(&origin, name)?;
+    }
+    let (components, missing) = {
+        let world: &World = ctx.world();
+        components::read_named(world, &types, entity, &names)?
+    };
+    if let Some(exp_id) = scope_exp.as_deref() {
+        for name in &names {
+            ctx.session().experiments.record_trace(
+                &session_id,
+                sim_step,
+                world_rev,
+                exp_id,
+                pure_spec::flow_graph::TraceAction::ComponentRead,
+                name,
+            );
+        }
+    }
     Ok(EntityData {
         entity: entity_id::encode(entity),
         components,
@@ -437,9 +490,21 @@ pub struct Changed {
 }
 
 fn set(ctx: &mut EngineCtx, params: SetParams) -> Result<Changed> {
+    let origin = ctx.session().origin.clone();
+    let (session_id, sim_step, world_rev) = {
+        let s = ctx.session();
+        (s.session_id.clone(), s.sim_step, s.world_rev)
+    };
+    let scope_exp = ctx.session().experiments.exp_id_for_origin(&origin);
     let entity = params.entity.resolve(ctx.world())?;
     let types = types(ctx.world());
     let plan = components::classify_map(&types, ctx.world(), &params.components)?;
+    for (raw, class) in &plan {
+        let canonical = components::canonical(class, raw);
+        ctx.session()
+            .experiments
+            .check_component_write(&origin, &canonical)?;
+    }
     // Prepare everything first: a bad value changes nothing.
     let mut prepared = Vec::new();
     for (name, class) in &plan {
@@ -460,10 +525,22 @@ fn set(ctx: &mut EngineCtx, params: SetParams) -> Result<Changed> {
         .filter(|&(_name, class)| class.is_script())
         .map(|(name, _class)| (*name, &params.components[*name]));
     components::write_scripts(ctx.world(), entity, scripts)?;
-    let changed = plan
+    let changed: Vec<String> = plan
         .iter()
         .map(|(name, class)| components::canonical(class, name))
         .collect();
+    if let Some(exp_id) = scope_exp.as_deref() {
+        for name in &changed {
+            ctx.session().experiments.record_trace(
+                &session_id,
+                sim_step,
+                world_rev,
+                exp_id,
+                pure_spec::flow_graph::TraceAction::ComponentWrite,
+                name,
+            );
+        }
+    }
     Ok(Changed {
         entity: entity_id::encode(entity),
         changed,
@@ -487,6 +564,12 @@ pub struct Removed {
 }
 
 fn remove(ctx: &mut EngineCtx, params: RemoveParams) -> Result<Removed> {
+    let origin = ctx.session().origin.clone();
+    let (session_id, sim_step, world_rev) = {
+        let s = ctx.session();
+        (s.session_id.clone(), s.sim_step, s.world_rev)
+    };
+    let scope_exp = ctx.session().experiments.exp_id_for_origin(&origin);
     let entity = params.entity.resolve(ctx.world())?;
     let types = types(ctx.world());
     let plan = components::classify_names(
@@ -494,6 +577,12 @@ fn remove(ctx: &mut EngineCtx, params: RemoveParams) -> Result<Removed> {
         ctx.world(),
         params.components.iter().map(String::as_str),
     )?;
+    for (raw, class) in &plan {
+        let canonical = components::canonical(class, raw);
+        ctx.session()
+            .experiments
+            .check_component_write(&origin, &canonical)?;
+    }
     // Atomic batch: check every required-by constraint before removing anything.
     let rust_entries: Vec<&TypeEntry> = plan
         .iter()
@@ -525,6 +614,18 @@ fn remove(ctx: &mut EngineCtx, params: RemoveParams) -> Result<Removed> {
                     removed.push((*name).to_string());
                 }
             }
+        }
+    }
+    if let Some(exp_id) = scope_exp.as_deref() {
+        for name in &removed {
+            ctx.session().experiments.record_trace(
+                &session_id,
+                sim_step,
+                world_rev,
+                exp_id,
+                pure_spec::flow_graph::TraceAction::ComponentWrite,
+                name,
+            );
         }
     }
     Ok(Removed {
@@ -655,12 +756,33 @@ pub struct ResourceData {
 }
 
 fn get_resource(ctx: &mut EngineCtx, params: ResourceParams) -> Result<ResourceData> {
+    let origin = ctx.session().origin.clone();
+    let (session_id, sim_step, world_rev) = {
+        let s = ctx.session();
+        (s.session_id.clone(), s.sim_step, s.world_rev)
+    };
+    let scope_exp = ctx.session().experiments.exp_id_for_origin(&origin);
     let types = types(ctx.world());
     let entry = types.index.resolve_kind(&params.name, TypeKind::Resource)?;
-    let world: &World = ctx.world();
-    let entity = resource_entity(world, entry)?;
-    let value = components::read(world, &types, entity, entry)?
-        .ok_or_else(|| EngineError::internal("resource vanished"))?;
+    ctx.session()
+        .experiments
+        .check_resource_access(&origin, &entry.name, false)?;
+    let value = {
+        let world: &World = ctx.world();
+        let entity = resource_entity(world, entry)?;
+        components::read(world, &types, entity, entry)?
+            .ok_or_else(|| EngineError::internal("resource vanished"))?
+    };
+    if let Some(exp_id) = scope_exp.as_deref() {
+        ctx.session().experiments.record_trace(
+            &session_id,
+            sim_step,
+            world_rev,
+            exp_id,
+            pure_spec::flow_graph::TraceAction::ResourceRead,
+            &entry.name,
+        );
+    }
     Ok(ResourceData {
         name: entry.name.clone(),
         value,
@@ -676,14 +798,33 @@ pub struct SetResourceParams {
 }
 
 fn set_resource(ctx: &mut EngineCtx, params: SetResourceParams) -> Result<ResourceData> {
+    let origin = ctx.session().origin.clone();
+    let (session_id, sim_step, world_rev) = {
+        let s = ctx.session();
+        (s.session_id.clone(), s.sim_step, s.world_rev)
+    };
+    let scope_exp = ctx.session().experiments.exp_id_for_origin(&origin);
     let types = types(ctx.world());
     let entry = types.index.resolve_kind(&params.name, TypeKind::Resource)?;
+    ctx.session()
+        .experiments
+        .check_resource_access(&origin, &entry.name, true)?;
     let entity = resource_entity(ctx.world(), entry)?;
     let value = components::prepare(ctx.world(), &types, entity, entry, &params.value)?;
     components::write_all(ctx.world(), &types, entity, &[(entry, value)])?;
     // Echo the full post-write value (read back), not the input patch (D-04).
     let readback = components::read(ctx.world(), &types, entity, entry)?
         .ok_or_else(|| EngineError::internal("resource vanished after write"))?;
+    if let Some(exp_id) = scope_exp.as_deref() {
+        ctx.session().experiments.record_trace(
+            &session_id,
+            sim_step,
+            world_rev,
+            exp_id,
+            pure_spec::flow_graph::TraceAction::ResourceWrite,
+            &entry.name,
+        );
+    }
     Ok(ResourceData {
         name: entry.name.clone(),
         value: readback,

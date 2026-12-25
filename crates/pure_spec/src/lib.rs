@@ -17,6 +17,8 @@
 #![allow(clippy::result_large_err)]
 
 pub mod error;
+pub mod experiment;
+pub mod flow_graph;
 pub mod registry;
 pub mod rpc;
 

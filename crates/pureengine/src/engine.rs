@@ -483,8 +483,22 @@ impl Engine {
             hub.add_host(host);
         }
         session.set_max_script_errors(hub.config().max_errors);
+        if let Some(project) = &config.project {
+            match crate::experiments::ExperimentRuntime::load_from_project(&project.root) {
+                Ok(Some(rt)) => {
+                    session.experiments = rt;
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    bevy::log::warn!("failed to load experiments catalog: {err}");
+                }
+            }
+        }
+        let active_experiments =
+            crate::experiments::ActiveExperiments(session.experiments.snapshot.clone());
 
         app.insert_resource(session);
+        app.insert_resource(active_experiments);
         app.init_resource::<RuntimeAssets>();
         app.init_resource::<TypeIndexRes>();
         app.init_resource::<crate::screenshot::PendingCaptures>();

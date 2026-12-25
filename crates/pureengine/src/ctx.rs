@@ -258,6 +258,8 @@ pub struct Session {
     /// Set to `true` when a capability handler panicked and was caught by the registry.
     pub world_tainted: bool,
     pub asset_root: std::path::PathBuf,
+    /// Runtime A/B experiment state, fail-closed access scopes, exposures and causal trace.
+    pub experiments: crate::experiments::ExperimentRuntime,
     /// Script errors, folded by (script, event, message).
     errors: Vec<ScriptError>,
     max_errors: usize,
@@ -316,6 +318,7 @@ impl Session {
             exit_screenshot_error: None,
             world_tainted: false,
             asset_root: std::path::PathBuf::from("assets"),
+            experiments: crate::experiments::ExperimentRuntime::new(),
             errors: Vec::new(),
             max_errors: 50,
         }

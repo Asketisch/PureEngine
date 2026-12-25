@@ -12,6 +12,7 @@ pure_spec = { workspace = true }
 pureengine = { workspace = true }
 rquickjs = { workspace = true }
 oxc_allocator = "0.163"
+oxc_ast = "0.163"
 oxc_codegen = "0.163"
 oxc_parser = "0.163"
 oxc_semantic = "0.163"

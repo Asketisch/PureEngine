@@ -265,6 +265,11 @@ EngineCtx::call_as(origin, name, params)
 - **`collision`（第二层：扩展组件 + 只读空间查询）**：`PureCollider2d` 作为公开扩展组件由 `world.*` 读写（不再被 `pureengine::` 包路径规则隐藏）；`collision.overlap_2d` 在 Phase 5 `TransformPropagate` 之后直接消费真实 `GlobalTransform` 执行世界空间矩形重叠查询。
 - **`ui`（第三层：预制快捷能力）**：`ui.label`、`ui.button` 属于跨多实体/事件桥接的预制快捷创建能力，产出节点完全可被 `world.get`/`scene.snapshot` 读写；`ui.click` 归属 `input.inject` 权限，激活按钮并投递 `ui_click` 事件。参见能力规格中的参数与模式说明。
 
+### 6.11 `experiment`（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)）
+
+- **World Data Plane（只读）**：`experiment.param`（读取冻结快照并幂等登记曝光；实验脚本受 `FeatureAccessScope` 约束）、`experiment.assignment`、`experiment.exposures`。
+- **Engine Runtime Control（`control_plane_only`）**：`experiment.override`、`experiment.attach_feature`、`experiment.detach_feature`（按 `ScopeOwned` 回收实体/资产/附属脚本）、`experiment.trace`（按需启停与导出 `CausalTraceCollector`）。契约细节见 [experiments.md](experiments.md) §7.2，数量以 `pure caps` 输出为准。
+
 ## 7. 统计与可观测性
 
 每次 Capability 调用应更新：

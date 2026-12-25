@@ -17,7 +17,7 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 - `pureengine`：M0–M5 已落地并通过三平台 CI（run 49767038437）；followup 第一至第三阶段主干（七阶段管线、只读旁路、领域异步事件、`ScriptView` 隔离、`watched_files` 递归依赖、A4 热重载回滚、JS `drain_jobs`）已在工作区本地全绿（待提交推送 CI 与 GPU V1 重跑）；
   以 `docs/status.md` 与实测命令为准，不要把已知差距写成已完成。
 
-示例的操作入口分别为 [2D Lua](examples/hello_2d_lua/AGENTS.md)、[2D JS](examples/hello_2d_js/AGENTS.md)、[2D TS](examples/hello_2d_ts/AGENTS.md)、[3D Lua](examples/hello_3d_lua/AGENTS.md)、[3D JS](examples/hello_3d_js/AGENTS.md) 和 [3D TS](examples/hello_3d_ts/AGENTS.md)。
+示例的操作入口分别为 [2D Lua](examples/hello_2d_lua/AGENTS.md)、[2D JS](examples/hello_2d_js/AGENTS.md)、[2D TS](examples/hello_2d_ts/AGENTS.md)、[3D Lua](examples/hello_3d_lua/AGENTS.md)、[3D JS](examples/hello_3d_js/AGENTS.md)、[3D TS](examples/hello_3d_ts/AGENTS.md) 和 [AB 实验示例](examples/ab_lab_2d_mixed/AGENTS.md)。
 
 
 ## 2. 必读顺序（渐进披露，禁止一次全载）

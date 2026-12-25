@@ -18,6 +18,7 @@
 | MCP | 已验证 [V0 非GPU CI] | stdio JSON-RPC initialize/tools/list/tools/call + 元工具与专工具冒烟通过；默认持久会话已落地（保留 `--oneshot` 与兼容 `--session`）；Control Plane 工具分层见 followup 第三阶段 |
 | 示例与模板 | 已验证 [V0 非GPU CI] | 六示例与六新建项目 `pure check`+`pure test` 通过；两套 TS 示例 `tsc --strict` 通过 |
 | CI | 已验证 [V0 非GPU CI] | `.github/workflows/ci.yml` 三平台矩阵。最近一次托管运行 49767038437（`82f4ed3`，2026-12-16）：`ubuntu-latest`（1h12m24s）、`macos-latest`（34m45s）、`windows-latest`（1h29m56s）的 `check-test` 作业全部通过（覆盖 fmt/check/clippy/unit+frame_loop/六示例 check+test） |
+| 大规模 A/B 实验子系统（ADR-0008） | 部分实现 [V0 非GPU] | 2026-12-24：`pure_spec`（`experiment`/`flow_graph`）、`pureengine`（`experiments`/`experiment.*` 7 项能力、`ScopeOwned`、`engine.flow.stage`）、`pureengine_js`（`oxc_ast` 抽取）、`pureengine_cli`（`pure exp` 子命令族、`syn` Rust 抽取、Lua 词法扫描、离线 HTML 浏览器、MCP `exp_flow_*`、`experiments.d.ts`）及 `examples/ab_lab_2d_mixed` 已落；`cargo fmt --check`、`clippy -D warnings` 及 `pure_spec`/`pureengine`/`pureengine_lua`/`pureengine_js`/`pureengine_cli` 全过（fixtures 已刷新）。限制：Lua 为词法扫描、CAS 仅 `file://`/本地、未接云 `s3://` 与 Tier 1 AST 自动重写 |
 
 > 上表各行的 `[V0 非GPU CI]` 指「非 GPU 自动化测试，可在托管 CI 复现」，已由运行 49767038437（`82f4ed3`）三平台全绿记录支撑（见 CI 行）。
 

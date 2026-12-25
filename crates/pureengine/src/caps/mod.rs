@@ -11,6 +11,7 @@ pub mod asset;
 pub mod audio;
 pub mod collision;
 pub(crate) mod components;
+pub mod experiment;
 pub mod input;
 pub mod log;
 pub mod operation;
@@ -59,6 +60,7 @@ pub fn build_registry() -> CapabilityRegistry {
     ui::register(&mut registry);
     script::register(&mut registry);
     operation::register(&mut registry);
+    experiment::register(&mut registry);
     registry
 }
 

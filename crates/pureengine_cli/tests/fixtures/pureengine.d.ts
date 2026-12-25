@@ -11,6 +11,7 @@ interface Engine {
   asset: EngineGroup_asset;
   audio: EngineGroup_audio;
   collision: EngineGroup_collision;
+  experiment: EngineGroup_experiment;
   input: EngineGroup_input;
   operation: EngineGroup_operation;
   registry: EngineGroup_registry;
@@ -56,6 +57,21 @@ interface PlayParams { path: string; entity?: EntityRef | null; loop?: boolean; 
 interface SetVolumeParams { entity: EntityRef; volume: number; }
 interface OverlapParams { entity: EntityRef; with?: string[]; without?: string[]; offset?: number; limit?: number; }
 interface OverlapResult { count: number; entities: string[]; }
+interface AttachedFeatureScope { exp_id: string; variant_id: string; layer_id: string; slot?: string | null; script_ids: string[]; attached_at_rev: number; }
+type EmptyParams = Record<string, unknown>;
+interface AssignmentResult { diversion_id: string; snapshot_hash: string; overridden: boolean; active_layers: unknown; attached_scopes: AttachedFeatureScope[]; }
+interface AttachParams { exp_id: string; variant_id?: string | null; script_ids?: string[]; }
+interface DetachParams { exp_id: string; }
+interface DetachResult { exp_id: string; despawned_entities: number; freed_assets: number; unloaded_scripts: number; }
+interface ExposureEvent { session_id: string; sim_step: number; world_rev: number; exp_id: string; variant_id: string; layer_id: string; trigger: string; }
+interface ExposuresResult { exposures: ExposureEvent[]; }
+interface OverrideParams { layer: string; exp_id: string; variant_id: string; }
+interface ParamParams { key: string; }
+interface ParamResult { key: string; value: unknown; layer?: string | null; exp_id?: string | null; variant_id?: string | null; }
+interface CausalTraceEvent { session_id: string; sim_step: number; world_rev: number; scope_id: string; action: TraceAction; target: string; }
+type TraceAction = "scope_attach" | "scope_detach" | "slot_dispatch" | "param_exposure" | "event_emit" | "event_deliver" | "component_read" | "component_write" | "resource_read" | "resource_write";
+interface TraceParams { action: string; }
+interface TraceResult { enabled: boolean; count: number; events?: CausalTraceEvent[]; }
 interface KeyParams { key: string; down?: boolean; text?: string | null; }
 interface MouseButtonParams { button: string; down?: boolean; }
 interface MouseMoveParams { x: number; y: number; delta?: number[] | null; }
@@ -1102,6 +1118,15 @@ interface EngineGroup_audio {
 }
 interface EngineGroup_collision {
   overlap_2d(params: OverlapParams): OverlapResult; // Find overlapping 2D collider rectangles
+}
+interface EngineGroup_experiment {
+  assignment(params?: EmptyParams): AssignmentResult; // Return the current frozen experiment assignment snapshot and attached scopes
+  attach_feature(params: AttachParams): AttachedFeatureScope; // Attach an experiment feature scope at a stable boundary
+  detach_feature(params: DetachParams): DetachResult; // Detach an experiment feature scope and reclaim ScopeOwned entities/assets/VMs
+  exposures(params?: EmptyParams): ExposuresResult; // Return idempotent exposure events recorded during this session
+  override(params: OverrideParams): AssignmentResult; // Override a layer assignment in debug or headless sessions
+  param(params: ParamParams): ParamResult; // Read a frozen experiment parameter and idempotently record exposure
+  trace(params: TraceParams): TraceResult; // Control or dump the on-demand CausalTraceCollector
 }
 interface EngineGroup_input {
   key(params: KeyParams): unknown; // Press or release a key

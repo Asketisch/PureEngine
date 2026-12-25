@@ -1,0 +1,62 @@
+schema_version = 1
+
+[vault]
+archive_repo = "file:///tmp/pure_ab_lab_archive.git"
+cas_store = "file:///tmp/pure_ab_lab_cas"
+
+[domains.default]
+description = "Root traffic domain"
+traffic_bps = 10000
+mode = "overlapping"
+salt = "ab_lab_root_salt"
+
+[domains.overlapping_default]
+parent = "default"
+traffic_bps = 10000
+mode = "overlapping"
+salt = "ab_lab_ov_salt"
+
+[layers."layer.combat_tuning"]
+domain = "overlapping_default"
+salt = "combat_tuning_salt_v1"
+owner = "combat-team"
+freeze_scope = "match"
+
+[layers."layer.match_events"]
+domain = "overlapping_default"
+salt = "match_events_salt_v1"
+owner = "gameplay-team"
+freeze_scope = "match"
+
+[layers.launch]
+domain = "default"
+mode = "launch"
+
+[parameters."combat.crit_multiplier"]
+layer = "layer.combat_tuning"
+type = "f64"
+default = 1.5
+min = 1.0
+max = 5.0
+description = "Critical hit multiplier"
+
+[slots."slot.match.side_quest"]
+layer = "layer.match_events"
+tier = "feature_scope"
+host_kind = "rust_and_script"
+arity = "one_of_n"
+default_impl = "none"
+listener_events = ["slot.match.side_quest:completed"]
+contract_version = 1
+
+[events."combat:enemy_killed"]
+owner = "combat-team"
+description = "Fired when an enemy is defeated"
+
+[events."slot.match.side_quest:completed"]
+owner = "gameplay-team"
+description = "Fired by a side-quest feature scope when objectives finish"
+
+[components."DamageModifierQueue"]
+commutative_write = true
+merge_strategy = "ordered_append_by_stage"

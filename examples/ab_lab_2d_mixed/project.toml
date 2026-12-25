@@ -1,0 +1,15 @@
+[project]
+name = "ab_lab_2d_mixed"
+entry = "scripts/main.ts"
+version = "0.1.0"
+description = "ADR-0008 mixed A/B experiment lab (params + TS Riblet + isolated Rust ECS sub-crate + CAS asset)"
+dimension = "2d"
+
+[permissions]
+grants = []
+
+[scripts]
+timeout_ms = 1000
+memory_mb = 64
+watch = false
+max_errors = 50
