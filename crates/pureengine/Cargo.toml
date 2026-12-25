@@ -23,6 +23,7 @@ parking_lot = "0.12"
 
 [features]
 test-support = []
+dynamic-linking = ["bevy/dynamic_linking"]
 
 [dev-dependencies]
 pure_spec = { workspace = true, features = ["schema-check"] }

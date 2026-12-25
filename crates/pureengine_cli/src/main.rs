@@ -23,6 +23,7 @@ use pureengine::{
     project::{Dimension, Language, LoadedProject, manifest_template},
 };
 
+mod sim_runner;
 mod types_gen;
 
 use types_gen::{describe_components, gen_dts, gen_llms, gen_lua_annotations};
@@ -72,6 +73,8 @@ enum Command {
     Check,
     /// Run the project (windowed/headless/no-render) with optional stdio RPC.
     Run(RunArgs),
+    /// Open a project in the Cocos-style simulator (hot-reload scripts/assets, Relaunch on project.toml edits).
+    Sim(sim_runner::SimArgs),
     /// Run a capability once against a fresh no-render engine and print its result.
     Call(CallArgs),
     /// Evaluate a script snippet.
@@ -157,6 +160,7 @@ fn run(cli: Cli) -> i32 {
         Command::Init { name, lang, dim } => cmd_init(&name, &lang, &dim, json_mode),
         Command::Check => cmd_check(cli.project.as_deref(), json_mode),
         Command::Run(args) => cmd_run(cli.project.as_deref(), args, json_mode),
+        Command::Sim(args) => sim_runner::run(cli.project.as_deref(), args, json_mode),
         Command::Call(args) => cmd_call(cli.project.as_deref(), args, json_mode),
         Command::Eval {
             code,
@@ -367,7 +371,7 @@ fn cmd_init(name: &str, lang: &str, dim: &str, json_mode: bool) -> i32 {
     let script = entry_script(lang, dimension);
     let test_script = template_test_script(lang, dimension);
     let agents = format!(
-        "# {name} — PureEngine project\n\nUse capabilities through `pure caps`, `pure describe <name>`, `pure call <capability> --params '{{...}}'`, or the script `engine` object. Start with `pure guide`.\n\nRun `pure check` and `pure test` to verify scripts and gameplay. Use `pure run --windowed` to play or `pure run --headless --frames 60 --screenshot-at-exit shot.png` for an image. The 2D game uses WASD or arrow keys, and the 3D cube uses Space to reverse rotation. Both have a Reset button.\n"
+        "# {name} — PureEngine project\n\nUse capabilities through `pure caps`, `pure describe <name>`, `pure call <capability> --params '{{...}}'`, or the script `engine` object. Start with `pure guide`.\n\nRun `pure check` and `pure test` to verify scripts and gameplay. For fast preview without recompiling Rust, open this directory with your prebuilt `pure-simulator .` (or `pure sim`). Use `pure run --windowed` to play or `pure run --headless --frames 60 --screenshot-at-exit shot.png` for an image. The 2D game uses WASD or arrow keys, and the 3D cube uses Space to reverse rotation. Both have a Reset button.\n"
     );
     let result = (|| -> Result<(), String> {
         std::fs::create_dir_all(root.join("scripts")).map_err(|e| e.to_string())?;
@@ -398,7 +402,7 @@ fn cmd_init(name: &str, lang: &str, dim: &str, json_mode: bool) -> i32 {
         );
     } else {
         eprintln!(
-            "created project `{name}` ({entry}); run `pure check` then `pure run --no-render --frames 5`"
+            "created project `{name}` ({entry}); run `pure check`, `pure sim {name}` (or `pure-simulator {name}`), or `pure run --no-render --frames 5`"
         );
     }
     0

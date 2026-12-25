@@ -33,6 +33,7 @@ pub mod runtime_assets;
 pub mod screenshot;
 pub mod script;
 pub mod script_components;
+pub mod simulator;
 pub mod type_index;
 
 pub use engine::{Engine, EngineConfig, Mode};

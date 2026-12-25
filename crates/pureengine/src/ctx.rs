@@ -370,6 +370,13 @@ impl Session {
         count
     }
 
+    /// Clear errors belonging to `script_ids` that occurred strictly before `before_frame`.
+    /// Errors raised during the reload itself (`frame >= before_frame`) are preserved.
+    pub fn clear_script_errors_before(&mut self, script_ids: &[String], before_frame: u64) {
+        self.errors
+            .retain(|e| !(e.frame < before_frame && script_ids.iter().any(|id| id == &e.script)));
+    }
+
     pub fn set_max_script_errors(&mut self, max: usize) {
         self.max_errors = max.max(1);
     }

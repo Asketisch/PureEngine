@@ -119,6 +119,18 @@ pub struct EngineConfig {
     pub screenshot_at_exit: Option<PathBuf>,
     /// Override the asset root (defaults to `<project>/assets`, else `./assets`).
     pub asset_root: Option<PathBuf>,
+    /// Enable Cocos-style simulator mode (overlay HUD, hotkeys, release asset watch, relaunch).
+    pub simulator: bool,
+    /// Initial visibility of the simulator HUD (`F3` toggles at runtime).
+    pub sim_hud: bool,
+    /// In-memory override for `scripts.clean_on_reload` (never mutates `project.toml`).
+    pub clean_on_reload_override: Option<bool>,
+    /// In-memory override for `scripts.watch` (never mutates `project.toml`).
+    pub watch_override: Option<bool>,
+    /// Automatically relaunch the simulator when `project.toml` changes on disk.
+    pub auto_relaunch_on_manifest_change: bool,
+    /// Optional initial window size override (`--size WxH`).
+    pub window_size_override: Option<(u32, u32)>,
 }
 
 impl Default for EngineConfig {
@@ -140,6 +152,12 @@ impl Default for EngineConfig {
             project: None,
             screenshot_at_exit: None,
             asset_root: None,
+            simulator: false,
+            sim_hud: true,
+            clean_on_reload_override: None,
+            watch_override: None,
+            auto_relaunch_on_manifest_change: true,
+            window_size_override: None,
         }
     }
 }
@@ -266,6 +284,7 @@ pub struct RunSummary {
     pub frame: u64,
     pub script_errors: Vec<crate::script::ScriptError>,
     pub exit_screenshot_error: Option<pure_spec::EngineError>,
+    pub relaunch_requested: bool,
 }
 
 #[derive(Resource, Clone, Default)]
@@ -335,6 +354,15 @@ impl Engine {
         let log = LogBuffer::new(crate::log_buffer::DEFAULT_CAPACITY);
         app.insert_resource(LogBufferRes(log.clone()));
 
+        let (win_w, win_h) = config
+            .window_size_override
+            .unwrap_or((config.width, config.height));
+        let win_title = if config.simulator {
+            crate::simulator::SimulatorState::format_title(&config.title, win_w, win_h)
+        } else {
+            config.title.clone()
+        };
+
         match config.mode {
             Mode::NoRender => {
                 // MinimalPlugins has no LogPlugin; add it separately (shared buffer layer).
@@ -369,14 +397,15 @@ impl Engine {
                     })
                     .set(AssetPlugin {
                         file_path: config.asset_root().to_string_lossy().into_owned(),
+                        watch_for_changes_override: config.simulator.then_some(true),
                         ..default()
                     })
                     .set(ImagePlugin::default_nearest());
                 plugins = match config.mode {
                     Mode::Windowed => plugins.set(WindowPlugin {
                         primary_window: Some(Window {
-                            title: config.title.clone(),
-                            resolution: WindowResolution::new(config.width, config.height),
+                            title: win_title,
+                            resolution: WindowResolution::new(win_w, win_h),
                             resizable: config.resizable,
                             present_mode: if config.vsync {
                                 PresentMode::AutoVsync
@@ -422,8 +451,8 @@ impl Engine {
         session.log = log;
         session.headless = config.mode == Mode::Headless;
         session.mode = config.mode;
-        session.width = config.width;
-        session.height = config.height;
+        session.width = win_w;
+        session.height = win_h;
         session.frame_limit = config.frames;
         session.fixed_dt = config.fixed_dt;
         session.exit_screenshot = config.screenshot_at_exit.clone();
@@ -442,7 +471,14 @@ impl Engine {
             None => Arc::new(RpcOut::new(Box::new(SharedWriter(output.clone())))),
         });
 
-        let mut hub = ScriptHub::new(config.scripts());
+        let mut scripts_cfg = config.scripts();
+        if let Some(clean) = config.clean_on_reload_override {
+            scripts_cfg.clean_on_reload = clean;
+        }
+        if let Some(watch) = config.watch_override {
+            scripts_cfg.watch = watch;
+        }
+        let mut hub = ScriptHub::new(scripts_cfg);
         for host in hosts.scripts {
             hub.add_host(host);
         }
@@ -454,6 +490,10 @@ impl Engine {
         app.init_resource::<crate::screenshot::PendingCaptures>();
         app.init_resource::<crate::events::EventQueue>();
         app.insert_non_send(hub);
+        if config.simulator {
+            app.insert_resource(crate::simulator::SimulatorState::new(&config));
+            crate::simulator::spawn_overlay(app.world_mut());
+        }
         register_defaults(&mut app);
 
         // Seven-stage controlled frame pipeline (ADR-0005):
@@ -486,7 +526,7 @@ impl Engine {
 
         if config.mode.renders() {
             let mut image = app.world_mut().resource_mut::<Assets<Image>>();
-            let handle = image.add(crate::screenshot::make_target(config.width, config.height));
+            let handle = image.add(crate::screenshot::make_target(win_w, win_h));
             if config.mode == Mode::Headless {
                 app.insert_resource(HeadlessTarget(handle));
             }
@@ -592,6 +632,15 @@ impl Engine {
     pub fn summary(&self) -> RunSummary {
         self.summary.0.lock().expect("summary lock").clone()
     }
+
+    /// True if simulator mode requested a Relaunch (via `Shift+F5` or `project.toml` change).
+    pub fn relaunch_requested(&self) -> bool {
+        self.app
+            .world()
+            .get_resource::<crate::simulator::SimulatorState>()
+            .is_some_and(|s| s.relaunch_requested)
+            || self.summary().relaunch_requested
+    }
 }
 
 /// The headless / no-render runner: spin frames until something asks to quit.
@@ -673,6 +722,9 @@ fn with_frame<R>(
         summary.frame = session.frame;
         summary.script_errors = session.script_errors().to_vec();
         summary.exit_screenshot_error = session.exit_screenshot_error.clone();
+        summary.relaunch_requested = world
+            .get_resource::<crate::simulator::SimulatorState>()
+            .is_some_and(|s| s.relaunch_requested);
     }
     world.insert_resource(session);
     world.insert_non_send(hub);
@@ -780,6 +832,7 @@ fn sync_subscribed_events(ctx: &mut EngineCtx, hub: &ScriptHub) {
 pub fn engine_stage(world: &mut World) {
     with_frame(world, |ctx, hub| {
         ctx.session().frame += 1;
+        crate::simulator::handle_input_and_manifest(ctx);
         run_control(ctx);
         hub.emit_init(ctx);
         sync_subscribed_events(ctx, hub);
@@ -846,10 +899,23 @@ fn phase6_settle(world: &mut World) {
             .as_ref()
             .map(|project| project.root.clone())
         {
-            let _ = ctx.in_vm(|ctx, hub| hub.poll_watch(ctx, &root));
+            let reloaded = ctx
+                .in_vm(|ctx, hub| hub.poll_watch(ctx, &root))
+                .unwrap_or(0);
+            if reloaded > 0 {
+                let frame = ctx.session().frame;
+                if let Some(mut sim) = ctx
+                    .world()
+                    .get_resource_mut::<crate::simulator::SimulatorState>()
+                {
+                    sim.note_reload(frame, reloaded);
+                }
+                crate::simulator::clear_stale_errors_after_reload(ctx, frame);
+            }
         }
         sync_subscribed_events(ctx, hub);
     });
+    crate::simulator::sync_overlay(world);
 }
 
 /// Cross-frame control: time strategy, pause/step, frame limit, quit.
@@ -889,7 +955,24 @@ fn run_control(ctx: &mut EngineCtx) {
 
     if ctx.session().actions.reload {
         ctx.session().actions.reload = false;
-        let _ = ctx.call_as(Origin::Host, "script.reload", pure_spec::Value::Null);
+        let result = ctx.call_as(Origin::Host, "script.reload", pure_spec::Value::Null);
+        let reloaded = result
+            .ok()
+            .and_then(|v| v.get("reloaded").and_then(serde_json::Value::as_u64))
+            .unwrap_or(0) as usize;
+        if let Some(mut sim) = ctx
+            .world()
+            .get_resource_mut::<crate::simulator::SimulatorState>()
+        {
+            if reloaded > 0 {
+                sim.note_reload(frame, reloaded);
+            } else {
+                sim.set_notice("no script changes", frame);
+            }
+        }
+        if reloaded > 0 {
+            crate::simulator::clear_stale_errors_after_reload(ctx, frame);
+        }
     }
 
     if let Some(limit) = limit {

@@ -66,7 +66,7 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 | 组件读写、类型名、脚本组件 | `docs/reflect-json.md` | `reflect_json.rs`、`type_index.rs`、`caps/components.rs`、`entity_id.rs` |
 | 脚本宿主、事件派发、热重载 | `docs/scripting.md` | `script.rs`、`bridge.rs`、`events.rs`、宿主 crate |
 | 资产、场景、运行时键 | `docs/reflect-json.md` §7、`docs/technical/capability-spec.md` §8/§10 | `caps/asset.rs`、`caps/scene.rs`、`runtime_assets.rs`、`assets.rs` |
-| CLI / MCP / 代码生成 | `docs/cli-and-mcp.md`、`docs/technical/protocols.md` | `crates/pureengine_cli/`（`pure` CLI：caps/describe/schema/init/check/run/call/eval/test/types/mcp） |
+| CLI / MCP / 代码生成 | `docs/cli-and-mcp.md`、`docs/technical/protocols.md` | `crates/pureengine_cli/`（`pure` CLI：caps/describe/schema/init/check/run/sim/call/eval/test/types/mcp；独立模拟器 `pure-simulator`） |
 | `project.toml` 与权限 | `docs/project-format.md` | `project.rs`、`path_guard.rs`、路径安全与权限（`engine.control` / `world.admin` / `input.inject` / `fs.*` / `[limits]`） |
 | 输入注入 | `docs/technical/capability-spec.md` §11 | `caps/input.rs`、`events.rs` |
 | Pending 旁路 / `operation.*` | `docs/architecture.md` §9、`docs/technical/capability-spec.md` | `caps/operation.rs`、`rpc.rs`、`ctx.rs` |

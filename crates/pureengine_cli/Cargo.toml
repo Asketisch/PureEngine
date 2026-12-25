@@ -11,6 +11,13 @@ rust-version.workspace = true
 name = "pure"
 path = "src/main.rs"
 
+[[bin]]
+name = "pure-simulator"
+path = "src/simulator_main.rs"
+
+[features]
+dynamic-linking = ["pureengine/dynamic-linking"]
+
 [dependencies]
 pure_spec = { workspace = true }
 pureengine = { workspace = true, features = ["test-support"] }

@@ -79,6 +79,7 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 | `pure init <name> --lang lua\|js\|ts --dim 2d\|3d` | 初始化项目、清单、入口脚本和 `AGENTS.md` | 文件生成 |
 | `pure check` | 校验清单、脚本文件、权限、TS 剥离、资产路径等 | 静态检查 |
 | `pure run` | 以 windowed/headless/no_render 运行项目 | 运行 |
+| `pure sim [DIR]` / `pure-simulator [DIR]` | Cocos 式本地自编译模拟器（热重载脚本/资产，`project.toml` 自动 Relaunch） | 控制面预览 |
 | `pure test` | 执行项目测试脚本或内置测试入口 | 运行 |
 | `pure call <capability> [--params JSON]` | 一次性调用能力并打印结果 | 运行 |
 | `pure eval <code> [--language lua\|js\|ts]` | 求值脚本片段 | 运行 |
@@ -86,6 +87,18 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 | `pure mcp` | 启动 MCP Server | stdio 服务 |
 
 各命令均已注册，验证范围见 [status.md](status.md) 现行表；参数来源与输出模式的明细见第 8 节。
+
+### 3.1.1 Cocos 式本地模拟器（`pure-simulator` / `pure sim`）
+
+两者共享同一份 `sim_runner` 实现，严格属于 **Project Control Plane**（不新增任何 Data Plane Capability，不修改 `pure_spec` 与 `tests/fixtures/api.json`）：
+
+1. **按平台一次性自编译**：执行 `scripts/build-simulator.sh`（macOS 可加 `--bundle-app` 产出 `PureSimulator.app`）或 Windows 下 `scripts/build-simulator.ps1`，产物落在 `dist/simulator/<target>/` 并附带 `fingerprint.txt`（覆盖 `Cargo.toml`、`Cargo.lock`、`crates/*/Cargo.toml`、`crates/*/src/**` 的 SHA256；引擎未改动时自动跳过编译）。
+2. **三层免编译刷新**：
+   - 脚本：默认在内存中覆盖 `clean_on_reload = true`（不改写磁盘 `project.toml`，可用 `--no-clean` 退出），复用递归依赖监听与 A4 失败回滚；
+   - 资产：模拟器模式显式设置 `AssetPlugin::watch_for_changes_override = Some(true)`，release 预编译模拟器同样实时刷新 `assets/`；
+   - 清单：`project.toml` 变化或按 `Shift+F5` 触发 Relaunch（窗口模式下 `exec`/重拉起自身二进制以规避 `winit` 单进程单 `EventLoop` 限制，无渲染/无头模式在进程内重建）。
+3. **叠加层与快捷键**（全部标记 `EngineOwned`，不污染 `world.query` / `scene.snapshot` / `world.clear`）：`F3` 切换 HUD、`F5` 热重载、`Shift+F5` Relaunch、`F6` 暂停/恢复、`F7` 单步、`F8` 循环预览分辨率（项目原尺寸 / `1280x720` / `800x600` / `390x844`）、`F9` 展开/收起错误面板、`F12` 截图至 `.pure/screenshots/sim-<frame>.png`。
+4. **参数**：`[PROJECT_DIR]`、`--headless`、`--no-render`、`--frames N`、`--fixed-dt S`、`--no-hud`、`--no-clean`、`--no-watch`、`--no-auto-relaunch`、`--size WxH`、`--log-level LEVEL`。
 
 ### 3.2 `pure run`
 

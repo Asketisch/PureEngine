@@ -56,6 +56,16 @@ pure run --headless --frames 60        # 无头运行并输出 JSON 摘要
 pure caps                              # 列出全部能力（计数以此为准）
 ```
 
+### Cocos 式本地自编译模拟器（改脚本免编 Rust）
+
+```bash
+./scripts/build-simulator.sh           # 仅改引擎层时执行一次（Windows: .\scripts\build-simulator.ps1）
+                                       # macOS 可加 --bundle-app 生成 PureSimulator.app
+./dist/simulator/<target>/pure-simulator examples/hello_2d_ts   # 或 pure sim examples/hello_2d_ts
+```
+
+模拟器自带引擎指纹缓存（`fingerprint.txt`）：只要不改 Rust 引擎层（`Cargo.toml`/`Cargo.lock`/`crates/*/src/**`），重跑构建脚本会在 1 秒内直接跳过。日常修改 `.lua`/`.js`/`.ts`（默认内存覆盖 `clean_on_reload = true`）、`assets/`（release 也开启文件监听）以及 `project.toml`（自动 Relaunch 或按 `Shift+F5`）均无需重新编译。快捷键：`F3` HUD、`F5` 热重载、`Shift+F5` Relaunch、`F6` 暂停、`F7` 单步、`F8` 切换分辨率、`F9` 错误面板、`F12` 截图。
+
 六套示例（2D/3D × Lua/JS/TS）在 `examples/hello_{2d,3d}_{lua,js,ts}/`，各自带操作入口说明。当前实现状态以 [docs/status.md](docs/status.md) 为准（能力数以 `pure caps` 输出为准）。
 
 ## 文档导航

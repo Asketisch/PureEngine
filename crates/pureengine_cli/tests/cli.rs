@@ -757,3 +757,79 @@ fn generated_dts_typechecks_example() {
         );
     }
 }
+
+fn pure_simulator(args: &[&str], cwd: &std::path::Path) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_pure-simulator"))
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .expect("run pure-simulator");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn pure_simulator_and_pure_sim_help_work() {
+    let (code, stdout, stderr) = pure_simulator(&["--help"], &std::env::temp_dir());
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert!(stdout.contains("pure-simulator"), "{stdout}");
+    assert!(stdout.contains("--size"), "{stdout}");
+    assert!(stdout.contains("--no-clean"), "{stdout}");
+
+    let (code, stdout, stderr) = pure(&["sim", "--help"]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert!(stdout.contains("--size"), "{stdout}");
+    assert!(stdout.contains("--no-auto-relaunch"), "{stdout}");
+}
+
+#[test]
+fn pure_simulator_without_project_returns_usage_code_2() {
+    let empty = std::env::temp_dir().join(format!("pure-sim-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&empty);
+    std::fs::create_dir_all(&empty).unwrap();
+
+    let (code, _stdout, stderr) = pure_simulator(&["--no-render"], &empty);
+    assert_eq!(code, 2, "expected exit code 2, stderr={stderr}");
+    assert!(stderr.contains("project.toml"), "{stderr}");
+    assert!(stderr.contains("pure-simulator"), "{stderr}");
+
+    let (code, _stdout, stderr) = pure(&["sim", "--no-render", empty.to_str().unwrap()]);
+    assert_eq!(code, 2, "expected exit code 2, stderr={stderr}");
+    assert!(stderr.contains("project.toml"), "{stderr}");
+
+    let _ = std::fs::remove_dir_all(&empty);
+}
+
+#[test]
+fn pure_simulator_invalid_size_returns_usage_error() {
+    let (code, _stdout, stderr) = pure_simulator(&["--size", "bad"], &std::env::temp_dir());
+    assert_eq!(code, 2, "stderr={stderr}");
+    assert!(stderr.contains("WxH"), "{stderr}");
+}
+
+#[test]
+fn pure_simulator_no_render_runs_example_and_exits() {
+    let example =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/hello_2d_ts");
+    let (code, stdout, stderr) = pure_simulator(
+        &["--no-render", "--frames", "5", example.to_str().unwrap()],
+        &std::env::temp_dir(),
+    );
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+
+    let (code, stdout, stderr) = pure(&[
+        "--json",
+        "sim",
+        "--no-render",
+        "--frames",
+        "5",
+        example.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    let summary: serde_json::Value = serde_json::from_str(&stdout).expect("JSON summary");
+    assert_eq!(summary["ok"], true);
+    assert_eq!(summary["frames"], 5);
+}
