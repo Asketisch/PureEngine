@@ -525,6 +525,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .example("a model", json!({ "path": "models/robot.glb", "transform": { "translation": [0, 0, -5] } }))
         .permission(permission::FS_READ)
         .requires("assets")
+        .async_op(pure_spec::registry::accepted_envelope_schema())
         .handler(spawn_scene);
 
     registry

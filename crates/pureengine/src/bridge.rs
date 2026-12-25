@@ -21,18 +21,40 @@
 
 use std::cell::Cell;
 
+use bevy::ecs::world::World;
 use pure_spec::{EngineError, Value};
 
-use crate::ctx::{EngineCtx, Origin};
+use crate::ctx::{EngineCtx, Origin, Session};
 
-thread_local! {
-    static ACTIVE: Cell<*mut EngineCtx> = const { Cell::new(std::ptr::null_mut()) };
+/// Minimal view published to script callbacks: intentionally excludes `*mut ScriptHub`
+/// so callbacks cannot alias or re-enter the hub through the bridge.
+#[derive(Clone, Copy)]
+struct ScriptView {
+    world: *mut World,
+    session: *mut Session,
 }
 
-/// Publishes `ctx` for the current thread until dropped.
+impl ScriptView {
+    const fn null() -> Self {
+        Self {
+            world: std::ptr::null_mut(),
+            session: std::ptr::null_mut(),
+        }
+    }
+
+    fn is_null(self) -> bool {
+        self.world.is_null() || self.session.is_null()
+    }
+}
+
+thread_local! {
+    static ACTIVE: Cell<ScriptView> = const { Cell::new(ScriptView::null()) };
+}
+
+/// Publishes the active frame's script view for the current thread until dropped.
 #[must_use = "dropping the guard immediately unpublishes the context"]
 pub struct ActiveGuard {
-    previous: *mut EngineCtx,
+    previous: ScriptView,
 }
 
 impl Drop for ActiveGuard {
@@ -41,9 +63,10 @@ impl Drop for ActiveGuard {
     }
 }
 
-/// Make `ctx` reachable from script callbacks until the returned guard is dropped.
+/// Make `ctx`'s world/session view reachable from script callbacks until dropped.
 pub fn activate(ctx: &mut EngineCtx) -> ActiveGuard {
-    let previous = ACTIVE.with(|cell| cell.replace(std::ptr::from_mut(ctx)));
+    let (world, session) = ctx.script_view_ptrs();
+    let previous = ACTIVE.with(|cell| cell.replace(ScriptView { world, session }));
     ActiveGuard { previous }
 }
 
@@ -52,19 +75,19 @@ pub fn is_active() -> bool {
     !ACTIVE.with(Cell::get).is_null()
 }
 
-/// Run `f` with the active context, or fail with `INVALID_STATE` outside a frame.
+/// Run `f` with a hub-less active context, or fail with `INVALID_STATE` outside a frame.
 pub fn with_active<R>(f: impl FnOnce(&mut EngineCtx) -> R) -> Result<R, EngineError> {
-    let pointer = ACTIVE.with(Cell::get);
-    if pointer.is_null() {
+    let view = ACTIVE.with(Cell::get);
+    if view.is_null() {
         return Err(EngineError::invalid_state(
             "no engine frame is running on this thread; capabilities can only be called from a script callback",
         ));
     }
-    // SAFETY: `pointer` was created from a `&mut EngineCtx` by `activate` and the guard that
-    // will unpublish it is still alive, so the pointee outlives this call. The context is
-    // never written after construction and no other borrow of this `EngineCtx` value is
-    // in use while a script callback runs.
-    Ok(f(unsafe { &mut *pointer }))
+    // SAFETY: `view` pointers came from a live frame in `activate` whose guard has not
+    // dropped. `from_script_view` sets `hub` to null so `ScriptHub` can never be borrowed
+    // through a callback, preserving exclusivity while VM code executes.
+    let mut ctx = unsafe { EngineCtx::from_script_view(view.world, view.session) };
+    Ok(f(&mut ctx))
 }
 
 /// Call a capability as the current script.

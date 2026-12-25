@@ -89,6 +89,10 @@
                 "type": "null"
               }
             ]
+          },
+          "world_tainted": {
+            "description": "`true` if any capability handler panicked during this session.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -101,7 +105,8 @@
           "stepping",
           "languages",
           "scripts",
-          "capabilities"
+          "capabilities",
+          "world_tainted"
         ],
         "$defs": {
           "ProjectInfo": {
@@ -280,7 +285,7 @@
       "name": "app.screenshot",
       "group": "app",
       "summary": "Capture the frame to a PNG and get a text preview",
-      "description": "Two-stage: the immediate result is {status:pending, path}; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview and dominant colors). Direct in-process calls receive only the placeholder.",
+      "description": "Two-stage: the immediate result is the accepted envelope `{op_id, capability, status, path}`; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview, dominant colors, session_id, world_rev).",
       "params": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "ScreenshotParams",
@@ -305,6 +310,35 @@
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "AnyValue"
+      },
+      "execution": "async",
+      "accepted": {
+        "type": "object",
+        "properties": {
+          "op_id": {
+            "type": "string",
+            "description": "Monotonic operation id (`op-<session_id>-<seq>`)."
+          },
+          "capability": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "running",
+              "succeeded",
+              "failed",
+              "timed_out",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "op_id",
+          "capability",
+          "status"
+        ]
       },
       "examples": [
         {
@@ -520,7 +554,7 @@
       "name": "app.step",
       "group": "app",
       "summary": "Advance N frames with a fixed delta while paused (deterministic)",
-      "description": "Pauses first if needed. The response arrives after the last frame with the result of `time.info`.",
+      "description": "Pauses first if needed. The response arrives after the last frame settles in Phase 6 with the result of `time.info`.",
       "params": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "StepParams",
@@ -548,6 +582,35 @@
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "AnyValue"
+      },
+      "execution": "async",
+      "accepted": {
+        "type": "object",
+        "properties": {
+          "op_id": {
+            "type": "string",
+            "description": "Monotonic operation id (`op-<session_id>-<seq>`)."
+          },
+          "capability": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "running",
+              "succeeded",
+              "failed",
+              "timed_out",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "op_id",
+          "capability",
+          "status"
+        ]
       },
       "examples": [
         {
@@ -1046,6 +1109,35 @@
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "AnyValue"
+      },
+      "execution": "async",
+      "accepted": {
+        "type": "object",
+        "properties": {
+          "op_id": {
+            "type": "string",
+            "description": "Monotonic operation id (`op-<session_id>-<seq>`)."
+          },
+          "capability": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "running",
+              "succeeded",
+              "failed",
+              "timed_out",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "op_id",
+          "capability",
+          "status"
+        ]
       },
       "examples": [
         {
@@ -2955,6 +3047,35 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "AnyValue"
       },
+      "execution": "async",
+      "accepted": {
+        "type": "object",
+        "properties": {
+          "op_id": {
+            "type": "string",
+            "description": "Monotonic operation id (`op-<session_id>-<seq>`)."
+          },
+          "capability": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "running",
+              "succeeded",
+              "failed",
+              "timed_out",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "op_id",
+          "capability",
+          "status"
+        ]
+      },
       "examples": [
         {
           "title": "a model",
@@ -3753,6 +3874,24 @@
               "result": {
                 "description": "JSON Schema of the result."
               },
+              "execution": {
+                "description": "Sync (default) or cross-frame async execution (ADR-0002).",
+                "$ref": "#/$defs/Execution"
+              },
+              "accepted": {
+                "description": "JSON Schema of the acceptance envelope; present only when `execution == Async`."
+              },
+              "behavior": {
+                "description": "Optional behavioral metadata (atomicity, side effects, retry/idempotency).",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Behavior"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "examples": {
                 "type": "array",
                 "items": {
@@ -3806,6 +3945,56 @@
               "result",
               "danger",
               "stability"
+            ]
+          },
+          "Execution": {
+            "description": "Whether a capability finishes within one frame or produces an async operation envelope.",
+            "type": "string",
+            "enum": [
+              "sync",
+              "async"
+            ]
+          },
+          "Behavior": {
+            "description": "Behavioral contract metadata for callers and planners (ADR-0002).",
+            "type": "object",
+            "properties": {
+              "atomicity": {
+                "$ref": "#/$defs/Atomicity"
+              },
+              "side_effects": {
+                "$ref": "#/$defs/SideEffects"
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "idempotent": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "atomicity",
+              "side_effects",
+              "retryable",
+              "idempotent"
+            ]
+          },
+          "Atomicity": {
+            "description": "Atomicity guarantee declared by a capability (ADR-0002).",
+            "type": "string",
+            "enum": [
+              "all",
+              "none",
+              "partial_reported"
+            ]
+          },
+          "SideEffects": {
+            "description": "Primary side-effect domain of a capability (ADR-0002).",
+            "type": "string",
+            "enum": [
+              "world",
+              "files",
+              "process"
             ]
           },
           "Example": {
@@ -3991,6 +4180,24 @@
               "result": {
                 "description": "JSON Schema of the result."
               },
+              "execution": {
+                "description": "Sync (default) or cross-frame async execution (ADR-0002).",
+                "$ref": "#/$defs/Execution"
+              },
+              "accepted": {
+                "description": "JSON Schema of the acceptance envelope; present only when `execution == Async`."
+              },
+              "behavior": {
+                "description": "Optional behavioral metadata (atomicity, side effects, retry/idempotency).",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Behavior"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "examples": {
                 "type": "array",
                 "items": {
@@ -4044,6 +4251,56 @@
               "result",
               "danger",
               "stability"
+            ]
+          },
+          "Execution": {
+            "description": "Whether a capability finishes within one frame or produces an async operation envelope.",
+            "type": "string",
+            "enum": [
+              "sync",
+              "async"
+            ]
+          },
+          "Behavior": {
+            "description": "Behavioral contract metadata for callers and planners (ADR-0002).",
+            "type": "object",
+            "properties": {
+              "atomicity": {
+                "$ref": "#/$defs/Atomicity"
+              },
+              "side_effects": {
+                "$ref": "#/$defs/SideEffects"
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "idempotent": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "atomicity",
+              "side_effects",
+              "retryable",
+              "idempotent"
+            ]
+          },
+          "Atomicity": {
+            "description": "Atomicity guarantee declared by a capability (ADR-0002).",
+            "type": "string",
+            "enum": [
+              "all",
+              "none",
+              "partial_reported"
+            ]
+          },
+          "SideEffects": {
+            "description": "Primary side-effect domain of a capability (ADR-0002).",
+            "type": "string",
+            "enum": [
+              "world",
+              "files",
+              "process"
             ]
           },
           "Example": {

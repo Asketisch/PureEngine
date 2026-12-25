@@ -63,6 +63,66 @@ impl Example {
     }
 }
 
+/// Whether a capability finishes within one frame or produces an async operation envelope.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Execution {
+    #[default]
+    Sync,
+    Async,
+}
+
+impl Execution {
+    pub fn is_sync(&self) -> bool {
+        matches!(self, Self::Sync)
+    }
+}
+
+/// Atomicity guarantee declared by a capability (ADR-0002).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Atomicity {
+    All,
+    #[default]
+    None,
+    PartialReported,
+}
+
+/// Primary side-effect domain of a capability (ADR-0002).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SideEffects {
+    #[default]
+    World,
+    Files,
+    Process,
+}
+
+/// Behavioral contract metadata for callers and planners (ADR-0002).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct Behavior {
+    pub atomicity: Atomicity,
+    pub side_effects: SideEffects,
+    pub retryable: bool,
+    pub idempotent: bool,
+}
+
+/// Shared JSON Schema for the ADR-0002 async acceptance envelope (`{op_id, capability, status}`).
+pub fn accepted_envelope_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "op_id": { "type": "string", "description": "Monotonic operation id (`op-<session_id>-<seq>`)." },
+            "capability": { "type": "string" },
+            "status": {
+                "type": "string",
+                "enum": ["accepted", "running", "succeeded", "failed", "timed_out", "cancelled"]
+            }
+        },
+        "required": ["op_id", "capability", "status"]
+    })
+}
+
 /// The machine-readable description of one capability.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CapabilitySpec {
@@ -78,6 +138,15 @@ pub struct CapabilitySpec {
     pub params: Option<Value>,
     /// JSON Schema of the result.
     pub result: Value,
+    /// Sync (default) or cross-frame async execution (ADR-0002).
+    #[serde(default, skip_serializing_if = "Execution::is_sync")]
+    pub execution: Execution,
+    /// JSON Schema of the acceptance envelope; present only when `execution == Async`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<Value>,
+    /// Optional behavioral metadata (atomicity, side effects, retry/idempotency).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behavior: Option<Behavior>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<Example>,
     /// Error codes this capability can return beyond the common ones.
@@ -163,6 +232,9 @@ impl<C: 'static> Registry<C> {
                 description: String::new(),
                 params: if params.is_null() { None } else { Some(params) },
                 result: schema_of::<R>(),
+                execution: Execution::Sync,
+                accepted: None,
+                behavior: None,
                 examples: Vec::new(),
                 errors: Vec::new(),
                 danger: Danger::Mutating,
@@ -409,6 +481,19 @@ where
         self
     }
 
+    /// Mark this capability as cross-frame async with the given acceptance envelope Schema.
+    pub fn async_op(mut self, accepted: Value) -> Self {
+        self.spec.execution = Execution::Async;
+        self.spec.accepted = Some(accepted);
+        self
+    }
+
+    /// Declare optional behavioral metadata (atomicity, side effects, retry/idempotency).
+    pub fn behavior(mut self, behavior: Behavior) -> Self {
+        self.spec.behavior = Some(behavior);
+        self
+    }
+
     /// Finish registration with the typed handler.
     pub fn handler(self, handler: TypedHandler<C, P, R>) {
         let takes_no_params = self.spec.params.is_none();
@@ -567,6 +652,33 @@ mod tests {
             add["params"]["properties"]["amount"]["description"],
             "Amount to add."
         );
+        assert!(add.get("execution").is_none());
+        assert!(add.get("accepted").is_none());
+    }
+
+    #[test]
+    fn async_capability_exposes_execution_and_accepted_schema() {
+        let mut reg: Registry<Ctx> = Registry::new();
+        reg.capability::<(), Value>("job.run", "Runs across frames")
+            .async_op(accepted_envelope_schema())
+            .behavior(Behavior {
+                atomicity: Atomicity::PartialReported,
+                side_effects: SideEffects::Files,
+                retryable: true,
+                idempotent: false,
+            })
+            .handler(|_: &mut Ctx, ()| Ok(json!({ "ok": true })));
+        let spec = reg.get("job.run").unwrap();
+        let val = serde_json::to_value(spec).unwrap();
+        assert_eq!(val["execution"], "async");
+        assert_eq!(
+            val["accepted"]["required"],
+            json!(["op_id", "capability", "status"])
+        );
+        assert_eq!(val["behavior"]["atomicity"], "partial_reported");
+        assert_eq!(val["behavior"]["side_effects"], "files");
+        assert_eq!(val["behavior"]["retryable"], true);
+        assert_eq!(val["behavior"]["idempotent"], false);
     }
 
     #[cfg(feature = "schema-check")]

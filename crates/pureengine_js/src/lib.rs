@@ -42,6 +42,7 @@ struct LoadedScript {
     context: Context,
     deadline: Arc<Mutex<Instant>>,
     hooks: Vec<String>,
+    watched: Vec<String>,
     source: String,
     load_ms: u64,
     error: Option<String>,
@@ -173,6 +174,7 @@ impl ScriptHost for JsHost {
         }
         reset_deadline(&deadline, self.timeout_ms);
         let hooks = read_hooks(&context);
+        let watched: Vec<String> = modules.keys().cloned().collect();
         let load_ms = started.elapsed().as_millis() as u64;
         let script = LoadedScript {
             id: id.to_string(),
@@ -180,6 +182,7 @@ impl ScriptHost for JsHost {
             context,
             deadline,
             hooks,
+            watched,
             source: source.to_string(),
             load_ms,
             error: load_error.clone(),
@@ -276,6 +279,14 @@ impl ScriptHost for JsHost {
                     ..Default::default()
                 });
             }
+            // Drain ready microtasks synchronously inside the callback boundary (scripting.md §8);
+            // the runtime interrupt handler enforces the same timeout deadline.
+            if let Err(err) = ctx.drain_jobs() {
+                failures.push(ScriptFailure {
+                    message: format!("microtask error: {err:?}"),
+                    ..Default::default()
+                });
+            }
             failures
         });
         for mut f in failures {
@@ -289,6 +300,13 @@ impl ScriptHost for JsHost {
 
     fn source_matches(&self, id: &str, source: &str) -> bool {
         self.scripts.get(id).is_some_and(|s| s.source == source)
+    }
+
+    fn watched_files(&self, id: &str) -> Vec<String> {
+        self.scripts
+            .get(id)
+            .map(|s| s.watched.clone())
+            .unwrap_or_default()
     }
 }
 

@@ -456,3 +456,39 @@ fn js_hot_reload_rejects_symlink_outside_project() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn emit_drains_microtasks_synchronously_inside_callback() {
+    let mut ctx = TestCtx::new();
+    let src = r#"
+        engine.on("update", () => {
+            Promise.resolve().then(() => {
+                engine.call("log.write", { level: "info", message: "microtask-ran" });
+            });
+        });
+    "#;
+    let logs = ctx
+        .with(|ctx, hub| {
+            hub.add_host(js_host(&pureengine::project::ScriptsConfig::default()));
+            let _guard = pureengine::bridge::activate(ctx);
+            ctx.in_vm(|ctx, hub| {
+                hub.load(ctx, "scripts/micro.js", src).unwrap();
+                hub.emit(
+                    ctx,
+                    "update",
+                    json!({ "dt": 0.016, "elapsed": 0.0, "frame": 1 }),
+                );
+            })
+            .unwrap();
+            ctx.session()
+                .log
+                .tail(20, pureengine::log_buffer::LogLevel::Trace, None)
+                .0
+        })
+        .unwrap();
+    assert!(
+        logs.iter()
+            .any(|entry| entry.message.contains("microtask-ran")),
+        "expected microtask log synchronously after emit: {logs:?}"
+    );
+}

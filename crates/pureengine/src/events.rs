@@ -79,7 +79,36 @@ pub const FRAME_EVENTS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Events actively subscribed by at least one loaded script (updated after init/load/reload).
+#[derive(Resource, Default, Debug)]
+pub struct SubscribedEvents {
+    hooks: std::collections::HashSet<String>,
+}
+
+impl SubscribedEvents {
+    pub fn update_from_hooks(&mut self, hooks: impl IntoIterator<Item = String>) {
+        self.hooks.clear();
+        self.hooks.extend(hooks);
+    }
+
+    pub fn wants(&self, message_name: &str) -> bool {
+        if self.hooks.contains(message_name) {
+            return true;
+        }
+        match message_name {
+            "KeyboardInput" => self.hooks.contains("key_down") || self.hooks.contains("key_up"),
+            "MouseButtonInput" => {
+                self.hooks.contains("mouse_down") || self.hooks.contains("mouse_up")
+            }
+            "CursorMoved" => self.hooks.contains("mouse_move"),
+            "MouseWheel" => self.hooks.contains("wheel"),
+            _ => false,
+        }
+    }
+}
+
 pub fn register(app: &mut App) {
+    app.init_resource::<SubscribedEvents>();
     macro_rules! add {
         ($(($ty:ty, $name:literal)),* $(,)?) => {
             $(app.add_systems(First, tap::<$ty>.in_set(EventTaps));)*
@@ -92,9 +121,17 @@ fn tap<E: Message + Reflect + bevy::reflect::TypePath>(
     mut reader: MessageReader<E>,
     registry: Res<AppTypeRegistry>,
     mut queue: ResMut<EventQueue>,
+    subscribed: Option<Res<SubscribedEvents>>,
     scratch: Local<World>,
 ) {
     let name = short_name(<E as bevy::reflect::TypePath>::type_path());
+    if let Some(sub) = subscribed
+        && !sub.wants(&name)
+    {
+        // Drain unsubscribed messages so they do not pile up for a later subscriber.
+        for _ in reader.read() {}
+        return;
+    }
     let mut converted = Vec::new();
     {
         let registry = registry.read();

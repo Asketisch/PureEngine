@@ -685,6 +685,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .example("a sprite sheet", json!({ "path": "sprites/player.png" }))
         .permission(permission::FS_READ)
         .requires("assets")
+        .async_op(pure_spec::registry::accepted_envelope_schema())
         .handler(load);
 
     registry

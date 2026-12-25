@@ -122,6 +122,11 @@ pub trait ScriptHost: 'static {
     fn source_matches(&self, _id: &str, _source: &str) -> bool {
         true
     }
+
+    /// Dependency specifiers/paths watched alongside script `id`.
+    fn watched_files(&self, _id: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Relative module specifiers referenced by a script source (Lua `require`, JS `import`).
@@ -166,33 +171,47 @@ fn normalize_relative(path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Read the project-relative modules a script references, confined to `root`.
-/// Keys are the specifiers exactly as written in the source (what the host looks up).
+/// Read the project-relative module tree a script references (recursive, cycle-safe),
+/// confined to `root`. Keys are the specifiers as written in the source.
 pub fn collect_modules(root: &Path, entry_id: &str, source: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    let entry_dir = Path::new(entry_id)
-        .parent()
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default();
-    for spec in module_specifiers(source) {
-        // Bare specifiers are Lua's `require("lib")`; "pureengine" simply finds no
-        // file and is skipped, keeping resolution confined to the project root.
-        let joined = if entry_dir.is_empty() {
-            spec.clone()
-        } else {
-            format!("{entry_dir}/{spec}")
-        };
-        let Some(rel) = normalize_relative(&joined) else {
-            continue;
-        };
-        // Lua's `require("lib")` omits the extension; try the literal path first.
-        for candidate in [rel.clone(), format!("{rel}.lua")] {
-            let Ok(path) = crate::project::resolve_script_path(root, Path::new(&candidate)) else {
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(entry_id.replace('\\', "/"));
+    let mut queue = VecDeque::new();
+    queue.push_back((entry_id.replace('\\', "/"), source.to_string()));
+    while let Some((current_id, current_src)) = queue.pop_front() {
+        let base_dir = Path::new(&current_id)
+            .parent()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        for spec in module_specifiers(&current_src) {
+            // Bare specifiers are Lua's `require("lib")`; "pureengine" simply finds no
+            // file and is skipped, keeping resolution confined to the project root.
+            let joined = if base_dir.is_empty() {
+                spec.clone()
+            } else {
+                format!("{base_dir}/{spec}")
+            };
+            let Some(rel) = normalize_relative(&joined) else {
                 continue;
             };
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                out.insert(spec.clone(), text);
-                break;
+            for candidate in [
+                rel.clone(),
+                format!("{rel}.lua"),
+                format!("{rel}.ts"),
+                format!("{rel}.js"),
+            ] {
+                let Ok(path) = crate::project::resolve_script_path(root, Path::new(&candidate))
+                else {
+                    continue;
+                };
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    out.entry(spec.clone()).or_insert_with(|| text.clone());
+                    if visited.insert(candidate.clone()) {
+                        queue.push_back((candidate, text));
+                    }
+                    break;
+                }
             }
         }
     }
@@ -566,18 +585,33 @@ impl ScriptHub {
         let count = sources.len();
         for (id, source) in sources {
             if self.config.clean_on_reload {
-                // Capture pre-existing ownership before loading so a failed reload preserves
-                // the old script's world state, and a successful reload cleans only objects
-                // from the previous run (not newly spawned ones from top-level/init).
-                // Note: `unload` hook is not fired on the old VM here because `ScriptHost`
-                // has no separate validate/swap step yet (tracked in followup Phase 3).
+                // Ratified ADR / scripting §10 decision (2026-12-24): execute candidate in the
+                // real world after snapshotting pre-reload ownership. On success, clean only
+                // previous entities/assets (preserving newly spawned ones). On failure, roll
+                // back only objects newly created during the failed load (preserving v1).
                 let prev = self.snapshot_owned(ctx, &id);
                 match self.load(ctx, &id, &source) {
                     Ok(_) => self.cleanup_snapshot(ctx, &id, &prev),
-                    Err(err) => ctx.log(
-                        crate::log_buffer::LogLevel::Warn,
-                        format!("hot reload of `{id}` failed: {err}"),
-                    ),
+                    Err(err) => {
+                        let after = self.snapshot_owned(ctx, &id);
+                        let delta = OwnedSnapshot {
+                            entities: after
+                                .entities
+                                .into_iter()
+                                .filter(|e| !prev.entities.contains(e))
+                                .collect(),
+                            assets: after
+                                .assets
+                                .into_iter()
+                                .filter(|pair| !prev.assets.contains(pair))
+                                .collect(),
+                        };
+                        self.cleanup_snapshot(ctx, &id, &delta);
+                        ctx.log(
+                            crate::log_buffer::LogLevel::Warn,
+                            format!("hot reload of `{id}` failed: {err}"),
+                        );
+                    }
                 }
             } else if let Err(err) = self.load(ctx, &id, &source) {
                 ctx.log(
@@ -634,6 +668,9 @@ impl ScriptHost for Box<dyn ScriptHost> {
     fn source_matches(&self, id: &str, source: &str) -> bool {
         (**self).source_matches(id, source)
     }
+    fn watched_files(&self, id: &str) -> Vec<String> {
+        (**self).watched_files(id)
+    }
 }
 
 /// Turn a host error into a `SCRIPT_ERROR` with language context.
@@ -688,6 +725,32 @@ local bad = require("../../outside")
         );
         // Escaping the project root is never read.
         assert!(!modules.contains_key("../../outside"), "{modules:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collect_modules_recurses_and_breaks_cycles() {
+        let root = std::env::temp_dir().join(format!("pure-modules-rec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("scripts/sub")).unwrap();
+        std::fs::write(
+            root.join("scripts/a.lua"),
+            r#"local b = require("./sub/b.lua")"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("scripts/sub/b.lua"),
+            r#"local a = require("../a.lua")
+local c = require("./c")"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("scripts/sub/c.lua"), "return 99").unwrap();
+        let entry = r#"local a = require("./a.lua")"#;
+        let modules = collect_modules(&root, "scripts/main.lua", entry);
+        assert!(modules.contains_key("./a.lua"), "{modules:?}");
+        assert!(modules.contains_key("./sub/b.lua"), "{modules:?}");
+        assert!(modules.contains_key("./c"), "{modules:?}");
+        assert_eq!(modules.get("./c").map(String::as_str), Some("return 99"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -763,6 +826,13 @@ local bad = require("../../outside")
                 source: &str,
                 _modules: &BTreeMap<String, String>,
             ) -> Result<ScriptInfo, EngineError> {
+                if source.contains("SPAWN") {
+                    let ent = ctx
+                        .world()
+                        .spawn(crate::engine::ScriptOwned(vec![id.to_string()]))
+                        .id();
+                    self.spawned.push(ent);
+                }
                 if source.contains("BROKEN") {
                     let info = ScriptInfo {
                         id: id.to_string(),
@@ -775,13 +845,6 @@ local bad = require("../../outside")
                     self.scripts
                         .insert(id.to_string(), (info, source.to_string()));
                     return Err(EngineError::new(ErrorCode::ScriptError, "syntax error"));
-                }
-                if source.contains("SPAWN") {
-                    let ent = ctx
-                        .world()
-                        .spawn(crate::engine::ScriptOwned(vec![id.to_string()]))
-                        .id();
-                    self.spawned.push(ent);
                 }
                 let info = ScriptInfo {
                     id: id.to_string(),
@@ -872,8 +935,8 @@ local bad = require("../../outside")
                 .expect("v1 entity spawned")
         };
 
-        // Broken edit: must not delete old_ent or decrement shared ownership.
-        std::fs::write(&entry, "BROKEN").unwrap();
+        // Broken edit that spawns before throwing: old_ent stays and candidate is rolled back.
+        std::fs::write(&entry, "SPAWN BROKEN").unwrap();
         {
             let mut ctx = EngineCtx::new(&mut world, &mut session, &mut hub);
             let reloaded = ctx.in_vm(|ctx, hub| hub.reload_changed(ctx, &root));
@@ -882,6 +945,16 @@ local bad = require("../../outside")
         assert!(
             world.get_entity(old_ent).is_ok(),
             "failed reload must preserve previously owned entity"
+        );
+        let surviving_after_fail = {
+            let mut q = world.query::<(bevy::ecs::entity::Entity, &crate::engine::ScriptOwned)>();
+            q.iter(&world)
+                .filter(|(e, o)| *e != shared && o.0 == vec!["scripts/main.lua".to_string()])
+                .count()
+        };
+        assert_eq!(
+            surviving_after_fail, 1,
+            "entity spawned by failed candidate reload must be rolled back"
         );
         assert_eq!(
             world.get::<crate::engine::ScriptOwned>(shared).unwrap().0,

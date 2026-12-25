@@ -46,11 +46,15 @@ pub enum Pending {
         /// Requested by the host for `--screenshot-at-exit` (nothing to send back).
         for_exit: bool,
     },
-    /// `app.step`: done once the requested frames have run.
+    /// `app.step`: done once the requested frames have settled in Phase 6.
     Step {
         id: Option<RequestId>,
         op_id: String,
+        requested_frames: u32,
+        completed_frames: u32,
+        inflight_step: u8,
         started: Instant,
+        last_progress: Instant,
     },
     /// `asset.load`: waiting for the asset and everything it depends on.
     Load {
@@ -93,6 +97,19 @@ impl Pending {
         }
     }
 
+    /// Current three-counter snapshot if this is a step operation.
+    pub fn step_progress(&self) -> Option<(u32, u32, u8)> {
+        match self {
+            Self::Step {
+                requested_frames,
+                completed_frames,
+                inflight_step,
+                ..
+            } => Some((*requested_frames, *completed_frames, *inflight_step)),
+            _ => None,
+        }
+    }
+
     /// Tell `app.step` / `app.screenshot` / `asset.load` that something is still running.
     pub fn busy_message(&self) -> String {
         let what = match self {
@@ -129,12 +146,12 @@ pub fn pump(ctx: &mut EngineCtx) {
         .unwrap_or_default();
     ctx.session().wire_inbox.extend(incoming);
 
-    // Phase-1 bypass: read-only diagnostics and operation.* run even while pending.
+    // Phase-1 control bypass: read-only diagnostics and operation.* never starve behind Pending.
     let mut bypassed: Vec<pure_spec::rpc::Request> = Vec::new();
     {
         let mut keep = Vec::new();
         for req in ctx.session().wire_inbox.drain(..) {
-            let is_bypass = matches!(&req, RpcInput::Request(r) if is_bypass_method(&r.method));
+            let is_bypass = matches!(&req, RpcInput::Request(r) if is_bypass_request(r));
             if is_bypass {
                 bypassed.push(match req {
                     RpcInput::Request(r) => r,
@@ -154,7 +171,7 @@ pub fn pump(ctx: &mut EngineCtx) {
                 reply(ctx, id, result);
             }
             // A bypass that went pending (shouldn't: diagnostics are instant) is queued back.
-            if ctx.session().pending.is_some() {
+            if ctx.session().pending.is_some() && !is_bypass_request(&req) {
                 ctx.session().wire_inbox.push_front(RpcInput::Request(req));
                 break;
             }
@@ -170,12 +187,14 @@ pub fn pump(ctx: &mut EngineCtx) {
                 if let Some(obj) = value.as_object_mut() {
                     obj.insert("op_id".to_string(), json!(op_id));
                 }
+                emit_domain_event(ctx, capability, &op_id, Ok(&value));
                 notify_terminal(ctx, &op_id, capability, Some(&value), None);
                 reply(ctx, pending.id().cloned(), Ok(value));
             }
             Progress::Failed(err) => {
                 record_pending_wait(ctx, &pending);
                 ctx.session().pending = None;
+                emit_domain_event(ctx, capability, &op_id, Err(&err));
                 notify_terminal(ctx, &op_id, capability, None, Some(&err));
                 reply(ctx, pending.id().cloned(), Err(err));
             }
@@ -271,9 +290,10 @@ fn serve(ctx: &mut EngineCtx, request: &Request) -> Outcome {
         other => (other, params),
     };
     ctx.session().current_request = request.id.clone();
+    let had_pending = ctx.session().pending.is_some();
     let origin = ctx.session().default_origin.clone();
     let result = ctx.call_as(origin, name, params);
-    let went_pending = ctx.session().pending.is_some();
+    let went_pending = !had_pending && ctx.session().pending.is_some();
     ctx.session().current_request = None;
     if went_pending {
         return Outcome::Pending;
@@ -309,11 +329,115 @@ fn notify_terminal(
     let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, "operation_completed", payload));
 }
 
-pub fn is_bypass_method(method: &str) -> bool {
-    // Only operation.* bypass: strict request ordering is preserved for all
-    // other methods (parse errors and pings stay behind an earlier pending).
-    matches!(method, "operation.status" | "operation.cancel")
+fn emit_domain_event(
+    ctx: &mut EngineCtx,
+    capability: &str,
+    op_id: &str,
+    outcome: Result<&Value, &EngineError>,
+) {
+    match (capability, outcome) {
+        ("asset.load", Ok(val)) => {
+            let mut payload = val.clone();
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("op_id".to_string(), json!(op_id));
+            }
+            let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, "asset_loaded", payload));
+        }
+        ("asset.load", Err(err)) => {
+            let payload = json!({
+                "op_id": op_id,
+                "capability": capability,
+                "error": err.to_value(),
+            });
+            let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, "asset_load_failed", payload));
+        }
+        ("scene.spawn", Ok(val)) => {
+            let mut payload = val.clone();
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("op_id".to_string(), json!(op_id));
+            }
+            let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, "scene_spawned", payload));
+        }
+        _ => {}
+    }
 }
+
+pub fn is_bypass_method(method: &str) -> bool {
+    matches!(
+        method,
+        "ping"
+            | "system.ping"
+            | "app.info"
+            | "app.stats"
+            | "log.tail"
+            | "log.errors"
+            | "operation.status"
+            | "operation.cancel"
+    )
+}
+
+fn is_bypass_request(request: &Request) -> bool {
+    if is_bypass_method(&request.method) {
+        return true;
+    }
+    request.method == "call"
+        && request
+            .params
+            .as_ref()
+            .and_then(|p| p.get("capability"))
+            .and_then(Value::as_str)
+            .is_some_and(is_bypass_method)
+}
+
+/// Phase-4 hook: mark an active `Pending::Step` as having entered a simulation frame.
+pub(crate) fn mark_step_inflight(ctx: &mut EngineCtx) {
+    if let Some(Pending::Step { inflight_step, .. }) = &mut ctx.session().pending {
+        *inflight_step = 1;
+    }
+}
+
+/// Phase-6 hook: settle an inflight simulation step after `TransformSystems::Propagate`.
+/// Returns `true` if a step frame completed.
+pub(crate) fn settle_step_phase6(ctx: &mut EngineCtx) -> bool {
+    let mut finished: Option<(Pending, String)> = None;
+    let mut progressed = false;
+    if let Some(Pending::Step {
+        requested_frames,
+        completed_frames,
+        inflight_step,
+        last_progress,
+        op_id,
+        ..
+    }) = &mut ctx.session().pending
+        && *inflight_step == 1
+    {
+        *inflight_step = 0;
+        *completed_frames = completed_frames.saturating_add(1);
+        *last_progress = Instant::now();
+        progressed = true;
+        if *completed_frames >= *requested_frames {
+            let done_op = op_id.clone();
+            if let Some(pending) = ctx.session().pending.clone() {
+                finished = Some((pending, done_op));
+            }
+        }
+    }
+    if let Some((pending, op_id)) = finished {
+        let capability = pending_capability(&pending);
+        record_pending_wait(ctx, &pending);
+        ctx.session().pending = None;
+        let mut value = ctx
+            .call_as(Origin::Host, "time.info", Value::Null)
+            .unwrap_or_else(|err| json!({ "error": err.to_value() }));
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("op_id".to_string(), json!(op_id));
+        }
+        notify_terminal(ctx, &op_id, capability, Some(&value), None);
+        reply(ctx, pending.id().cloned(), Ok(value));
+    }
+    progressed
+}
+
 pub fn pending_capability(p: &Pending) -> &'static str {
     match p {
         Pending::Screenshot { .. } => "app.screenshot",
@@ -349,10 +473,13 @@ fn advance(ctx: &mut EngineCtx, pending: &Pending) -> Progress {
             for_exit,
             ..
         } => {
+            let current_sid = ctx.session().session_id.clone();
             let capture =
                 ctx.world()
                     .get_resource_mut::<PendingCaptures>()
                     .and_then(|mut queue| {
+                        // Drop late captures belonging to a different session before matching.
+                        queue.0.retain(|c| c.session_id == current_sid);
                         let index = queue
                             .0
                             .iter()
@@ -392,14 +519,43 @@ fn advance(ctx: &mut EngineCtx, pending: &Pending) -> Progress {
                 }
             }
         }
-        Pending::Step { .. } => {
-            // Stepping ends when the requested frames have run — or when something resumed
-            // the app, which clears the remaining steps.
-            if ctx.session().paused && (ctx.session().actions.steps > 0 || ctx.session().stepping) {
-                return Progress::Waiting;
+        Pending::Step {
+            requested_frames,
+            completed_frames,
+            inflight_step,
+            last_progress,
+            ..
+        } => {
+            // Normal completion happens in Phase 6 (`settle_step_phase6`). Here we handle
+            // external resume/cancellation clearing the remaining steps or stall timeouts.
+            if *completed_frames >= *requested_frames
+                || !ctx.session().paused
+                || (ctx.session().actions.steps == 0 && !ctx.session().stepping)
+            {
+                let mut result = ctx
+                    .call_as(Origin::Host, "time.info", Value::Null)
+                    .unwrap_or_else(|err| json!({ "error": err.to_value() }));
+                if *completed_frames < *requested_frames
+                    && let Some(obj) = result.as_object_mut()
+                {
+                    obj.insert("requested_frames".to_string(), json!(requested_frames));
+                    obj.insert("completed_frames".to_string(), json!(completed_frames));
+                    obj.insert("inflight_step".to_string(), json!(inflight_step));
+                }
+                return Progress::Done(result);
             }
-            let result = ctx.call_as(Origin::Host, "time.info", Value::Null);
-            Progress::Done(result.unwrap_or_else(|err| json!({ "error": err.to_value() })))
+            if last_progress.elapsed() > PENDING_TIMEOUT {
+                return Progress::Failed(
+                    EngineError::timeout("app.step made no progress within 30s").with_details(
+                        json!({
+                            "requested_frames": requested_frames,
+                            "completed_frames": completed_frames,
+                            "inflight_step": inflight_step,
+                        }),
+                    ),
+                );
+            }
+            Progress::Waiting
         }
         Pending::Load {
             path,

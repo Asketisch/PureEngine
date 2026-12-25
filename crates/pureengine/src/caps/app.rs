@@ -75,6 +75,8 @@ pub struct AppInfo {
     pub window: Option<WindowInfo>,
     /// `null` until the renderer is up.
     pub renderer: Option<RendererInfo>,
+    /// `true` if any capability handler panicked during this session.
+    pub world_tainted: bool,
 }
 
 fn project_info(ctx: &mut EngineCtx) -> Option<ProjectInfo> {
@@ -110,7 +112,7 @@ fn renderer_info(ctx: &mut EngineCtx) -> Option<RendererInfo> {
 }
 
 fn info(ctx: &mut EngineCtx, (): ()) -> Result<AppInfo> {
-    let (frame, uptime, paused, stepping, mode) = {
+    let (frame, uptime, paused, stepping, mode, world_tainted) = {
         let session = ctx.session();
         (
             session.frame,
@@ -118,6 +120,7 @@ fn info(ctx: &mut EngineCtx, (): ()) -> Result<AppInfo> {
             session.paused,
             session.actions.steps,
             session.mode,
+            session.world_tainted,
         )
     };
     let project = project_info(ctx);
@@ -150,6 +153,7 @@ fn info(ctx: &mut EngineCtx, (): ()) -> Result<AppInfo> {
         capabilities,
         window,
         renderer,
+        world_tainted,
     })
 }
 
@@ -307,10 +311,15 @@ fn step(ctx: &mut EngineCtx, params: StepParams) -> Result<Value> {
         let session = ctx.session();
         session.paused = true;
         session.actions.steps += frames;
+        let now = std::time::Instant::now();
         session.set_pending(Pending::Step {
             id,
             op_id: op_id.clone(),
-            started: std::time::Instant::now(),
+            requested_frames: frames,
+            completed_frames: 0,
+            inflight_step: 0,
+            started: now,
+            last_progress: now,
         });
     }
     Ok(json!({ "op_id": op_id, "capability": "app.step", "status": "accepted", "frames": frames }))
@@ -416,8 +425,9 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
 
     registry
         .capability::<StepParams, Value>("app.step", "Advance N frames with a fixed delta while paused (deterministic)")
-        .description("Pauses first if needed. The response arrives after the last frame with the result of `time.info`.")
+        .description("Pauses first if needed. The response arrives after the last frame settles in Phase 6 with the result of `time.info`.")
         .permission(permission::ENGINE_CONTROL)
+        .async_op(pure_spec::registry::accepted_envelope_schema())
         .example("ten deterministic frames", json!({ "frames": 10 }))
         .handler(step);
 
@@ -444,9 +454,10 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
 
     registry
         .capability::<screenshot::ScreenshotParams, Value>("app.screenshot", "Capture the frame to a PNG and get a text preview")
-        .description("Two-stage: the immediate result is {status:pending, path}; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview and dominant colors). Direct in-process calls receive only the placeholder.")
+        .description("Two-stage: the immediate result is the accepted envelope `{op_id, capability, status, path}`; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview, dominant colors, session_id, world_rev).")
         .permission(permission::FS_WRITE)
         .requires("render")
+        .async_op(pure_spec::registry::accepted_envelope_schema())
         .example("with preview", json!({ "path": "shots/frame.png" }))
         .handler(|ctx, params| screenshot::request(ctx, params.path, params.ascii, false));
 }

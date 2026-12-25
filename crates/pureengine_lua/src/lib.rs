@@ -53,6 +53,7 @@ struct LoadedScript {
     handlers: BTreeMap<String, Vec<Function>>,
     /// Source text (for hot-reload comparison).
     source: String,
+    watched: Vec<String>,
     load_ms: u64,
     error: Option<String>,
 }
@@ -170,6 +171,7 @@ impl ScriptHost for LuaHost {
             lua,
             handlers: BTreeMap::new(),
             source: source.to_string(),
+            watched: modules.keys().cloned().collect(),
             load_ms,
             error: failure.as_ref().map(|f| f.message.clone()),
         };
@@ -287,6 +289,13 @@ impl ScriptHost for LuaHost {
 
     fn source_matches(&self, id: &str, source: &str) -> bool {
         self.scripts.get(id).is_some_and(|s| s.source == source)
+    }
+
+    fn watched_files(&self, id: &str) -> Vec<String> {
+        self.scripts
+            .get(id)
+            .map(|s| s.watched.clone())
+            .unwrap_or_default()
     }
 }
 

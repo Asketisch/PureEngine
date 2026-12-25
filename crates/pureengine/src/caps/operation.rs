@@ -70,11 +70,23 @@ fn cancel(ctx: &mut EngineCtx, p: CancelParams) -> Result<Value> {
             )));
         }
     }
-    let cap = crate::rpc::pending_capability(ctx.session().pending.as_ref().unwrap()).to_string();
+    let (cap, progress) = {
+        let p = ctx.session().pending.as_ref().unwrap();
+        (
+            crate::rpc::pending_capability(p).to_string(),
+            p.step_progress(),
+        )
+    };
     ctx.session().pending = None;
     ctx.session().actions.steps = 0;
     ctx.session().stepping = false;
-    Ok(json!({"status":"cancelled","capability":cap,"op_id":p.op_id}))
+    let mut out = json!({"status":"cancelled","capability":cap,"op_id":p.op_id});
+    if let Some((requested_frames, completed_frames, inflight_step)) = progress {
+        out["requested_frames"] = json!(requested_frames);
+        out["completed_frames"] = json!(completed_frames);
+        out["inflight_step"] = json!(inflight_step);
+    }
+    Ok(out)
 }
 pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry

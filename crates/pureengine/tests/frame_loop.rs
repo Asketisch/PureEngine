@@ -357,3 +357,298 @@ fn assert_blue_cube_present(path: &std::path::Path, what: &str) {
         "{what}: blue-cluster mean {mean:?} is not blue-dominant"
     );
 }
+
+#[test]
+fn same_frame_input_event_and_global_transform_propagation() {
+    use std::sync::{Arc, Mutex};
+    struct EventRecorder(Arc<Mutex<Vec<(String, serde_json::Value)>>>);
+    impl pureengine::script::ScriptHost for EventRecorder {
+        fn language(&self) -> pureengine::project::Language {
+            pureengine::project::Language::Lua
+        }
+        fn load(
+            &mut self,
+            _ctx: &mut pureengine::ctx::EngineCtx,
+            _id: &str,
+            _source: &str,
+            _modules: &std::collections::BTreeMap<String, String>,
+        ) -> Result<pureengine::script::ScriptInfo, pure_spec::EngineError> {
+            Err(pure_spec::EngineError::unsupported("unused"))
+        }
+        fn unload(&mut self, _id: &str) -> bool {
+            false
+        }
+        fn list(&self) -> Vec<pureengine::script::ScriptInfo> {
+            vec![pureengine::script::ScriptInfo {
+                id: "scripts/rec.lua".into(),
+                language: pureengine::project::Language::Lua,
+                status: pureengine::script::ScriptStatus::Loaded,
+                hooks: vec!["key_down".into()],
+                load_ms: 0,
+                error: None,
+            }]
+        }
+        fn eval(
+            &mut self,
+            _ctx: &mut pureengine::ctx::EngineCtx,
+            _code: &str,
+            _name: &str,
+        ) -> Result<serde_json::Value, pure_spec::EngineError> {
+            Ok(serde_json::Value::Null)
+        }
+        fn emit(
+            &mut self,
+            ctx: &mut pureengine::ctx::EngineCtx,
+            event: &str,
+            payload: serde_json::Value,
+        ) {
+            if event == "key_down" {
+                let mut entry = payload;
+                entry["__frame"] = json!(ctx.frame());
+                self.0.lock().unwrap().push((event.to_string(), entry));
+            }
+        }
+        fn emit_to(
+            &mut self,
+            _ctx: &mut pureengine::ctx::EngineCtx,
+            _id: &str,
+            _event: &str,
+            _payload: serde_json::Value,
+        ) -> Result<(), pure_spec::EngineError> {
+            Ok(())
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut config = EngineConfig::no_render();
+    config.fixed_dt = Some(1.0 / 60.0);
+    config.rpc = true;
+    let mut hosts = Hosts::default();
+    hosts.scripts.push(Box::new(EventRecorder(seen.clone())));
+    let mut engine = Engine::build(config, hosts).unwrap();
+    engine.start_manual(false);
+
+    // Frame 2: inject KeyW in Phase 1 and verify key_down fires in the SAME frame (Phase 3),
+    // and spawn parent + child whose GlobalTransform propagates in Phase 5.
+    engine.push_request(request(
+        1,
+        "input.key",
+        json!({ "key": "KeyW", "down": true }),
+    ));
+    engine.push_request(request(
+        2,
+        "world.spawn",
+        json!({ "components": { "Name": "parent", "Transform": { "translation": [10.0, 0.0, 0.0] } } }),
+    ));
+    engine.tick();
+
+    let events = seen.lock().unwrap().clone();
+    let out: Vec<serde_json::Value> = engine
+        .take_output()
+        .into_iter()
+        .map(|l| serde_json::from_str(&l).unwrap())
+        .collect();
+    assert!(
+        out.iter().any(|r| r["id"] == 1 && r.get("error").is_none()),
+        "input.key must succeed: {out:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|(name, p)| name == "key_down" && p["key"] == "KeyW" && p["__frame"] == 2),
+        "expected same-frame key_down on frame 2, got: {events:?}"
+    );
+    let parent_id = out.iter().find(|r| r["id"] == 2).unwrap()["result"]["entity"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    engine.push_request(request(
+        3,
+        "world.spawn",
+        json!({
+            "parent": parent_id,
+            "components": { "Name": "child", "Transform": { "translation": [3.0, 0.0, 0.0] } }
+        }),
+    ));
+    engine.tick();
+
+    let child_id = engine
+        .take_output()
+        .into_iter()
+        .map(|l| serde_json::from_str::<serde_json::Value>(&l).unwrap())
+        .find(|r| r["id"] == 3)
+        .unwrap()["result"]["entity"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let child_ent = pureengine::entity_id::resolve(engine.app.world(), &json!(child_id)).unwrap();
+    let gt = engine
+        .app
+        .world()
+        .get::<bevy::prelude::GlobalTransform>(child_ent)
+        .expect("GlobalTransform propagated in Phase 5");
+    assert!(
+        (gt.translation().x - 13.0).abs() < 1e-4,
+        "expected propagated x=13.0, got {}",
+        gt.translation().x
+    );
+}
+
+#[test]
+fn hundred_step_determinism_matches_canonical_world_snapshot() {
+    use std::sync::{Arc, Mutex};
+    struct StepHost(Arc<Mutex<f32>>);
+    impl pureengine::script::ScriptHost for StepHost {
+        fn language(&self) -> pureengine::project::Language {
+            pureengine::project::Language::Lua
+        }
+        fn load(
+            &mut self,
+            _ctx: &mut pureengine::ctx::EngineCtx,
+            _id: &str,
+            _source: &str,
+            _modules: &std::collections::BTreeMap<String, String>,
+        ) -> Result<pureengine::script::ScriptInfo, pure_spec::EngineError> {
+            Err(pure_spec::EngineError::unsupported("unused"))
+        }
+        fn unload(&mut self, _id: &str) -> bool {
+            false
+        }
+        fn list(&self) -> Vec<pureengine::script::ScriptInfo> {
+            vec![]
+        }
+        fn eval(
+            &mut self,
+            _ctx: &mut pureengine::ctx::EngineCtx,
+            _code: &str,
+            _name: &str,
+        ) -> Result<serde_json::Value, pure_spec::EngineError> {
+            Ok(serde_json::Value::Null)
+        }
+        fn emit(
+            &mut self,
+            ctx: &mut pureengine::ctx::EngineCtx,
+            event: &str,
+            payload: serde_json::Value,
+        ) {
+            if event == "update" {
+                let dt = payload["dt"].as_f64().unwrap() as f32;
+                let mut x = self.0.lock().unwrap();
+                *x += dt * 10.0;
+                let _ = ctx.call(
+                    "world.set",
+                    json!({
+                        "entity": "0v0",
+                        "components": { "Transform": { "translation": [*x, 0.0, 0.0] } }
+                    }),
+                );
+            }
+        }
+        fn emit_to(
+            &mut self,
+            _ctx: &mut pureengine::ctx::EngineCtx,
+            _id: &str,
+            _event: &str,
+            _payload: serde_json::Value,
+        ) -> Result<(), pure_spec::EngineError> {
+            Ok(())
+        }
+    }
+
+    fn run_once() -> serde_json::Value {
+        let mut config = EngineConfig::no_render();
+        config.fixed_dt = Some(1.0 / 60.0);
+        config.rpc = true;
+        let mut hosts = Hosts::default();
+        hosts
+            .scripts
+            .push(Box::new(StepHost(Arc::new(Mutex::new(0.0)))));
+        let mut engine = Engine::build(config, hosts).unwrap();
+        engine.start_manual(true);
+        engine.push_request(request(
+            1,
+            "world.spawn",
+            json!({ "components": { "Name": "runner", "Transform": {} } }),
+        ));
+        engine.push_request(request(
+            2,
+            "app.step",
+            json!({ "frames": 100, "dt": 1.0 / 60.0 }),
+        ));
+        for _ in 0..103 {
+            engine.tick();
+        }
+        engine.push_request(request(3, "scene.snapshot", json!({})));
+        engine.tick();
+        let out: Vec<serde_json::Value> = engine
+            .take_output()
+            .into_iter()
+            .map(|l| serde_json::from_str(&l).unwrap())
+            .collect();
+        out.into_iter()
+            .find(|r| r["id"] == 3)
+            .expect("snapshot response")["result"]
+            .clone()
+    }
+
+    assert_eq!(run_once(), run_once());
+}
+
+#[test]
+fn read_only_bypass_responds_while_step_pending_and_cancel_reports_counters() {
+    let mut config = EngineConfig::no_render();
+    config.rpc = true;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let hosts = Hosts {
+        rpc_in: Some(pureengine::ctx::RpcIn::new(rx)),
+        ..Default::default()
+    };
+    let mut engine = Engine::build(config, hosts).unwrap();
+    engine.start_manual(true);
+
+    tx.send(request(1, "app.step", json!({ "frames": 10, "dt": 0.016 })))
+        .unwrap();
+    engine.tick();
+
+    // Send read-only bypass requests + operation.status + operation.cancel while step is still pending.
+    tx.send(request(2, "ping", json!({}))).unwrap();
+    tx.send(request(3, "app.info", json!({}))).unwrap();
+    tx.send(request(4, "operation.status", json!({}))).unwrap();
+    tx.send(request(5, "operation.cancel", json!({}))).unwrap();
+    engine.tick();
+
+    let responses: Vec<serde_json::Value> = engine
+        .take_output()
+        .into_iter()
+        .map(|l| serde_json::from_str(&l).unwrap())
+        .collect();
+    assert!(
+        responses
+            .iter()
+            .any(|r| r["id"] == 2 && r["result"]["pong"] == true),
+        "ping bypassed while pending: {responses:?}"
+    );
+    assert!(
+        responses
+            .iter()
+            .any(|r| r["id"] == 3 && r["result"]["world_tainted"] == false),
+        "app.info bypassed while pending: {responses:?}"
+    );
+    assert!(
+        responses
+            .iter()
+            .any(|r| r["id"] == 4 && r["result"]["status"] == "running"),
+        "operation.status saw running step: {responses:?}"
+    );
+    let cancel = responses
+        .iter()
+        .find(|r| r["id"] == 5)
+        .expect("cancel response");
+    assert_eq!(cancel["result"]["status"], "cancelled");
+    assert_eq!(cancel["result"]["requested_frames"], 10);
+    assert!(
+        cancel["result"]["completed_frames"].as_u64().unwrap() < 10,
+        "partial progress reported: {cancel}"
+    );
+}

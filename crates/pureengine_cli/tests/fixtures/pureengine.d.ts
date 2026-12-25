@@ -25,7 +25,7 @@ interface Engine {
 interface ProjectInfo { name: string; root: string; entry: string; dimension: string; version: string; }
 interface WindowInfo { title: string; width: number; height: number; resizable: boolean; visible: boolean; }
 interface RendererInfo { adapter: string; backend: string; device_type: string; }
-interface AppInfo { engine: string; bevy: string; mode: string; frame: number; uptime_secs: number; paused: boolean; stepping: number; project?: ProjectInfo | null; languages: string[]; scripts: number; capabilities: number; window?: WindowInfo | null; renderer?: RendererInfo | null; }
+interface AppInfo { engine: string; bevy: string; mode: string; frame: number; uptime_secs: number; paused: boolean; stepping: number; project?: ProjectInfo | null; languages: string[]; scripts: number; capabilities: number; window?: WindowInfo | null; renderer?: RendererInfo | null; world_tainted: boolean; }
 interface Paused { paused: boolean; stepping: number; }
 interface QuitParams { code?: number; }
 interface ScreenshotParams { path?: string | null; ascii?: boolean; }
@@ -104,7 +104,11 @@ interface CallParams { capability: string; params?: unknown; }
 interface CapabilitySummary { name: string; group: string; summary: string; danger: Danger; stability: Stability; requires?: string | null; permission?: string | null; positional?: string | null; }
 type Danger = "read_only" | "mutating" | "destructive" | "external";
 type Stability = "stable" | "experimental";
-interface CapabilitySpec { name: string; group: string; summary: string; description: string; params?: unknown; result: unknown; examples?: Example[]; errors?: ErrorCode[]; danger: Danger; stability: Stability; permission?: string | null; control_plane_only?: boolean; requires?: string | null; positional?: string | null; }
+interface CapabilitySpec { name: string; group: string; summary: string; description: string; params?: unknown; result: unknown; execution?: Execution; accepted?: unknown; behavior?: Behavior | null; examples?: Example[]; errors?: ErrorCode[]; danger: Danger; stability: Stability; permission?: string | null; control_plane_only?: boolean; requires?: string | null; positional?: string | null; }
+type Execution = "sync" | "async";
+interface Behavior { atomicity: Atomicity; side_effects: SideEffects; retryable: boolean; idempotent: boolean; }
+type Atomicity = "all" | "none" | "partial_reported";
+type SideEffects = "world" | "files" | "process";
 interface Example { title: string; params: unknown; description?: string | null; }
 type ErrorCode = "INVALID_PARAMS" | "UNKNOWN_CAPABILITY" | "NOT_FOUND" | "STALE_ENTITY" | "INVALID_STATE" | "PERMISSION_DENIED" | "UNSUPPORTED" | "SCRIPT_ERROR" | "TIMEOUT" | "IO" | "RENDER" | "INTERNAL" | "QUOTA_EXCEEDED";
 interface CapabilitiesParams { group?: string | null; search?: string | null; verbose?: boolean; }

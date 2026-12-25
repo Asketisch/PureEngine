@@ -945,4 +945,36 @@ mod collision_tests {
         })
         .unwrap();
     }
+
+    #[test]
+    fn bridge_view_denies_hub_access_and_recovers_after_panic() {
+        let mut ctx = TestCtx::new();
+        ctx.with(|ctx, _| {
+            let _guard = crate::bridge::activate(ctx);
+            // Even with vm_busy == false, bridge::with_active exposes a hub-less view.
+            assert!(!ctx.session().vm_busy);
+            let err = crate::bridge::with_active(|cb| cb.hub().map(|_| ()))
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(err.code, pure_spec::ErrorCode::InvalidState);
+
+            // Register a panicking capability and verify origin restoration + world_tainted.
+            let mut reg = crate::ctx::CapabilityRegistry::new();
+            reg.capability::<(), ()>("test.boom", "panics")
+                .handler(|_, ()| panic!("intentional test panic"));
+            let prev_reg = std::mem::replace(&mut ctx.session().registry, std::sync::Arc::new(reg));
+            let err = ctx
+                .call_as(
+                    crate::ctx::Origin::script("lua", "scripts/a.lua"),
+                    "test.boom",
+                    json!({}),
+                )
+                .unwrap_err();
+            assert_eq!(err.code, pure_spec::ErrorCode::Internal);
+            assert!(ctx.session().world_tainted);
+            assert_eq!(ctx.session().origin, crate::ctx::Origin::Host);
+            ctx.session().registry = prev_reg;
+        })
+        .unwrap();
+    }
 }

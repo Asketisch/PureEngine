@@ -515,9 +515,12 @@ fn rpc_parse_errors_follow_previous_pending_response() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(rows.len(), 3, "{stdout}");
-    assert_eq!(rows[0]["id"], 1, "{stdout}");
-    assert_eq!(rows[1]["error"]["code"], -32700, "{stdout}");
-    assert_eq!(rows[2]["id"], 2, "{stdout}");
+    // ADR-0005 Phase-1 bypass: read-only `system.ping` responds immediately without
+    // starving behind `app.step`, while parse errors stay queued behind the pending op.
+    assert_eq!(rows[0]["id"], 2, "{stdout}");
+    assert_eq!(rows[0]["result"]["frame"], 1, "{stdout}");
+    assert_eq!(rows[1]["id"], 1, "{stdout}");
+    assert_eq!(rows[2]["error"]["code"], -32700, "{stdout}");
 }
 
 #[test]

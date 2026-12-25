@@ -456,19 +456,32 @@ impl Engine {
         app.insert_non_send(hub);
         register_defaults(&mut app);
 
-        // Frame order: message taps → engine control → Bevy's time update → script update.
+        // Seven-stage controlled frame pipeline (ADR-0005):
+        //   Phase 1 (`First`): engine_stage (bypass + RPC + run_control + init + SubscribedEvents)
+        //   Phase 2 (`First`): Bevy TimeSystems
+        //   Phase 3 (`First`): EventTaps -> phase3_events (same-frame input -> script events)
+        //   Phase 4 (`First`/`Update`): script_update + SimulationSet
+        //   Phase 5 (`PostUpdate`): TransformSystems::Propagate / UI layout
+        //   Phase 6 (`PostUpdate`): phase6_settle (world_rev++, Pending::Step settle, hot reload)
+        //   Phase 7 (Render): GPU capture bound to (session_id, world_rev)
         app.configure_sets(
             First,
-            crate::events::EventTaps.before(bevy::time::TimeSystems),
+            crate::events::EventTaps.after(bevy::time::TimeSystems),
         );
+        app.configure_sets(Update, SimulationSet);
         crate::events::register(&mut app);
+        app.add_systems(First, engine_stage.before(bevy::time::TimeSystems));
         app.add_systems(
             First,
-            engine_stage
+            phase3_events
                 .after(crate::events::EventTaps)
-                .before(bevy::time::TimeSystems),
+                .before(script_update),
         );
-        app.add_systems(First, script_update.after(bevy::time::TimeSystems));
+        app.add_systems(First, script_update.after(phase3_events));
+        app.add_systems(
+            PostUpdate,
+            phase6_settle.after(bevy::transform::TransformSystems::Propagate),
+        );
         app.add_systems(PreStartup, load_project_scripts);
 
         if config.mode.renders() {
@@ -744,27 +757,46 @@ fn load_project_scripts(world: &mut World) {
     });
 }
 
-/// First half of an engine frame: control, events, hot reload, RPC.
+/// Phase-4 system set for Rust gameplay systems participating in controlled stepping.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SimulationSet;
+
+/// Keep [`crate::events::SubscribedEvents`] aligned with loaded script hooks.
+fn sync_subscribed_events(ctx: &mut EngineCtx, hub: &ScriptHub) {
+    let hooks: Vec<String> = hub
+        .list()
+        .into_iter()
+        .flat_map(|info| info.hooks.into_iter())
+        .collect();
+    if let Some(mut sub) = ctx
+        .world()
+        .get_resource_mut::<crate::events::SubscribedEvents>()
+    {
+        sub.update_from_hooks(hooks);
+    }
+}
+
+/// Phase 1 of an engine frame: bypass, RPC ingress, time control, script `init`.
 pub fn engine_stage(world: &mut World) {
     with_frame(world, |ctx, hub| {
         ctx.session().frame += 1;
         run_control(ctx);
         hub.emit_init(ctx);
-        crate::events::dispatch(ctx);
-        if let Some(root) = ctx
-            .session()
-            .project
-            .as_ref()
-            .map(|project| project.root.clone())
-        {
-            let _ = ctx.in_vm(|ctx, hub| hub.poll_watch(ctx, &root));
-        }
+        sync_subscribed_events(ctx, hub);
         rpc::pump(ctx);
+        sync_subscribed_events(ctx, hub);
     });
 }
 
-/// Second half of an engine frame, right after Bevy advanced time: measure the frame and
-/// deliver `update` to every script. Paused frames deliver nothing.
+/// Phase 3: dispatch input/window events tapped after Phase 1 so injected input is
+/// visible to script event handlers in the same frame.
+fn phase3_events(world: &mut World) {
+    with_frame(world, |ctx, _hub| {
+        crate::events::dispatch(ctx);
+    });
+}
+
+/// Phase 4: measure the frame and deliver `update` to every script. Paused frames deliver nothing.
 fn script_update(world: &mut World) {
     with_frame(world, |ctx, _hub| {
         let now = Instant::now();
@@ -791,10 +823,32 @@ fn script_update(world: &mut World) {
             return;
         }
         ctx.session().sim_step += 1;
-        ctx.session().world_rev += 1;
+        ctx.session().pending_world_rev_bump = true;
         ctx.session().update_frames += 1;
+        rpc::mark_step_inflight(ctx);
         let payload = update_payload(dt, elapsed, ctx.frame());
         let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, crate::script::EVENT_UPDATE, payload));
+    });
+}
+
+/// Phase 6 (after `TransformSystems::Propagate`): bump `world_rev`, settle `Pending::Step`
+/// with propagated transforms, and poll hot reload at the script-inactive boundary.
+fn phase6_settle(world: &mut World) {
+    with_frame(world, |ctx, hub| {
+        if ctx.session().pending_world_rev_bump {
+            ctx.session().pending_world_rev_bump = false;
+            ctx.session().world_rev += 1;
+        }
+        rpc::settle_step_phase6(ctx);
+        if let Some(root) = ctx
+            .session()
+            .project
+            .as_ref()
+            .map(|project| project.root.clone())
+        {
+            let _ = ctx.in_vm(|ctx, hub| hub.poll_watch(ctx, &root));
+        }
+        sync_subscribed_events(ctx, hub);
     });
 }
 

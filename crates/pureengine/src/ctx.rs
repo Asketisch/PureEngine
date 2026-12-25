@@ -222,6 +222,7 @@ pub struct Session {
     /// `operation_completed`); RPC/CLI frontends get the terminal response only.
     pub pending_notify: bool,
     pub world_rev: u64,
+    pub(crate) pending_world_rev_bump: bool,
     pub sim_step: u64,
     /// Number of frames on which script update was dispatched.
     pub update_frames: u64,
@@ -254,6 +255,8 @@ pub struct Session {
     pub exit_screenshot: Option<std::path::PathBuf>,
     pub exit_screenshot_done: bool,
     pub exit_screenshot_error: Option<EngineError>,
+    /// Set to `true` when a capability handler panicked and was caught by the registry.
+    pub world_tainted: bool,
     pub asset_root: std::path::PathBuf,
     /// Script errors, folded by (script, event, message).
     errors: Vec<ScriptError>,
@@ -286,6 +289,7 @@ impl Session {
             op_seq: 0,
             pending_notify: false,
             world_rev: 0,
+            pending_world_rev_bump: false,
             sim_step: 0,
             update_frames: 0,
             paused: false,
@@ -310,6 +314,7 @@ impl Session {
             exit_screenshot: None,
             exit_screenshot_done: false,
             exit_screenshot_error: None,
+            world_tainted: false,
             asset_root: std::path::PathBuf::from("assets"),
             errors: Vec::new(),
             max_errors: 50,
@@ -397,6 +402,24 @@ impl EngineCtx {
         }
     }
 
+    /// Extract world/session pointers for publishing a hub-less callback view.
+    pub(crate) fn script_view_ptrs(&self) -> (*mut World, *mut Session) {
+        (self.world, self.session)
+    }
+
+    /// Construct a callback-scoped context without `ScriptHub` access.
+    ///
+    /// # Safety
+    /// `world` and `session` must remain valid and uniquely accessed for the lifetime
+    /// of the returned context.
+    pub(crate) unsafe fn from_script_view(world: *mut World, session: *mut Session) -> Self {
+        Self {
+            world,
+            session,
+            hub: std::ptr::null_mut(),
+        }
+    }
+
     pub fn world(&mut self) -> &mut World {
         // SAFETY: `world` comes from a `&mut World` that outlives this value.
         unsafe { &mut *self.world }
@@ -407,14 +430,15 @@ impl EngineCtx {
         unsafe { &mut *self.session }
     }
 
-    /// The script hub, unless a VM is executing right now.
+    /// The script hub, unless a VM is executing right now (or this is a hub-less view).
     pub fn hub(&mut self) -> Result<&mut ScriptHub, EngineError> {
-        if self.session().vm_busy {
+        if self.hub.is_null() || self.session().vm_busy {
             return Err(EngineError::invalid_state(
                 "the script runtime is busy: `script.*` capabilities cannot be used from inside a script callback",
             ));
         }
-        // SAFETY: `hub` comes from a `&mut ScriptHub` that outlives this value.
+        // SAFETY: `hub` is non-null, came from a `&mut ScriptHub` that outlives this value,
+        // and `vm_busy` is false.
         Ok(unsafe { &mut *self.hub })
     }
 
@@ -424,14 +448,24 @@ impl EngineCtx {
         &mut self,
         f: impl FnOnce(&mut EngineCtx, &mut ScriptHub) -> Result<R, EngineError>,
     ) -> Result<R, EngineError> {
+        struct VmBusyGuard {
+            session: *mut Session,
+        }
+        impl Drop for VmBusyGuard {
+            fn drop(&mut self) {
+                // SAFETY: `session` outlives `with_vm`.
+                unsafe { (*self.session).vm_busy = false };
+            }
+        }
         self.hub()?;
         self.session().vm_busy = true;
-        // SAFETY: same pointer `hub()` just validated; no other borrow of it is live.
+        let _guard = VmBusyGuard {
+            session: self.session,
+        };
+        // SAFETY: same non-null pointer `hub()` just validated; no other borrow is live.
         let hub = unsafe { &mut *self.hub };
         let mut inner = *self;
-        let result = f(&mut inner, hub);
-        self.session().vm_busy = false;
-        result
+        f(&mut inner, hub)
     }
 
     /// Run `f` with the VM marked busy, like [`Self::with_vm`] but for infallible work.
@@ -518,11 +552,33 @@ impl EngineCtx {
             self.record(name, &Err(err.clone()));
             return Err(err);
         }
+        struct OriginGuard {
+            session: *mut Session,
+            previous: Option<Origin>,
+        }
+        impl Drop for OriginGuard {
+            fn drop(&mut self) {
+                if let Some(prev) = self.previous.take() {
+                    // SAFETY: `session` outlives `call_as`.
+                    unsafe { (*self.session).origin = prev };
+                }
+            }
+        }
         let previous = std::mem::replace(&mut self.session().origin, origin);
+        let _origin_guard = OriginGuard {
+            session: self.session,
+            previous: Some(previous),
+        };
         // A fresh copy for the handler: no reference to *this* EngineCtx stays alive.
         let mut inner = *self;
         let result = registry.call(&mut inner, name, params);
-        self.session().origin = previous;
+        drop(_origin_guard);
+        if let Err(err) = &result
+            && err.code == pure_spec::ErrorCode::Internal
+            && err.message.contains(" panicked: ")
+        {
+            self.session().world_tainted = true;
+        }
         self.record(name, &result);
         result
     }

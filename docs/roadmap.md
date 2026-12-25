@@ -137,13 +137,13 @@ Bevy 0.20   ECS/反射/资产/渲染/窗口/输入/UI/音频
 
 已冻结（方向冻结，仅待代码对齐；含义见 §7.2）：Bevy 0.20.1 底座（ADR-0001）、单注册表与双平面（ADR-0002）、反射 JSON 数据模型与 `ResolvedValue`（ADR-0003）、七阶段管线取代 ADR-0004（ADR-0005）、权限矩阵与三层扩展宪章（ADR-0006）、每文件独立 VM（T-26）、文档中文为主、命令行名 `pure`、许可证 MIT OR Apache-2.0。
 
-Step1–6 各项的冻结落点见 §7.2。其中以下条款已登记复议提案，确认前不得当作定论施工（各条按 [evolution.md](evolution.md) §4 模板记录在对应文档的「复议记录」小节）：
+Step1–6 各项的冻结落点见 §7.2。其中以下条款已于 **2026-12-24 决议关闭**（历史复议记录保留在对应文档）：
 
-1. ADR-0007 §4 的 B′ 归属授权条款、过渡期规则，以及项目授权确认 —— [ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md) 复议记录；
-2. 确定性的操作定义（比较对象、排序要求、适用范围）与七阶段管线的 L3 豁免说明 —— [ADR-0005](adr/0005-agent-verification.md)；
-3. JS 跨帧异步采用事件回调还是 Promise 续体 —— [scripting.md](scripting.md) §8 复议记录；
-4. 热重载候选暂存集的实体身份问题 —— [scripting.md](scripting.md) §10 复议记录；
-5. 颜色 HDR 往返、脚本组件合并深度、Map 删键编码 —— [reflect-json.md](reflect-json.md) §15。
+1. ADR-0007 §4 的 B′ 归属授权条款 —— **已决议**：保持免标签、不判归属，`ScriptOwned` 仅用于回收；见 [ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md)；
+2. 确定性的操作定义 —— **已决议**：V0 比较规范 ECS 快照，V1 单独做截图容差断言；见 [ADR-0005](adr/0005-agent-verification.md)；
+3. JS 跨帧异步模型 —— **已决议**：保持事件回调模型（`operation_completed` / `on_op`）；见 [scripting.md](scripting.md) §8；
+4. 热重载候选暂存集的实体身份 —— **已决议**：真实世界执行，失败按 `ScriptOwned` 回收回滚；见 [scripting.md](scripting.md) §10；
+5. 颜色 HDR 往返、脚本组件合并深度、Map 删键编码 —— [reflect-json.md](reflect-json.md) §15（仍待决策）。
 
 尚无设计、待立项：
 

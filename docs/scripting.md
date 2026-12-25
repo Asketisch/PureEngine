@@ -194,7 +194,7 @@ import { engine, type Entity } from "pureengine";
 - **Promise / 微任务帧边界结算（Step5 冻结，二选一取事件回调模型）**：跨帧发动机操作（`asset.load`、`scene.spawn`、`app.screenshot`、`app.step`）在 JS 绑定层**不**返回跨帧 Promise，而是同步返回受理信封（含 `op_id`），终态经 Phase 6 `operation_completed`/领域事件以回调形式投递（绑定层提供 `engine.on_op(op_id, cb)` 薄封装）。每次事件回调末尾执行一次受超时预算约束的 `drain_jobs` 排空已就绪微任务；未决 Promise/定时器不得跨帧悬浮，帧边界未决者以 `SCRIPT_ERROR` 诊断丢弃并计数（模板中明示禁止 `await` 跨帧等待）。
   - 理由：Promise 桥接需在桥接上下文失效后仍能续跑修改世界，与帧独占模型冲突；事件回调把续跑点收敛到 Phase 6 稳定点，确定性可审计。备选 Promise 模型记为否决项，除非未来重设计 bridge 生命周期。
 
-> **复议记录（2026-12-16 第二轮架构自省）**。状态：**待决策**；本节规则未改动。
+> **复议记录（2026-12-16 第二轮架构自省）**。状态：**已决议（2026-12-24）**——保持事件回调模型（`operation_completed` / `engine.on_op`），不引入跨帧 Promise 续体，避免扩大契约面。下文历史记录保留备查。
 >
 > - **指向决策**：本节的事件回调模型；roadmap Step5。
 > - **新事实**：否决 Promise 模型的理由依赖一个前提——续体会在帧边界之外、桥接上下文失效之后运行。QuickJS 的微任务只在宿主调用 `drain_jobs` 时执行；宿主可以在 Phase 6 投递 `operation_completed` 的同一个上下文里先解决 Promise，再排空微任务，续体就与事件回调运行在同一个有效的桥接上下文中。
@@ -236,7 +236,7 @@ import { engine, type Entity } from "pureengine";
    - **归属与卸载清理（已实现：`world.spawn`、`ui.label`/`ui.button` 与 `asset.create_*` 打 `ScriptOwned` 归属；`script.unload` 时触发 `unload` 钩子并清理；`clean_on_reload=true` 时 `reload_changed` 先快照旧归属，仅在 `load` 成功后回收旧实体与未替换的旧 `runtime:` 资产，失败保留旧归属；旧 VM 的 `unload` 钩子待 `ScriptHost` 增加校验/切换接口后补齐）**：经脚本调用创建的实体与 `runtime:` 资产标记 `ScriptOwned(script_id)`（或由脚本在 `unload` 钩子主动清理）；`[scripts].clean_on_reload`（project-format §3.5 落点）为 true 时，在旧 VM 调用 `unload` 后按引用计数回收独占归属，再向新 VM 投递 `reload`，防止每改一次代码场景实体翻倍复制；
 4. **路径安全与半写保护**：读取与重载统一经项目根路径检查（拒绝符号链接逃逸）；读文件失败或空文件写一半时跳过并保留旧实例与告警。
 
-> **复议记录（2026-12-16 第二轮架构自省）：候选暂存集的实体身份问题**。状态：**待决策**；本节规则未改动。
+> **复议记录（2026-12-16 第二轮架构自省）：候选暂存集的实体身份问题**。状态：**已决议（2026-12-24）**——采纳「候选直接在真实世界执行，失败时按 `ScriptOwned` 回收回滚」（避免暂存实体 ID 映射失效）。下文历史记录保留备查。
 >
 > - **指向决策**：第 3 条的「安全编译切换」。
 > - **新事实**：候选代码在顶层调用 `world.spawn` 时，写入的是暂存集，拿到的实体 ID 属于暂存集。切换时按序应用到真实世界后，真实 ID 与暂存 ID 不同，候选闭包中保存的引用随即失效。现行文本没有定义暂存 ID 到真实 ID 的映射。
