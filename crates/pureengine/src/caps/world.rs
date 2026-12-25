@@ -1095,6 +1095,9 @@ fn batch(ctx: &mut EngineCtx, params: BatchParams) -> Result<Value> {
 pub struct ObserveParams {
     #[serde(default)]
     pub entities: Vec<EntityRef>,
+    /// Optional `PureEntityKey` logical keys to resolve directly without querying ephemeral ids.
+    #[serde(default)]
+    pub keys: Vec<String>,
     #[serde(default)]
     pub components: Vec<String>,
     #[serde(default)]
@@ -1123,12 +1126,35 @@ fn observe(ctx: &mut EngineCtx, params: ObserveParams) -> Result<Value> {
             )));
         }
     }
-    let list: Vec<Entity> = if params.entities.is_empty() {
+    let mut missing_keys: Vec<String> = Vec::new();
+    let list: Vec<Entity> = if params.entities.is_empty() && params.keys.is_empty() {
         agent_entities(ctx.world())
     } else {
         let mut out = Vec::new();
+        let mut seen = HashSet::new();
         for r in &params.entities {
-            out.push(r.resolve(ctx.world())?);
+            let e = r.resolve(ctx.world())?;
+            if seen.insert(e) {
+                out.push(e);
+            }
+        }
+        if !params.keys.is_empty() {
+            let mut key_map: BTreeMap<String, Entity> = BTreeMap::new();
+            for er in ctx.world().iter_entities() {
+                if let Some(k) = er.get::<crate::engine::PureEntityKey>() {
+                    key_map.insert(k.0.clone(), er.id());
+                }
+            }
+            for k in &params.keys {
+                match key_map.get(k).copied() {
+                    Some(e) => {
+                        if seen.insert(e) {
+                            out.push(e);
+                        }
+                    }
+                    None => missing_keys.push(k.clone()),
+                }
+            }
         }
         out
     };
@@ -1145,15 +1171,97 @@ fn observe(ctx: &mut EngineCtx, params: ObserveParams) -> Result<Value> {
     let mut rows = Vec::new();
     for e in &list {
         let (found, missing) = components::read_named(ctx.world(), &types, *e, &names)?;
-        rows.push(
-            json!({"entity": entity_id::encode(*e), "components": found, "missing": missing}),
-        );
+        let key = ctx
+            .world()
+            .get::<crate::engine::PureEntityKey>(*e)
+            .map(|k| k.0.clone());
+        let mut row =
+            json!({"entity": entity_id::encode(*e), "components": found, "missing": missing});
+        if let Some(k) = key
+            && let Some(obj) = row.as_object_mut()
+        {
+            obj.insert("key".to_string(), json!(k));
+        }
+        rows.push(row);
     }
-    Ok(json!({
+    let mut result = json!({
         "session_id": ctx.session().session_id.clone(),
         "sim_step": ctx.session().sim_step,
         "world_rev": ctx.session().world_rev,
         "entities": rows,
+    });
+    if !missing_keys.is_empty()
+        && let Some(obj) = result.as_object_mut()
+    {
+        obj.insert("missing_keys".to_string(), json!(missing_keys));
+    }
+    Ok(result)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LookAtParams {
+    pub entity: EntityRef,
+    pub target: [f32; 3],
+    #[serde(default = "default_up")]
+    pub up: [f32; 3],
+}
+
+fn default_up() -> [f32; 3] {
+    [0.0, 1.0, 0.0]
+}
+
+fn look_at(ctx: &mut EngineCtx, params: LookAtParams) -> Result<Value> {
+    if params.target.iter().any(|v| !v.is_finite()) || params.up.iter().any(|v| !v.is_finite()) {
+        return Err(EngineError::param_error(
+            "target",
+            "target and up coordinates must be finite",
+            None,
+        ));
+    }
+    let entity = params.entity.resolve(ctx.world())?;
+    let mut transform = ctx
+        .world()
+        .get::<bevy::prelude::Transform>(entity)
+        .copied()
+        .ok_or_else(|| {
+            EngineError::invalid_state("entity has no Transform component")
+                .with_hint("add a Transform component first")
+        })?;
+    let target = bevy::math::Vec3::from_array(params.target);
+    let up = bevy::math::Vec3::from_array(params.up);
+    let delta = target - transform.translation;
+    if delta.length_squared() <= 1e-8 {
+        return Err(EngineError::param_error(
+            "target",
+            "target equals the entity's current translation",
+            None,
+        ));
+    }
+    if up.length_squared() <= 1e-8
+        || delta.normalize().cross(up.normalize()).length_squared() <= 1e-8
+    {
+        return Err(EngineError::param_error(
+            "up",
+            "up vector must be non-zero and not parallel to the look direction",
+            Some("pass a different up vector, e.g. [0, 0, 1] when looking straight down".into()),
+        ));
+    }
+    transform.look_at(target, up);
+    if let Ok(mut ent) = ctx.world().get_entity_mut(entity) {
+        ent.insert(transform);
+    }
+    let q = transform.rotation;
+    let (session_id, sim_step, world_rev) = {
+        let s = ctx.session();
+        (s.session_id.clone(), s.sim_step, s.world_rev)
+    };
+    Ok(json!({
+        "entity": entity_id::encode(entity),
+        "rotation": [q.x, q.y, q.z, q.w],
+        "session_id": session_id,
+        "sim_step": sim_step,
+        "world_rev": world_rev,
     }))
 }
 
@@ -1271,7 +1379,17 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .example("spawn+move", json!({"ops":[{"op":"spawn","components":{"Transform":{}}},{"op":"set","entity":"$0","components":{"Transform":{"translation":[1,0,0]}}}]}))
         .handler(batch);
     registry
-        .capability::<ObserveParams, Value>("world.observe", "Read entities+components at the current world revision (expected_world_rev/session_id checked)")
+        .capability::<ObserveParams, Value>("world.observe", "Read entities+components at the current world revision (supports PureEntityKey `keys` and expected_world_rev/session_id checks)")
         .danger(Danger::ReadOnly)
         .handler(observe);
+    registry
+        .capability::<LookAtParams, Value>(
+            "world.look_at",
+            "Rotate an entity's Transform to face a world target point",
+        )
+        .example(
+            "face origin",
+            json!({ "entity": "4v0", "target": [0.0, 0.0, 0.0] }),
+        )
+        .handler(look_at);
 }

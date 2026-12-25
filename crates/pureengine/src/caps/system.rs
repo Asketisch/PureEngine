@@ -25,6 +25,9 @@ pub struct CapabilitiesParams {
     /// Only capabilities whose name or summary contains this text.
     #[serde(default)]
     pub search: Option<String>,
+    /// Curated subset for low-token discovery: `core`, `perception`, `data_replay`, `experiments`, or `control`.
+    #[serde(default)]
+    pub preset: Option<String>,
     /// Include every capability's full description and params schema (large; prefer `system.describe`).
     #[serde(default)]
     pub verbose: bool,
@@ -64,12 +67,85 @@ pub struct CapabilitiesResult {
     pub details: BTreeMap<String, CapabilitySpec>,
 }
 
+const PRESET_CORE: &[&str] = &[
+    "system.capabilities",
+    "system.describe",
+    "system.guide",
+    "system.ping",
+    "registry.components",
+    "registry.describe",
+    "world.spawn",
+    "world.get",
+    "world.set",
+    "world.query",
+    "world.entities",
+    "world.despawn",
+    "world.batch",
+    "world.observe",
+    "app.info",
+    "app.stats",
+    "app.pause",
+    "app.resume",
+    "app.step",
+    "app.screenshot",
+    "asset.create_mesh",
+    "asset.create_texture",
+    "asset.create_material_2d",
+    "asset.create_material_3d",
+    "render.viewport_summary",
+    "collision.overlap_2d",
+    "ui.label",
+    "ui.button",
+    "log.tail",
+    "log.errors",
+];
+
+fn matches_preset(name: &str, group: &str, preset: &str) -> bool {
+    match preset {
+        "core" => PRESET_CORE.contains(&name),
+        "perception" => matches!(
+            name,
+            "render.info"
+                | "render.viewport_summary"
+                | "render.project"
+                | "render.unproject"
+                | "app.screenshot"
+                | "app.screenshot_diff"
+                | "world.observe"
+                | "world.query"
+                | "collision.overlap_2d"
+        ),
+        "data_replay" => matches!(group, "data" | "state" | "replay"),
+        "experiments" => group == "experiment",
+        "control" => matches!(group, "operation" | "script" | "app" | "time"),
+        _ => false,
+    }
+}
+
 fn capabilities(ctx: &mut EngineCtx, params: CapabilitiesParams) -> Result<CapabilitiesResult> {
+    if let Some(preset) = params.preset.as_deref()
+        && !matches!(
+            preset,
+            "core" | "perception" | "data_replay" | "experiments" | "control"
+        )
+    {
+        return Err(pure_spec::EngineError::param_error(
+            "preset",
+            format!("unknown preset `{preset}`"),
+            Some("core, perception, data_replay, experiments, control".into()),
+        ));
+    }
     let registry = ctx.registry();
     let needle = params.search.as_deref().map(str::to_ascii_lowercase);
     let list: Vec<CapabilitySummary> = registry
         .iter()
         .filter(|spec| params.group.as_deref().is_none_or(|g| g == spec.group))
+        .filter(|spec| {
+            params
+                .preset
+                .as_deref()
+                .is_none_or(|p| matches_preset(&spec.name, &spec.group, p))
+        })
         .filter(|spec| {
             needle.as_ref().is_none_or(|n| {
                 spec.name.to_ascii_lowercase().contains(n)
@@ -222,51 +298,143 @@ fn call(ctx: &mut EngineCtx, params: CallParams) -> Result<Value> {
     ctx.call(&params.capability, params.params)
 }
 
-/// The short manual for driving the engine. Everything here is discoverable through the
-/// registry; this is just the fastest route.
+/// The short manual for driving the engine (quickstart topic). Everything here is
+/// discoverable through the registry; this is the fastest low-token route.
 pub const GUIDE: &str = r##"# Driving PureEngine
 
-PureEngine is a Bevy-based game engine. Everything it can do is a *capability*: a named
-operation with a JSON schema. You are talking to a running engine over JSON-RPC (one JSON
-object per line on stdin/stdout), or through the `pure` CLI.
+PureEngine is a Bevy-based game engine (2D + 3D). Every operation is a *capability* with a JSON Schema, shared across CLI (`pure`), JSON-RPC, MCP, and Lua/JS/TS scripts.
 
-## Loop
-1. `system.capabilities { "group": "world" }` - list what you can do.
-2. `system.describe { "name": "world.spawn" }` - params schema, result schema, examples.
-3. Call it: `{"method":"world.spawn","params":{...}}` (or `"call"` with `capability`/`params`).
-4. Look: `app.screenshot` (writes a PNG and returns a text preview), `world.query`, `log.tail`.
-5. Repeat. Scripts hot-reload; `pure check` validates a project without running it.
+## Core Loop
+1. `system.capabilities { "preset": "core" }` (or `group`/`search`) — discover capabilities without blowing context.
+2. `system.describe { "name": "world.spawn" }` — params/result schema, examples, and expected errors.
+3. Call directly over RPC/MCP/CLI, or via `system.call { "capability", "params" }`.
+4. Observe cheaply first: `render.viewport_summary` (2D/3D screen rects + UI overlap/bounds checks in all modes including `no_render`), `world.observe`, `log.errors`. Use `app.screenshot` (+ optional `annotate` / `app.screenshot_diff`) when pixels matter.
+5. Control & verify: `app.pause` + `app.step { "frames": 10 }` for deterministic frames; `pure check` for static validation; `pure test` for automated game tests.
 
-## Things worth knowing
-- Entity ids look like "4v0" (index v generation). A despawned id fails with STALE_ENTITY
-  instead of hitting the wrong entity. Get ids from `world.spawn` / `world.entities`.
-- Components are named by Rust type: `Transform`, `Sprite`, `Camera2d`, `Mesh3d`,
-  `PointLight`, `Name`... `registry.components { "featured": true }` lists the useful ones
-  with their fields; `registry.describe { "name": "Sprite" }` shows defaults and accepted forms.
-- Unknown component names become *script components*: plain JSON stored on the entity.
-  `world.spawn { "components": { "Velocity": { "x": 1 } } }` just works and is queryable.
-- JSON is forgiving on purpose: `Vec3` takes `[x, y, z]` or `{ "x": .. }`; a `Quat` takes
-  `{"euler_deg": [x, y, z]}`; a `Color` takes `"#ff0000"`, `"red"` or `[r, g, b, a]`.
-  Missing fields keep their defaults, so every value is a patch.
-- Assets are referenced by path (`"sprites/player.png"`, relative to the project's
-  `assets/` folder) or by a `runtime:` key returned by `asset.create_*`.
-- Scripts: Lua (`.lua`) and JS/TS (`.js`, `.mjs`, `.ts`) run in isolated VMs per file.
-  They get a global `engine` object built from this same registry: `engine.world.spawn(...)`,
-  `engine.on("update", function(dt) end)`, `engine.on("key_down", ...)`, `engine.log.info(...)`.
-  See `script.events` and `pure init` templates.
-- `app.pause` + `app.step { "frames": 10 }` gives deterministic frames (fixed delta) for tests.
-- Errors are structured: `{ "code", "message", "hint", "details" }`. The hint usually says what to do.
+## Essentials
+- **Entity ids**: `"4v0"` (`index v generation`). Despawned ids return `STALE_ENTITY`. Attach `"PureEntityKey": "player:hero"` for stable logical lookup across checkpoint restores and replays.
+- **Components**: Rust types (`Transform`, `Sprite`, `Camera2d`, `Mesh3d`, `PureCollider2d`, `PointLight`, `Name`...) or plain-JSON script components (`Velocity: {x:1}`). Missing fields keep defaults (patch semantics); lists/sets replace wholesale.
+- **Batching**: Prefer `world.batch` (`$0` placeholders reference earlier spawns) to cut round-trips.
+- **Assets**: Disk path under `assets/` or `runtime:` keys from `asset.create_*` (deterministic recipes, restorable from checkpoints).
+- **Scripts**: Lua/JS/TS run in isolated per-file VMs with global `engine`, `engine.on(event, fn)`, and `engine.on_snapshot` / `restore`. Hot-reload rolls back on error.
+- **Async & bypass**: `app.step`, `app.screenshot`, `asset.load`, `scene.spawn`, `replay.play/seek` return an `accepted` envelope (`op_id`). Read-only diagnostics (`ping`, `app.info`, `app.stats`, `log.tail`, `log.errors`, `operation.*`, `state.hash`, `replay.status`, `render.viewport_summary`) bypass Pending.
+- **Errors**: `{ "code", "message", "hint", "details" }`. Always follow `hint`.
+
+## Deeper Topics
+Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, `testing`.
 "##;
 
-fn guide(_ctx: &mut EngineCtx, (): ()) -> Result<Value> {
-    Ok(json!({ "markdown": GUIDE }))
+const GUIDE_TOPICS: &[&str] = &[
+    "quickstart",
+    "world",
+    "perception",
+    "2d",
+    "3d",
+    "data_replay",
+    "experiments",
+    "testing",
+];
+
+fn guide_topic(topic: &str) -> Option<&'static str> {
+    match topic {
+        "quickstart" => Some(GUIDE),
+        "world" => Some(
+            r##"# Topic: world, batching & entity keys
+
+- **Patch vs replace**: `world.spawn` starts from defaults; `world.set` patches only supplied fields on structs/maps; arrays/sets replace wholesale.
+- **Stable keys**: Put `"PureEntityKey": "player:hero"` on key entities. Pass `keys: ["player:hero"]` to `world.observe` to bind directly without querying ephemeral ids.
+- **Batching**: `world.batch { "ops": [{ "op": "spawn", ... }, { "op": "set", "entity": "$0", ... }] }` executes sequentially with `ops[i]` error paths (max 1000 ops).
+- **Optimistic revision checks**: `world.observe` accepts `expected_world_rev` and `expected_session_id` to catch stale observations.
+- **3D orientation**: Use `world.look_at` (`{ "entity", "target", "up"? }`) or `Quat` `{ "euler_deg": [x,y,z] }`. Check component fields with `registry.describe`.
+- **Classification**: Resource > Message > Component; `world.get_resource`/`world.set_resource` manage globals (`ClearColor`, etc.).
+"##,
+        ),
+        "perception" => Some(
+            r##"# Topic: visual & spatial perception
+
+- **`render.viewport_summary`**: Works in `no_render`, `headless`, and `windowed`. Projects entities to screen rects, NDC, and visibility (`in_view`/`partial`/`offscreen`/`behind_camera`), builds a 3×3 occupancy grid, and flags UI `overlaps` / `out_of_bounds`.
+- **`render.project` / `render.unproject`**: World-to-screen projection and screen-to-ray (with optional `z_plane` hit) so agents never hand-compute camera matrices.
+- **`app.screenshot`**: Accepts optional `annotate: ["entity_ids", "screen_rects", "colliders", "ui_bounds", "grid"]` to burn crisp bounding boxes and ids onto the PNG. Over MCP, pass `inline_image: true` to receive a native image block.
+- **`app.screenshot_diff`**: Compares `baseline` vs `current` PNGs with `tolerance`, `max_diff_ratio`, `ignore_rects`, and optional `diff_out` heatmap.
+"##,
+        ),
+        "2d" => Some(
+            r##"# Topic: 2D scenes, collision & UI
+
+- Spawn a `Camera2d`, `Sprite` (`color`, `custom_size`, optional `image`), and `Transform`.
+- Add `PureCollider2d: { size: [w, h], offset: [0, 0] }` and call `collision.overlap_2d` for AABB overlap queries.
+- Use `ui.label` and `ui.button` (emits global `ui_click` events with `{ entity }` that survive checkpoint restores).
+- Validate layout overlap/clipping cheaply via `render.viewport_summary` even under `--no-render`.
+"##,
+        ),
+        "3d" => Some(
+            r##"# Topic: 3D scenes & PBR
+
+- Create meshes with `asset.create_mesh` (`cube`, `sphere`, `plane`, `cylinder`, `cone`, `torus`, `capsule`, ...) and materials with `asset.create_material_3d` (pass `StandardMaterial` fields flat, e.g. `{ "base_color": "#ff3344", "perceptual_roughness": 0.6 }`).
+- Remember lighting: add `PointLight` / `DirectionalLight` or call `render.set_ambient { "brightness": 300 }`.
+- Attach `Mesh3d` and `MeshMaterial3d<StandardMaterial>` using the returned `runtime:` keys; verify camera framing with `render.viewport_summary` and `render.project`.
+"##,
+        ),
+        "data_replay" => Some(
+            r##"# Topic: data management, checkpoints & replay (ADR-0009)
+
+- **`data.*`**: Structured game key-value store (`data.get/set/patch/delete/list/save/load/reset`) tracked in snapshots and replays.
+- **`state.*`**: `state.hash` (deterministic world digest), `state.checkpoint` / `state.checkpoints` / `state.restore` / `state.diff` (lossless atomic restore with `PureEntityKey` preservation and `AssetRecipe` rebuild).
+- **`replay.*`**: `replay.record_start/stop`, `replay.dump_incident` (flight recorder black-box), `replay.inspect`, `replay.play`, `replay.seek`, `replay.status`.
+- **Scripts**: Register `engine.on_snapshot(() => state)` and `engine.on("restore", (state) => ...)` so VM-local state restores cleanly.
+- **Offline CLI/MCP**: `pure replay inspect|diff|verify|export`, `pure test --record-on-fail --replay <path> --from-checkpoint <path>`, MCP `replay_inspect` / `replay_diff`.
+"##,
+        ),
+        "experiments" => Some(
+            r##"# Topic: A/B experiments (ADR-0008)
+
+- Inspect active experiment parameters and variants via `experiment.*` (`system.capabilities { "preset": "experiments" }`).
+- Use `pure exp` CLI or MCP `exp_flow_slice`, `exp_flow_diff`, `exp_flow_impact` to trace parameter overrides and blast radius without touching live state.
+"##,
+        ),
+        "testing" => Some(
+            r##"# Topic: automated testing & debugging
+
+- Run `pure check` (or MCP `check`) for zero-GPU static validation of `project.toml`, scripts (Lua/JS/TS), and experiments.
+- Run `pure test` (supports `--headless`, `--record-on-fail`, `--replay`, `--from-checkpoint`). Inside tests, pause + `app.step { "frames": N }` for deterministic fixed-delta simulation.
+- Combine `render.viewport_summary` (geometry/UI assertions) + `world.observe` (`expected_world_rev`) + `app.screenshot_diff` (visual golden regression).
+- On failure, inspect the captured incident bundle with `pure replay inspect` / `replay_diff` or MCP `diagnose_replay_incident` prompt.
+"##,
+        ),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GuideParams {
+    /// Optional topic: `quickstart` (default), `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, or `testing`.
+    #[serde(default)]
+    pub topic: Option<String>,
+}
+
+fn guide(_ctx: &mut EngineCtx, params: GuideParams) -> Result<Value> {
+    let topic = params.topic.as_deref().unwrap_or("quickstart");
+    let Some(markdown) = guide_topic(topic) else {
+        return Err(pure_spec::EngineError::param_error(
+            "topic",
+            format!("unknown guide topic `{topic}`"),
+            Some(GUIDE_TOPICS.join(", ")),
+        ));
+    };
+    Ok(json!({
+        "topic": topic,
+        "topics": GUIDE_TOPICS,
+        "markdown": markdown,
+    }))
 }
 
 fn next_steps() -> Vec<String> {
     vec![
         "`system.describe { name }` for params, result schema and examples of one capability".into(),
+        "`system.capabilities { preset: \"core\" }` lists the essential 30 capabilities with low token cost".into(),
         "`registry.components { featured: true }` lists the components you can spawn with their fields".into(),
-        "`system.guide` returns the short manual for driving the engine".into(),
+        "`system.guide { topic }` returns focused guides (`world`, `perception`, `data_replay`, `testing`, ...)".into(),
         "any capability can be called directly as the JSON-RPC method with its params".into(),
     ]
 }
@@ -275,11 +443,12 @@ pub fn register(registry: &mut CapabilityRegistry) {
     registry
         .capability::<CapabilitiesParams, CapabilitiesResult>(
             "system.capabilities",
-            "List capabilities, filterable by group or text",
+            "List capabilities, filterable by group, preset or text",
         )
-        .description("The index of everything the engine can do. Start here.")
+        .description("The index of everything the engine can do. Use `preset: \"core\"` or `group` for low-token discovery.")
         .danger(Danger::ReadOnly)
         .example("only the world group", json!({ "group": "world" }))
+        .example("low-token core preset", json!({ "preset": "core" }))
         .example("search by text", json!({ "search": "screenshot" }))
         .handler(capabilities);
 
@@ -316,8 +485,13 @@ pub fn register(registry: &mut CapabilityRegistry) {
         .handler(call);
 
     registry
-        .capability::<(), Value>("system.guide", "Short manual for driving the engine (markdown)")
-        .description("The essentials in one page: the loop, entity ids, components, assets, scripts, stepping.")
+        .capability::<GuideParams, Value>(
+            "system.guide",
+            "Short topic-aware manual for driving the engine (markdown)",
+        )
+        .description("Pass optional `topic` (`quickstart`, `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, `testing`) for focused low-token guidance.")
         .danger(Danger::ReadOnly)
+        .example("quickstart", json!({}))
+        .example("perception topic", json!({ "topic": "perception" }))
         .handler(guide);
 }

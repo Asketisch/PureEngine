@@ -20,18 +20,20 @@
 
 | 能力 | 参数 | 结果 | 语义与备注 |
 |---|---|---|---|
-| `system.capabilities` | `group?: string`、`search?: string`、`verbose: bool=false` | `CapabilitiesResult` | 按组精确过滤 + 名称/摘要子串（小写）过滤；`groups` 为命中组映射；`verbose` 时附完整 Spec；`next_steps` 为 4 条静态引导文案 |
+| `system.capabilities` | `group?: string`、`search?: string`、`preset?: core\|perception\|data_replay\|experiments\|control`、`verbose: bool=false` | `CapabilitiesResult` | 按组精确过滤 + 预设子集过滤 + 名称/摘要子串（小写）过滤；`groups` 为命中组映射；`verbose` 时附完整 Spec；未知 `preset` 报 `INVALID_PARAMS` |
 | `system.describe` | `name: string`（必填，`positional: name`） | `DescribeResult { capability, errors, related[] }` | 支持裸名：无 `.` 时用 `suggest(name,1)` 二次解析；`errors` 含能力自声明错误码说明 + 固定 `INVALID_PARAMS`/`INTERNAL`；`related` 为同组其余能力 |
 | `system.schema` | — | `Value`（Schema 文档） | 即 `Registry::schema_document()`：含 capabilities、groups、errors 表 |
 | `system.ping` | — | `PingResult { pong:true, frame, engine, bevy, mode }` | `engine` 为 crate 版本，`bevy` 为常量 `0.20.1` |
 | `system.call` | `capability: string`、`params: Value=null` | 目标能力结果或错误 | 以当前 Origin 调用（脚本来源会继承检查）；`params` 缺省 `null`，无参数目标可接受它；危险等级 Mutating |
-| `system.guide` | — | `{ markdown: string }` | 静态操作手册（英文），含环路步骤与 9 条注意事项 |
+| `system.guide` | `topic?: quickstart\|world\|perception\|2d\|3d\|data_replay\|experiments\|testing` | `{ topic, topics[], markdown }` | 主题化渐进式操作手册（默认 `quickstart`，体积门禁 `< 4 KiB`）；未知主题报 `INVALID_PARAMS` 并给候选 |
 
 示例：
 
 ```json
 {"name":"spawn"}
 {"group":"asset","search":"mesh"}
+{"preset":"core"}
+{"topic":"perception"}
 {"capability":"world.spawn","params":{"components":{"Camera2d":{}}}}
 ```
 
@@ -49,7 +51,8 @@
 | `app.quit` | `code: i32=0`（入口校验 `0..=255`，越界报 `INVALID_PARAMS`） | `{quitting:true, code}` | 置 `actions.quit`，帧末由 `run_control` 发 `AppExit` 消息；`Destructive` + `engine.control`（D-05 已校验闭环） |
 | `app.window` | — | `WindowInfo` | `requires: window`；无主窗口 → `UNSUPPORTED` |
 | `app.set_window` | `title?、width?: u32(min 1)、height?: u32(min 1)、visible?`，均可缺省 | 更新后 `WindowInfo` | 宽高独立：只给其一时另一维保持现值，使用逻辑尺寸 `f32` 回读；`requires: window`；权限 `engine.control` |
-| `app.screenshot` | `path?: string`（受控输出路径）、`ascii: bool=true`，见第 9 节 | 受理占位 `{op_id, status:"accepted", capability:<cap>, path}`；终态 `ScreenshotInfo`（含 `session_id`/`world_rev`） | 权限 `fs.write`（禁写 `project.toml`/`scripts/`）；`requires: render`；见 [ADR-0005](../adr/0005-agent-verification.md) |
+| `app.screenshot` | `path?: string`（受控输出路径）、`ascii: bool=true`、`annotate?: string[]`（`entity_ids`/`screen_rects`/`colliders`/`ui_bounds`/`grid`） | 受理占位 `{op_id, status:"accepted", capability:<cap>, path}`；终态 `ScreenshotInfo`（含 `annotations_drawn?`、`session_id`/`world_rev`） | 权限 `fs.write`（禁写 `project.toml`/`scripts/`）；`requires: render`；见 [ADR-0005](../adr/0005-agent-verification.md) |
+| `app.screenshot_diff` | `baseline`、`current`、`tolerance: u8=8`、`max_diff_ratio: f64=0.01`、`ignore_rects?: [x,y,w,h][]`、`diff_out?: string` | `ScreenshotDiffResult { matched, size_mismatch, diff_pixels, ignored_pixels, diff_ratio, mae, rmse, max_channel_diff, diff_path? }` | 三模式可用（CPU 像素比对）；读路径经 `path_guard::resolve_project_read` 校验不越出项目根；写 `diff_out` 仅限 `.pure/screenshots/` 且脚本须具 `fs.write` |
 
 `ScreenshotParams` 细节：不给 `path` 时为 `<project>/.pure/screenshots/frame-<NNNNNN>.png`；`ascii=false` 时最终结果省略 `ascii/colors`。
 
@@ -152,9 +155,13 @@
 
 **事务五元组（Step5 冻结，进第三阶段前定版）**：① 原子性——全量预检通过才应用，任一项失败零副作用（`behavior.atomicity=all`）；② 错误定位——`details.path="ops[i].…"` + `details.op_index=i`，首个失败项即返回，不做部分应用；③ 幂等——不支持（`retryable=false`，重放须整批重发，靠占位引用 `$i` 保证批内因果）；④ 占槽——批为一笔写操作，占单 Pending 槽的同一帧执行点（Phase 1 派发、同步完成，不跨帧挂起）；⑤ 上限——条数与载荷共受 `[limits]` 实体配额与 16MiB 载荷上限约束，超限 `QUOTA_EXCEEDED{resource:"payload"|"entities"}`。脚本组件项按 reflect-json §13.1.1 的粒度承诺（Rust 原子、脚本尽力）随批。
 
-#### `world.observe`（规划新增，ReadOnly，[ADR-0005](../adr/0005-agent-verification.md)）
+#### `world.observe`（已实现，ReadOnly，[ADR-0005](../adr/0005-agent-verification.md)）
 
-参数：`query` 或 `entities[]`、`components[]`、`screenshot_path?`、`expected_session_id?`、`expected_world_rev?`。在 Phase 6 稳定点采集世界状态与（可选）同 `world_rev` 离屏截图，返回 `(session_id, sim_step, world_rev)` 与观察数据；世界修订校验不匹配时拒绝。定位冻结（Step5）：独立只读能力，执行点恒为 Phase 6 稳定点（区别于 Phase 1 即时读上个稳定点的普通查询）；WorldData 查询类能力在能力表逐项标注执行点档位。
+参数：`entities[]`、`keys[]`（`PureEntityKey` 逻辑键直接解析，缺失项写入 `missing_keys[]`）、`components[]`、`expected_session_id?`、`expected_world_rev?`。返回 `(session_id, sim_step, world_rev)` 与观察行（携带 `key?`）；修订或会话校验不匹配时拒绝。
+
+#### `world.look_at`（已实现，Mutating）
+
+参数：`entity: EntityRef`、`target: [f32; 3]`、`up: [f32; 3]=[0,1,0]`。校验目标与当前位置不重合、方向与 `up` 不平行后计算并写入 `Transform.rotation`，返回 `{ entity, rotation, session_id, sim_step, world_rev }`。
 
 ---
 
@@ -182,7 +189,7 @@
 
 ---
 
-## 7. `render`（画面与 GPU）
+## 7. `render`（画面、感知与 GPU）
 
 | 能力 | 参数 | 结果 | 细节 |
 |---|---|---|---|
@@ -190,6 +197,9 @@
 | `render.set_clear_color` | `color: Value` | `{clear_color: [r,g,b,a]}` | 经 `color_from_json(path="color")` 解析；必要时 `init_resource::<ClearColor>` 后写入。无渲染模式仍可写资源（但不产生画面） |
 | `render.set_msaa` | `msaa: off\|sample2\|sample4\|sample8` | `{msaa}` | 先更新默认资源（存在时），再遍历现有相机写入 `Msaa` 组件；无相机时静默成功，后建相机由 `apply_camera_defaults` 补齐 |
 | `render.set_ambient` | `color?`、`brightness?`（0..100000 钳制，非有限忽略） | `{brightness}` | 资源缺失 → `UNSUPPORTED`（no_render/无环境光构建）。至少给一项即可 |
+| `render.viewport_summary` | `camera?: EntityRef`、`entities?: EntityRef[]` | `ViewportSummary` | ReadOnly，纳入 Phase 1 控制旁路，三模式 CPU 可用；投影实体为屏幕矩形/NDC/可见性、`grid_3x3` 占用表并诊断 UI `overlap`/`out_of_bounds`/`clipped`（自动忽略父子对误报） |
+| `render.project` | `position: [f32; 3]`、`camera?: EntityRef` | `ProjectResult` | ReadOnly，Phase 1 旁路；世界坐标 → 屏幕像素、NDC 与 `visibility` |
+| `render.unproject` | `screen: [f32; 2]`、`camera?: EntityRef`、`z_plane?: f32` | `UnprojectResult` | ReadOnly，Phase 1 旁路；采用 `z=1.0`/`z=0.5` 反推射线（兼容正交与无限反 Z 透视），可选与 `z_plane` 求交 |
 
 ---
 

@@ -171,7 +171,7 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 
 **常用专工具与控制面工具**
 
-`screenshot`、`query`、`eval`（Data Plane 专工具）的 `inputSchema` 字节级复用对应 Capability 参数 Schema；`run`、`check`（及会话生命周期重置）明确标注为 **Project Control Plane 工具**，不冒充世界能力。
+`screenshot`（额外支持 `inline_image: true` 返回原生 PNG base64 `image` 内容块）、`query`、`eval`（Data Plane 专工具）的 `inputSchema` 字节级复用对应 Capability 参数 Schema；`check`、`run`（`[MCP run ≠ CLI run]`）、`reset`（冷重建会话或指定 `checkpoint` 恢复）已实现并明确标注为 **Project Control Plane 工具**，不冒充世界能力。未知 JSON-RPC 方法返回标准 `-32601` 错误，不再静默回 `null`。
 
 ### 4.2 会话与生命周期
 
@@ -183,7 +183,7 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 | `pure mcp --session` | 持久暂停会话（同默认） | 兼容接受，弃用警告，下一里程碑移除 |
 | `pure mcp --oneshot`（新增） | 无状态单次（旧默认） | 显式旗标，不打印过渡提示 |
 
-弃用窗口：`--session` 保留两个里程碑后移除；无状态会话不得静默丢世界——客户端未声明模式时一律按持久处理，需要单次必须显式 `--oneshot`。`run` 工具参数冻结：`{frames?: u32, screenshot_path?: string}`，语义为「在当前持久会话推进 N 帧（默认 1）并可选截图」，不再另起进程；与 `pure run` 进程模型同名异义在此显式区分，文档标注 `[MCP run ≠ CLI run]`。
+弃用窗口：`--session` 保留两个里程碑后移除；无状态会话不得静默丢世界——客户端未声明模式时一律按持久处理，需要单次必须显式 `--oneshot`。`run` 工具参数：`{frames?: u32, dt?: number, screenshot_path?: string, annotate?: string[], inline_image?: boolean}`，语义为「在当前持久会话推进 N 帧（默认 1）并可选截图」，不再另起进程；与 `pure run` 进程模型同名异义在此显式区分，文档标注 `[MCP run ≠ CLI run]`。
 
 目标默认行为（已切换为默认）：
 
@@ -193,15 +193,14 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 4. 客户端断开（EOF）时等待当前收尾与输出冲刷后优雅退出，不留孤儿进程；
 5. 单会话顺序处理，禁止多客户端并发未定义地共享可变世界。
 
-### 4.3 资源与提示
+### 4.3 资源与提示（已实现）
 
-如 MCP 客户端支持 resources/prompts，可提供：
+`initialize` 声明 `capabilities: { tools: {}, resources: {}, prompts: {} }`：
 
-- 当前注册表 Schema 资源；
-- 项目清单摘要；
-- `system.guide` 内容。
+- **`resources/list` + `resources/read`**：实时派生 `pure://guide`、`pure://capabilities/summary`（分层 `llms.txt`）、`pure://project`、`pure://world/summary`（`app.stats` + `render.viewport_summary`）、`pure://errors/recent`；
+- **`prompts/list` + `prompts/get`**：内置 `create_game_loop`、`diagnose_replay_incident`、`add_regression_test` 三套高频工作流模板。
 
-这些内容必须由注册表/清单实时生成，而不是维护静态副本。
+这些内容均由注册表、清单与活体会话实时生成，而不是维护静态副本。
 
 ## 5. 代码生成
 

@@ -285,7 +285,7 @@
       "name": "app.screenshot",
       "group": "app",
       "summary": "Capture the frame to a PNG and get a text preview",
-      "description": "Two-stage: the immediate result is the accepted envelope `{op_id, capability, status, path}`; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview, dominant colors, session_id, world_rev).",
+      "description": "Two-stage: the immediate result is the accepted envelope `{op_id, capability, status, path}`; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview, dominant colors, session_id, world_rev). Pass optional `annotate` (`entity_ids`, `screen_rects`, `colliders`, `ui_bounds`, `grid`) to burn semantic overlays.",
       "params": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "ScreenshotParams",
@@ -303,6 +303,14 @@
             "description": "Include a text preview (`ascii` and `colors`) in the result.",
             "type": "boolean",
             "default": true
+          },
+          "annotate": {
+            "description": "Optional semantic overlays burned into the PNG: `entity_ids`, `screen_rects`, `colliders`, `ui_bounds`, `grid`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
           }
         },
         "additionalProperties": false
@@ -346,12 +354,196 @@
           "params": {
             "path": "shots/frame.png"
           }
+        },
+        {
+          "title": "annotated",
+          "params": {
+            "path": "shots/debug.png",
+            "annotate": [
+              "entity_ids",
+              "screen_rects",
+              "grid"
+            ]
+          }
         }
       ],
       "danger": "mutating",
       "stability": "stable",
       "permission": "fs.write",
       "requires": "render"
+    },
+    {
+      "name": "app.screenshot_diff",
+      "group": "app",
+      "summary": "Compare two PNG screenshots with tolerance, ignore rects, and optional heatmap output",
+      "description": "Works in all modes including `no_render`. Writing `diff_out` requires `fs.write` for scripts.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ScreenshotDiffParams",
+        "type": "object",
+        "properties": {
+          "baseline": {
+            "description": "Path to baseline PNG (relative to project root, or bare filename under `.pure/screenshots/`).",
+            "type": "string"
+          },
+          "current": {
+            "description": "Path to current PNG (relative to project root, or bare filename under `.pure/screenshots/`).",
+            "type": "string"
+          },
+          "tolerance": {
+            "description": "Per-channel difference tolerance (`0..=255`). Default `8`.",
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255,
+            "default": 8
+          },
+          "max_diff_ratio": {
+            "description": "Maximum fraction of differing pixels (`0.0..=1.0`) allowed for `matched: true`. Default `0.01`.",
+            "type": "number",
+            "format": "double",
+            "default": 0.01
+          },
+          "ignore_rects": {
+            "description": "Optional `[x, y, w, h]` regions to exclude from comparison (e.g. clocks/FPS counters).",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "default": []
+          },
+          "diff_out": {
+            "description": "Optional path under `.pure/screenshots/` to write a visual diff heatmap PNG.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "baseline",
+          "current"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ScreenshotDiffResult",
+        "type": "object",
+        "properties": {
+          "matched": {
+            "type": "boolean"
+          },
+          "size_mismatch": {
+            "type": "boolean"
+          },
+          "width": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "baseline_size": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "current_size": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "total_pixels": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "ignored_pixels": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "diff_pixels": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "diff_ratio": {
+            "type": "number",
+            "format": "double"
+          },
+          "mae": {
+            "type": "number",
+            "format": "double"
+          },
+          "rmse": {
+            "type": "number",
+            "format": "double"
+          },
+          "max_channel_diff": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "diff_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "matched",
+          "size_mismatch",
+          "width",
+          "height",
+          "baseline_size",
+          "current_size",
+          "total_pixels",
+          "ignored_pixels",
+          "diff_pixels",
+          "diff_ratio",
+          "mae",
+          "rmse",
+          "max_channel_diff"
+        ]
+      },
+      "examples": [
+        {
+          "title": "compare two frames",
+          "params": {
+            "baseline": "base.png",
+            "current": "curr.png",
+            "tolerance": 8
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable",
+      "permission": "fs.read"
     },
     {
       "name": "app.set_window",
@@ -3544,6 +3736,123 @@
       "stability": "stable"
     },
     {
+      "name": "render.project",
+      "group": "render",
+      "summary": "Project a 3D/2D world position to screen pixel coordinates and NDC",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ProjectParams",
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "position"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ProjectResult",
+        "type": "object",
+        "properties": {
+          "screen": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "ndc": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "visibility": {
+            "type": "string"
+          },
+          "in_view": {
+            "type": "boolean"
+          },
+          "behind_camera": {
+            "type": "boolean"
+          },
+          "viewport": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "required": [
+          "screen",
+          "ndc",
+          "visibility",
+          "in_view",
+          "behind_camera",
+          "viewport"
+        ]
+      },
+      "examples": [
+        {
+          "title": "origin",
+          "params": {
+            "position": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
       "name": "render.set_ambient",
       "group": "render",
       "summary": "Adjust the ambient light",
@@ -3660,6 +3969,466 @@
       "danger": "mutating",
       "stability": "stable",
       "permission": "engine.control"
+    },
+    {
+      "name": "render.unproject",
+      "group": "render",
+      "summary": "Unproject a screen pixel coordinate to a world ray (and optional z_plane hit)",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "UnprojectParams",
+        "type": "object",
+        "properties": {
+          "screen": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "z_plane": {
+            "description": "Optional Z plane (`z = z_plane`) to intersect the ray with (great for 2D picking).",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "screen"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "UnprojectResult",
+        "type": "object",
+        "properties": {
+          "ray_origin": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "ray_dir": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "plane_hit": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "viewport": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "required": [
+          "ray_origin",
+          "ray_dir",
+          "viewport"
+        ]
+      },
+      "examples": [
+        {
+          "title": "screen center on z=0",
+          "params": {
+            "screen": [
+              640.0,
+              360.0
+            ],
+            "z_plane": 0.0
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "render.viewport_summary",
+      "group": "render",
+      "summary": "CPU semantic viewport snapshot: screen rects, visibility, 3x3 grid, and UI overlap checks",
+      "description": "Works in all modes including `no_render`. Gives low-token spatial awareness of camera framing and UI layout issues.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ViewportSummaryParams",
+        "type": "object",
+        "properties": {
+          "camera": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entities": {
+            "description": "Optional explicit entity list; empty includes all agent entities with spatial components.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/EntityRef"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ViewportSummary",
+        "type": "object",
+        "properties": {
+          "camera": {
+            "$ref": "#/$defs/CameraSummary"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/EntityViewportRow"
+            }
+          },
+          "ui": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/UiViewportRow"
+            }
+          },
+          "ui_issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/UiIssue"
+            }
+          },
+          "grid_3x3": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "sim_step": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "world_rev": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "camera",
+          "entities",
+          "ui",
+          "ui_issues",
+          "grid_3x3",
+          "session_id",
+          "sim_step",
+          "world_rev"
+        ],
+        "$defs": {
+          "CameraSummary": {
+            "type": "object",
+            "properties": {
+              "entity": {
+                "type": "string"
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "projection": {
+                "type": "string"
+              },
+              "viewport": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "translation": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "forward": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "entity",
+              "projection",
+              "viewport",
+              "translation",
+              "forward"
+            ]
+          },
+          "EntityViewportRow": {
+            "type": "object",
+            "properties": {
+              "entity": {
+                "type": "string"
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "world_pos": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "ndc": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "screen_pos": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "screen_rect": {
+                "description": "`[x, y, w, h]` in viewport pixels (top-left origin).",
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "minItems": 4,
+                "maxItems": 4
+              },
+              "collider_rect": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "minItems": 4,
+                "maxItems": 4
+              },
+              "visibility": {
+                "description": "`in_view`, `partial`, `offscreen`, or `behind_camera`.",
+                "type": "string"
+              },
+              "coverage": {
+                "description": "Fraction of viewport area covered by `screen_rect` (clamped 0..1).",
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "required": [
+              "entity",
+              "kind",
+              "world_pos",
+              "ndc",
+              "screen_pos",
+              "screen_rect",
+              "visibility",
+              "coverage"
+            ]
+          },
+          "UiViewportRow": {
+            "type": "object",
+            "properties": {
+              "entity": {
+                "type": "string"
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parent": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "is_button": {
+                "type": "boolean"
+              },
+              "rect": {
+                "description": "`[x, y, w, h]` in viewport pixels (top-left origin).",
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "minItems": 4,
+                "maxItems": 4
+              },
+              "offscreen": {
+                "type": "boolean"
+              },
+              "clipped": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "entity",
+              "is_button",
+              "rect",
+              "offscreen",
+              "clipped"
+            ]
+          },
+          "UiIssue": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "`overlap`, `out_of_bounds`, or `clipped`.",
+                "type": "string"
+              },
+              "entities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "entities",
+              "detail"
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "full viewport snapshot",
+          "params": {}
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
     },
     {
       "name": "replay.arm_recorder",
@@ -5340,8 +6109,8 @@
     {
       "name": "system.capabilities",
       "group": "system",
-      "summary": "List capabilities, filterable by group or text",
-      "description": "The index of everything the engine can do. Start here.",
+      "summary": "List capabilities, filterable by group, preset or text",
+      "description": "The index of everything the engine can do. Use `preset: \"core\"` or `group` for low-token discovery.",
       "params": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "CapabilitiesParams",
@@ -5357,6 +6126,14 @@
           },
           "search": {
             "description": "Only capabilities whose name or summary contains this text.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "preset": {
+            "description": "Curated subset for low-token discovery: `core`, `perception`, `data_replay`, `experiments`, or `control`.",
             "type": [
               "string",
               "null"
@@ -5758,6 +6535,12 @@
           }
         },
         {
+          "title": "low-token core preset",
+          "params": {
+            "preset": "core"
+          }
+        },
+        {
           "title": "search by text",
           "params": {
             "search": "screenshot"
@@ -6117,12 +6900,40 @@
     {
       "name": "system.guide",
       "group": "system",
-      "summary": "Short manual for driving the engine (markdown)",
-      "description": "The essentials in one page: the loop, entity ids, components, assets, scripts, stepping.",
+      "summary": "Short topic-aware manual for driving the engine (markdown)",
+      "description": "Pass optional `topic` (`quickstart`, `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, `testing`) for focused low-token guidance.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "GuideParams",
+        "type": "object",
+        "properties": {
+          "topic": {
+            "description": "Optional topic: `quickstart` (default), `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, or `testing`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "AnyValue"
       },
+      "examples": [
+        {
+          "title": "quickstart",
+          "params": {}
+        },
+        {
+          "title": "perception topic",
+          "params": {
+            "topic": "perception"
+          }
+        }
+      ],
       "danger": "read_only",
       "stability": "stable"
     },
@@ -7160,9 +7971,87 @@
       "stability": "stable"
     },
     {
+      "name": "world.look_at",
+      "group": "world",
+      "summary": "Rotate an entity's Transform to face a world target point",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "LookAtParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "target": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "up": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "default": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity",
+          "target"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "face origin",
+          "params": {
+            "entity": "4v0",
+            "target": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
       "name": "world.observe",
       "group": "world",
-      "summary": "Read entities+components at the current world revision (expected_world_rev/session_id checked)",
+      "summary": "Read entities+components at the current world revision (supports PureEntityKey `keys` and expected_world_rev/session_id checks)",
       "description": "",
       "params": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -7174,6 +8063,14 @@
             "items": {
               "$ref": "#/$defs/EntityRef"
             }
+          },
+          "keys": {
+            "description": "Optional `PureEntityKey` logical keys to resolve directly without querying ephemeral ids.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
           },
           "components": {
             "type": "array",
@@ -7784,6 +8681,7 @@
       "app.quit",
       "app.resume",
       "app.screenshot",
+      "app.screenshot_diff",
       "app.set_window",
       "app.stats",
       "app.step",
@@ -7857,9 +8755,12 @@
     ],
     "render": [
       "render.info",
+      "render.project",
       "render.set_ambient",
       "render.set_clear_color",
-      "render.set_msaa"
+      "render.set_msaa",
+      "render.unproject",
+      "render.viewport_summary"
     ],
     "replay": [
       "replay.arm_recorder",
@@ -7921,6 +8822,7 @@
       "world.entities",
       "world.get",
       "world.get_resource",
+      "world.look_at",
       "world.observe",
       "world.query",
       "world.remove",

@@ -42,6 +42,7 @@ pub enum Pending {
         op_id: String,
         path: PathBuf,
         ascii: bool,
+        overlay: Option<screenshot::AnnotationOverlay>,
         started: Instant,
         /// Requested by the host for `--screenshot-at-exit` (nothing to send back).
         for_exit: bool,
@@ -391,6 +392,9 @@ pub fn is_bypass_method(method: &str) -> bool {
             | "state.hash"
             | "state.checkpoints"
             | "replay.status"
+            | "render.viewport_summary"
+            | "render.project"
+            | "render.unproject"
     )
 }
 
@@ -519,6 +523,7 @@ fn advance(ctx: &mut EngineCtx, pending: &Pending) -> Progress {
         Pending::Screenshot {
             path,
             ascii,
+            overlay,
             started,
             for_exit,
             ..
@@ -555,7 +560,14 @@ fn advance(ctx: &mut EngineCtx, pending: &Pending) -> Progress {
             }
             let cap_sid = capture.session_id.clone();
             let cap_rev = capture.world_rev;
-            match screenshot::complete_rev(capture.image, path, *ascii, cap_sid, cap_rev) {
+            match screenshot::complete_rev(
+                capture.image,
+                path,
+                *ascii,
+                overlay.as_ref(),
+                cap_sid,
+                cap_rev,
+            ) {
                 Ok(value) => {
                     let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, "screenshot", value.clone()));
                     Progress::Done(value)

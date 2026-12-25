@@ -1,5 +1,6 @@
 // `EngineError` is 128B by design (see pure_spec lib.rs); test closures return it too.
 #![allow(clippy::result_large_err)]
+use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -832,4 +833,140 @@ fn pure_simulator_no_render_runs_example_and_exits() {
     let summary: serde_json::Value = serde_json::from_str(&stdout).expect("JSON summary");
     assert_eq!(summary["ok"], true);
     assert_eq!(summary["frames"], 5);
+}
+
+#[test]
+fn mcp_control_plane_resources_prompts_and_unknown_method() {
+    let example =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/hello_2d_ts");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pure"))
+        .args(["--project", example.to_str().unwrap(), "mcp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn pure mcp");
+
+    let reqs = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}),
+        json!({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"pure://guide"}}),
+        json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"run","arguments":{"frames":3}}}),
+        json!({"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"pure://world/summary"}}),
+        json!({"jsonrpc":"2.0","id":7,"method":"resources/read","params":{"uri":"pure://project"}}),
+        json!({"jsonrpc":"2.0","id":8,"method":"prompts/list","params":{}}),
+        json!({"jsonrpc":"2.0","id":9,"method":"prompts/get","params":{"name":"diagnose_replay_incident","arguments":{"bundle_path":".pure/replays/test"}}}),
+        json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"check","arguments":{}}}),
+        json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"reset","arguments":{}}}),
+        json!({"jsonrpc":"2.0","id":12,"method":"no_such/method","params":{}}),
+    ];
+    {
+        let mut stdin = child.stdin.take().expect("stdin");
+        for r in &reqs {
+            writeln!(stdin, "{}", serde_json::to_string(r).unwrap()).unwrap();
+        }
+    }
+    let out = child.wait_with_output().expect("mcp output");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<Value> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("bad JSON line `{l}`: {e}")))
+        .collect();
+    assert_eq!(lines.len(), reqs.len(), "lines={lines:#?}");
+
+    // initialize advertises tools, resources, prompts.
+    assert!(lines[0]["result"]["capabilities"]["resources"].is_object());
+    assert!(lines[0]["result"]["capabilities"]["prompts"].is_object());
+    assert_eq!(lines[0]["result"]["session_mode"], "persistent");
+
+    // tools/list includes check, run, reset and inline_image on screenshot.
+    let tools = lines[1]["result"]["tools"].as_array().unwrap();
+    for name in [
+        "check",
+        "run",
+        "reset",
+        "screenshot",
+        "replay_inspect",
+        "replay_diff",
+    ] {
+        assert!(
+            tools.iter().any(|t| t["name"] == name),
+            "missing tool {name}"
+        );
+    }
+    let shot = tools.iter().find(|t| t["name"] == "screenshot").unwrap();
+    assert!(shot["inputSchema"]["properties"]["inline_image"].is_object());
+
+    // resources/list & resources/read.
+    let resources = lines[2]["result"]["resources"].as_array().unwrap();
+    assert!(resources.iter().any(|r| r["uri"] == "pure://world/summary"));
+    assert!(
+        lines[3]["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("render.viewport_summary")
+    );
+    let run_text = lines[4]["result"]["content"][0]["text"].as_str().unwrap();
+    let run_json: Value = serde_json::from_str(run_text).unwrap();
+    assert_eq!(run_json["step"]["sim_step"], 3);
+
+    let world_text = lines[5]["result"]["contents"][0]["text"].as_str().unwrap();
+    let world_json: Value = serde_json::from_str(world_text).unwrap();
+    assert!(
+        world_json["viewport"]["camera"].is_object(),
+        "{world_json:#?}"
+    );
+    let proj_text = lines[6]["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(proj_text.contains("hello_2d_ts"));
+
+    // prompts/list & prompts/get.
+    let prompts = lines[7]["result"]["prompts"].as_array().unwrap();
+    assert!(
+        prompts
+            .iter()
+            .any(|p| p["name"] == "diagnose_replay_incident")
+    );
+    assert!(
+        lines[8]["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains(".pure/replays/test")
+    );
+
+    // check / reset.
+    assert_ne!(
+        lines[9]["result"]["isError"], true,
+        "check failed: {}",
+        lines[9]
+    );
+    let reset_text = lines[10]["result"]["content"][0]["text"].as_str().unwrap();
+    let reset_json: Value = serde_json::from_str(reset_text).unwrap();
+    assert_eq!(reset_json["reset"], true);
+    assert_eq!(reset_json["stats"]["sim_step"], 0);
+
+    // Unknown method returns JSON-RPC -32601 error instead of silent null.
+    assert_eq!(lines[11]["error"]["code"], -32601);
+}
+
+#[test]
+fn generated_llms_txt_stays_compact_and_layered() {
+    let dir = std::env::temp_dir().join(format!("pure-llms-budget-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (code, _out, err) = pure(&["types", "--out", dir.to_str().unwrap()]);
+    assert_eq!(code, 0, "stderr={err}");
+    let llms = std::fs::read_to_string(dir.join("llms.txt")).expect("llms.txt");
+    assert!(llms.contains("## Groups"), "{llms}");
+    assert!(llms.contains("## Capability Index"), "{llms}");
+    assert!(
+        llms.len() < 18_000,
+        "llms.txt exceeded 18 KB budget: {} bytes",
+        llms.len()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

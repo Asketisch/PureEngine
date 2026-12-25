@@ -2,71 +2,83 @@
 
 # Driving PureEngine
 
-PureEngine is a Bevy-based game engine. Everything it can do is a *capability*: a named
-operation with a JSON schema. You are talking to a running engine over JSON-RPC (one JSON
-object per line on stdin/stdout), or through the `pure` CLI.
+PureEngine is a Bevy-based game engine (2D + 3D). Every operation is a *capability* with a JSON Schema, shared across CLI (`pure`), JSON-RPC, MCP, and Lua/JS/TS scripts.
 
-## Loop
-1. `system.capabilities { "group": "world" }` - list what you can do.
-2. `system.describe { "name": "world.spawn" }` - params schema, result schema, examples.
-3. Call it: `{"method":"world.spawn","params":{...}}` (or `"call"` with `capability`/`params`).
-4. Look: `app.screenshot` (writes a PNG and returns a text preview), `world.query`, `log.tail`.
-5. Repeat. Scripts hot-reload; `pure check` validates a project without running it.
+## Core Loop
+1. `system.capabilities { "preset": "core" }` (or `group`/`search`) — discover capabilities without blowing context.
+2. `system.describe { "name": "world.spawn" }` — params/result schema, examples, and expected errors.
+3. Call directly over RPC/MCP/CLI, or via `system.call { "capability", "params" }`.
+4. Observe cheaply first: `render.viewport_summary` (2D/3D screen rects + UI overlap/bounds checks in all modes including `no_render`), `world.observe`, `log.errors`. Use `app.screenshot` (+ optional `annotate` / `app.screenshot_diff`) when pixels matter.
+5. Control & verify: `app.pause` + `app.step { "frames": 10 }` for deterministic frames; `pure check` for static validation; `pure test` for automated game tests.
 
-## Things worth knowing
-- Entity ids look like "4v0" (index v generation). A despawned id fails with STALE_ENTITY
-  instead of hitting the wrong entity. Get ids from `world.spawn` / `world.entities`.
-- Components are named by Rust type: `Transform`, `Sprite`, `Camera2d`, `Mesh3d`,
-  `PointLight`, `Name`... `registry.components { "featured": true }` lists the useful ones
-  with their fields; `registry.describe { "name": "Sprite" }` shows defaults and accepted forms.
-- Unknown component names become *script components*: plain JSON stored on the entity.
-  `world.spawn { "components": { "Velocity": { "x": 1 } } }` just works and is queryable.
-- JSON is forgiving on purpose: `Vec3` takes `[x, y, z]` or `{ "x": .. }`; a `Quat` takes
-  `{"euler_deg": [x, y, z]}`; a `Color` takes `"#ff0000"`, `"red"` or `[r, g, b, a]`.
-  Missing fields keep their defaults, so every value is a patch.
-- Assets are referenced by path (`"sprites/player.png"`, relative to the project's
-  `assets/` folder) or by a `runtime:` key returned by `asset.create_*`.
-- Scripts: Lua (`.lua`) and JS/TS (`.js`, `.mjs`, `.ts`) run in isolated VMs per file.
-  They get a global `engine` object built from this same registry: `engine.world.spawn(...)`,
-  `engine.on("update", function(dt) end)`, `engine.on("key_down", ...)`, `engine.log.info(...)`.
-  See `script.events` and `pure init` templates.
-- `app.pause` + `app.step { "frames": 10 }` gives deterministic frames (fixed delta) for tests.
-- Errors are structured: `{ "code", "message", "hint", "details" }`. The hint usually says what to do.
+## Essentials
+- **Entity ids**: `"4v0"` (`index v generation`). Despawned ids return `STALE_ENTITY`. Attach `"PureEntityKey": "player:hero"` for stable logical lookup across checkpoint restores and replays.
+- **Components**: Rust types (`Transform`, `Sprite`, `Camera2d`, `Mesh3d`, `PureCollider2d`, `PointLight`, `Name`...) or plain-JSON script components (`Velocity: {x:1}`). Missing fields keep defaults (patch semantics); lists/sets replace wholesale.
+- **Batching**: Prefer `world.batch` (`$0` placeholders reference earlier spawns) to cut round-trips.
+- **Assets**: Disk path under `assets/` or `runtime:` keys from `asset.create_*` (deterministic recipes, restorable from checkpoints).
+- **Scripts**: Lua/JS/TS run in isolated per-file VMs with global `engine`, `engine.on(event, fn)`, and `engine.on_snapshot` / `restore`. Hot-reload rolls back on error.
+- **Async & bypass**: `app.step`, `app.screenshot`, `asset.load`, `scene.spawn`, `replay.play/seek` return an `accepted` envelope (`op_id`). Read-only diagnostics (`ping`, `app.info`, `app.stats`, `log.tail`, `log.errors`, `operation.*`, `state.hash`, `replay.status`, `render.viewport_summary`) bypass Pending.
+- **Errors**: `{ "code", "message", "hint", "details" }`. Always follow `hint`.
 
-## Capabilities
+## Deeper Topics
+Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, `testing`.
+
+## Groups
+- `app` (10): app.info, app.pause, app.quit, app.resume, app.screenshot, app.screenshot_diff, app.set_window, app.stats, app.step, app.window
+- `asset` (10): asset.create_material_2d, asset.create_material_3d, asset.create_mesh, asset.create_texture, asset.files, asset.inspect, asset.list, asset.load, asset.release, asset.status
+- `audio` (6): audio.list, audio.pause, audio.play, audio.resume, audio.set_volume, audio.stop
+- `collision` (1): collision.overlap_2d
+- `data` (8): data.delete, data.get, data.list, data.load, data.rng_next, data.rng_seed, data.save, data.set
+- `experiment` (7): experiment.assignment, experiment.attach_feature, experiment.detach_feature, experiment.exposures, experiment.override, experiment.param, experiment.trace
+- `input` (7): input.key, input.key_codes, input.mouse_button, input.mouse_move, input.mouse_wheel, input.release_all, input.state
+- `log` (4): log.clear, log.errors, log.tail, log.write
+- `operation` (2): operation.cancel, operation.status
+- `registry` (3): registry.components, registry.describe, registry.resources
+- `render` (7): render.info, render.project, render.set_ambient, render.set_clear_color, render.set_msaa, render.unproject, render.viewport_summary
+- `replay` (8): replay.arm_recorder, replay.dump_incident, replay.load, replay.play, replay.seek, replay.start, replay.status, replay.stop
+- `scene` (4): scene.restore, scene.save, scene.snapshot, scene.spawn
+- `script` (8): script.clear_errors, script.errors, script.eval, script.events, script.list, script.load, script.reload, script.unload
+- `state` (5): state.checkpoint, state.checkpoints, state.diff, state.hash, state.restore
+- `system` (6): system.call, system.capabilities, system.describe, system.guide, system.ping, system.schema
+- `time` (4): time.info, time.set_fixed_delta, time.set_max_delta, time.set_scale
+- `ui` (3): ui.button, ui.click, ui.label
+- `world` (15): world.batch, world.clear, world.count, world.despawn, world.entities, world.get, world.get_resource, world.look_at, world.observe, world.query, world.remove, world.reparent, world.set, world.set_resource, world.spawn
+
+## Capability Index
 - `app.info` — Engine, Bevy and project versions, frame, mode, window and renderer
-- `app.pause` — Freeze game time; rendering and RPC continue (script permission: engine.control)
-- `app.quit` — Exit the process at the end of this frame (script permission: engine.control)
-- `app.resume` — Resume game time after `app.pause` / `app.step` (script permission: engine.control)
-- `app.screenshot` — Capture the frame to a PNG and get a text preview (script permission: fs.write)
-- `app.set_window` — Change the window title, size or visibility (script permission: engine.control)
+- `app.pause` — Freeze game time; rendering and RPC continue [perm:engine.control]
+- `app.quit` — Exit the process at the end of this frame [perm:engine.control]
+- `app.resume` — Resume game time after `app.pause` / `app.step` [perm:engine.control]
+- `app.screenshot` — Capture the frame to a PNG and get a text preview [perm:fs.write]
+- `app.screenshot_diff` — Compare two PNG screenshots with tolerance, ignore rects, and optional heatmap output [perm:fs.read]
+- `app.set_window` — Change the window title, size or visibility [perm:engine.control]
 - `app.stats` — Frame rate, entity count, capability call counters and script health
-- `app.step` — Advance N frames with a fixed delta while paused (deterministic) (script permission: engine.control)
+- `app.step` — Advance N frames with a fixed delta while paused (deterministic) [perm:engine.control]
 - `app.window` — Current window title, size and flags
 - `asset.create_material_2d` — Make a 2D material (color, optional texture)
 - `asset.create_material_3d` — Make a PBR material from `StandardMaterial` fields
 - `asset.create_mesh` — Make a primitive mesh and get its `runtime:` key
 - `asset.create_texture` — Make a solid-color texture and get its `runtime:` key
-- `asset.files` — List asset files under the project's assets folder (script permission: fs.read)
-- `asset.inspect` — What a reference is: a file (and whether it exists) or a runtime asset (script permission: fs.read)
+- `asset.files` — List asset files under the project's assets folder [perm:fs.read]
+- `asset.inspect` — What a reference is: a file (and whether it exists) or a runtime asset [perm:fs.read]
 - `asset.list` — Assets created at runtime with their `runtime:` keys
-- `asset.load` — Load a file asset and wait until it and its dependencies are ready (script permission: fs.read)
+- `asset.load` — Load a file asset and wait until it and its dependencies are ready [perm:fs.read]
 - `asset.release` — Release a runtime asset and reclaim quota
 - `asset.status` — Load state of asset paths or `runtime:` keys
 - `audio.list` — Sounds currently playing, paused or starting
-- `audio.pause` — Pause a playing sound (script permission: audio.write)
-- `audio.play` — Play a sound file on an entity (script permission: audio.write)
-- `audio.resume` — Resume a paused sound (script permission: audio.write)
-- `audio.set_volume` — Set the volume of a playing sound (script permission: audio.write)
-- `audio.stop` — Stop a sound and remove its player (script permission: audio.write)
+- `audio.pause` — Pause a playing sound [perm:audio.write]
+- `audio.play` — Play a sound file on an entity [perm:audio.write]
+- `audio.resume` — Resume a paused sound [perm:audio.write]
+- `audio.set_volume` — Set the volume of a playing sound [perm:audio.write]
+- `audio.stop` — Stop a sound and remove its player [perm:audio.write]
 - `collision.overlap_2d` — Find overlapping 2D collider rectangles
 - `data.delete` — Delete a key or namespace from the managed game data store
 - `data.get` — Read a key or namespace from the managed authoritative game data store
 - `data.list` — List namespaces, keys, and memory usage of the managed game data store
-- `data.load` — Load persisted game data from `.pure/data/` (script permission: fs.read)
+- `data.load` — Load persisted game data from `.pure/data/` [perm:fs.read]
 - `data.rng_next` — Draw the next deterministic random value from a named stream
 - `data.rng_seed` — Seed or reset a named deterministic PRNG stream
-- `data.save` — Atomically persist managed game data to `.pure/data/` (script permission: fs.write)
+- `data.save` — Atomically persist managed game data to `.pure/data/` [perm:fs.write]
 - `data.set` — Write a JSON value to the managed authoritative game data store
 - `experiment.assignment` — Return the current frozen experiment assignment snapshot and attached scopes
 - `experiment.attach_feature` — Attach an experiment feature scope at a stable boundary
@@ -75,38 +87,41 @@ object per line on stdin/stdout), or through the `pure` CLI.
 - `experiment.override` — Override a layer assignment in debug or headless sessions
 - `experiment.param` — Read a frozen experiment parameter and idempotently record exposure
 - `experiment.trace` — Control or dump the on-demand CausalTraceCollector
-- `input.key` — Press or release a key (script permission: input.inject)
+- `input.key` — Press or release a key [perm:input.inject]
 - `input.key_codes` — List the key codes `input.key` accepts
-- `input.mouse_button` — Press or release a mouse button (script permission: input.inject)
-- `input.mouse_move` — Move the cursor (script permission: input.inject)
-- `input.mouse_wheel` — Scroll the mouse wheel (script permission: input.inject)
-- `input.release_all` — Release every key and mouse button (script permission: input.inject)
+- `input.mouse_button` — Press or release a mouse button [perm:input.inject]
+- `input.mouse_move` — Move the cursor [perm:input.inject]
+- `input.mouse_wheel` — Scroll the mouse wheel [perm:input.inject]
+- `input.release_all` — Release every key and mouse button [perm:input.inject]
 - `input.state` — Keys and mouse buttons currently held
-- `log.clear` — Empty the log buffer (script permission: engine.control)
+- `log.clear` — Empty the log buffer [perm:engine.control]
 - `log.errors` — Read only warnings and errors
 - `log.tail` — Read recent engine and script log entries
 - `log.write` — Add an entry to the log
-- `operation.cancel` — Cancel the pending operation (script permission: engine.control)
+- `operation.cancel` — Cancel the pending operation [perm:engine.control]
 - `operation.status` — Status of the pending operation (control bypass)
 - `registry.components` — List component/resource types with names, fields and summaries
 - `registry.describe` — Card for one type: fields, docs, accepted JSON forms and the default value
 - `registry.resources` — List resource types readable with `world.get_resource`
 - `render.info` — GPU, backend, resolution, MSAA and camera count
-- `render.set_ambient` — Adjust the ambient light (script permission: engine.control)
-- `render.set_clear_color` — Set the background color (script permission: engine.control)
-- `render.set_msaa` — Set anti-aliasing for every camera (script permission: engine.control)
-- `replay.arm_recorder` — Enable or disable the bounded in-memory flight recorder (script permission: engine.control)
-- `replay.dump_incident` — Export a self-contained incident replay bundle with out-of-band diagnostics (script permission: fs.write)
-- `replay.load` — Load a replay directory or `*.purereplay.json` bundle and check integrity/fingerprint (script permission: fs.read)
-- `replay.play` — Deterministically replay the loaded bundle to completion or `until_step` (async) (script permission: engine.control)
-- `replay.seek` — Seek to an arbitrary `sim_step` via nearest keyframe restore + deterministic replay (async) (script permission: engine.control)
-- `replay.start` — Start deterministic recording into `.pure/replays/<replay_id>/` (script permission: engine.control)
+- `render.project` — Project a 3D/2D world position to screen pixel coordinates and NDC
+- `render.set_ambient` — Adjust the ambient light [perm:engine.control]
+- `render.set_clear_color` — Set the background color [perm:engine.control]
+- `render.set_msaa` — Set anti-aliasing for every camera [perm:engine.control]
+- `render.unproject` — Unproject a screen pixel coordinate to a world ray (and optional z_plane hit)
+- `render.viewport_summary` — CPU semantic viewport snapshot: screen rects, visibility, 3x3 grid, and UI overlap checks
+- `replay.arm_recorder` — Enable or disable the bounded in-memory flight recorder [perm:engine.control]
+- `replay.dump_incident` — Export a self-contained incident replay bundle with out-of-band diagnostics [perm:fs.write]
+- `replay.load` — Load a replay directory or `*.purereplay.json` bundle and check integrity/fingerprint [perm:fs.read]
+- `replay.play` — Deterministically replay the loaded bundle to completion or `until_step` (async) [perm:engine.control]
+- `replay.seek` — Seek to an arbitrary `sim_step` via nearest keyframe restore + deterministic replay (async) [perm:engine.control]
+- `replay.start` — Start deterministic recording into `.pure/replays/<replay_id>/` [perm:engine.control]
 - `replay.status` — Current recording, playback, flight recorder, checkpoint ring, and divergence status (control bypass)
-- `replay.stop` — Stop active recording and persist final keyframe and manifest (script permission: engine.control)
-- `scene.restore` — Recreate entities from a snapshot (script permission: world.admin)
-- `scene.save` — Write a snapshot to a JSON file (script permission: fs.write)
+- `replay.stop` — Stop active recording and persist final keyframe and manifest [perm:engine.control]
+- `scene.restore` — Recreate entities from a snapshot [perm:world.admin]
+- `scene.save` — Write a snapshot to a JSON file [perm:fs.write]
 - `scene.snapshot` — Save entities and their components as JSON
-- `scene.spawn` — Load a glTF or Bevy scene file and add it to the world (script permission: fs.read)
+- `scene.spawn` — Load a glTF or Bevy scene file and add it to the world [perm:fs.read]
 - `script.clear_errors` — Clear the recorded script errors
 - `script.errors` — Folded script errors from this run
 - `script.eval` — Evaluate a snippet in a fresh, short-lived context
@@ -121,29 +136,30 @@ object per line on stdin/stdout), or through the `pure` CLI.
 - `state.hash` — Compute canonical SHA-256 hashes of authoritative simulation state (control bypass)
 - `state.restore` — Atomically restore the full game scene and authoritative state from a checkpoint
 - `system.call` — Call any capability by name (the generic entry point)
-- `system.capabilities` — List capabilities, filterable by group or text
+- `system.capabilities` — List capabilities, filterable by group, preset or text
 - `system.describe` — Full contract of one capability: params, result, examples, errors
-- `system.guide` — Short manual for driving the engine (markdown)
+- `system.guide` — Short topic-aware manual for driving the engine (markdown)
 - `system.ping` — Check that the engine is alive and on which frame
 - `system.schema` — The whole capability registry as one JSON document
 - `time.info` — Frame number, delta, elapsed time, speed, pause and step state
-- `time.set_fixed_delta` — Set the fixed-timestep length (script permission: engine.control)
-- `time.set_max_delta` — Cap the delta a single frame may report (script permission: engine.control)
-- `time.set_scale` — Speed game time up or slow it down (script permission: engine.control)
+- `time.set_fixed_delta` — Set the fixed-timestep length [perm:engine.control]
+- `time.set_max_delta` — Cap the delta a single frame may report [perm:engine.control]
+- `time.set_scale` — Speed game time up or slow it down [perm:engine.control]
 - `ui.button` — Create a clickable screen-space button
-- `ui.click` — Activate a UI button (script permission: input.inject)
+- `ui.click` — Activate a UI button [perm:input.inject]
 - `ui.label` — Create a screen-space text label
 - `world.batch` — Apply spawn/set/remove/despawn/reparent ops as one batch ($i placeholders refer to earlier spawns)
-- `world.clear` — Delete every entity the agent created (script permission: world.admin)
+- `world.clear` — Delete every entity the agent created [perm:world.admin]
 - `world.count` — Count entities matching a component filter
-- `world.despawn` — Delete an entity, optionally with all its descendants (script permission: world.admin)
+- `world.despawn` — Delete an entity, optionally with all its descendants [perm:world.admin]
 - `world.entities` — List entities with name, parent, children and component names
 - `world.get` — Read components of one entity as JSON
 - `world.get_resource` — Read a global resource as JSON
-- `world.observe` — Read entities+components at the current world revision (expected_world_rev/session_id checked)
+- `world.look_at` — Rotate an entity's Transform to face a world target point
+- `world.observe` — Read entities+components at the current world revision (supports PureEntityKey `keys` and expected_world_rev/session_id checks)
 - `world.query` — Find entities by the components they have
 - `world.remove` — Remove components from an entity
 - `world.reparent` — Attach an entity to another parent, or detach it
 - `world.set` — Write components onto an existing entity (patch semantics)
-- `world.set_resource` — Change fields of a global resource (script permission: world.admin)
+- `world.set_resource` — Change fields of a global resource [perm:world.admin]
 - `world.spawn` — Create an entity with components

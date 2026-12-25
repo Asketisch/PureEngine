@@ -454,10 +454,22 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
 
     registry
         .capability::<screenshot::ScreenshotParams, Value>("app.screenshot", "Capture the frame to a PNG and get a text preview")
-        .description("Two-stage: the immediate result is the accepted envelope `{op_id, capability, status, path}`; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview, dominant colors, session_id, world_rev).")
+        .description("Two-stage: the immediate result is the accepted envelope `{op_id, capability, status, path}`; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview, dominant colors, session_id, world_rev). Pass optional `annotate` (`entity_ids`, `screen_rects`, `colliders`, `ui_bounds`, `grid`) to burn semantic overlays.")
         .permission(permission::FS_WRITE)
         .requires("render")
         .async_op(pure_spec::registry::accepted_envelope_schema())
         .example("with preview", json!({ "path": "shots/frame.png" }))
-        .handler(|ctx, params| screenshot::request(ctx, params.path, params.ascii, false));
+        .example("annotated", json!({ "path": "shots/debug.png", "annotate": ["entity_ids", "screen_rects", "grid"] }))
+        .handler(|ctx, params| screenshot::request_with_annotations(ctx, params.path, params.ascii, &params.annotate, false));
+
+    registry
+        .capability::<screenshot::ScreenshotDiffParams, screenshot::ScreenshotDiffResult>(
+            "app.screenshot_diff",
+            "Compare two PNG screenshots with tolerance, ignore rects, and optional heatmap output",
+        )
+        .description("Works in all modes including `no_render`. Writing `diff_out` requires `fs.write` for scripts.")
+        .danger(Danger::ReadOnly)
+        .permission(permission::FS_READ)
+        .example("compare two frames", json!({ "baseline": "base.png", "current": "curr.png", "tolerance": 8 }))
+        .handler(screenshot::diff);
 }

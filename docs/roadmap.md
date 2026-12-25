@@ -106,6 +106,7 @@ Bevy 0.20   ECS/反射/资产/渲染/窗口/输入/UI/音频
 | M5 示例与文档 | 六示例、三平台 CI 配置 | testing §4 M5 |
 | M6a 便捷扩展（已落） | `collision.overlap_2d`、`ui.label/button/click` | status 现行表（语义随管线迁移对齐中） |
 | M6b 后续扩展（未启） | 物理、WebSocket、打包导出等 | 未立项，须经扩展准入评审后启动 |
+| M7 面向 Agent 友好度演进（Sprint 1 已落） | Sprint 1：主题化 `system.guide`/preset/MCP 控制面与 resources·prompts·image 块/CPU 视口投影/`world.look_at`/标注截图/`app.screenshot_diff`；Sprint 2（规划）：`app.step_until`+不变量+`pure fuzz`/`replay shrink`；Sprint 3（规划）：程序化像素画与复古音效+`spatial.*`+`PureTween`/Flex UI；Sprint 4（规划）：Live Attach+Rust 扩展 SDK+Web 原型 | Sprint 1 见 status 现行表；其余切片按对应 ADR 依次启动 |
 
 ## 7. 后续路线
 

@@ -150,12 +150,12 @@ EngineCtx::call_as(origin, name, params)
 
 | Capability | 说明 | 状态 |
 |---|---|---|
-| `system.capabilities` | 按组/关键词列出能力，可选择返回详情 | 已注册 |
+| `system.capabilities` | 按组/关键词/预设（`core`/`perception`/`data_replay`/`experiments`/`control`）列出能力，可选择返回详情 | 已注册 |
 | `system.describe` | 返回单个能力契约、错误说明与同组能力 | 已注册 |
 | `system.schema` | 返回整份注册表 Schema 文档 | 已注册 |
 | `system.ping` | 返回存活状态、帧号、版本与模式 | 已注册 |
 | `system.call` | 以 `{capability, params}` 通用调用 | 已注册 |
-| `system.guide` | 返回简短 Markdown 操作手册 | 已注册 |
+| `system.guide` | 返回主题化 Markdown 操作手册（可选 `topic`） | 已注册 |
 
 ### 6.2 `app`
 
@@ -169,7 +169,8 @@ EngineCtx::call_as(origin, name, params)
 | `app.quit` | 在当前帧结束时退出 | 已注册 |
 | `app.window` | 读取主窗口状态 | 已注册 |
 | `app.set_window` | 修改窗口标题、尺寸、可见性 | 已注册 |
-| `app.screenshot` | 截图并等待完成，可含 ASCII 与主色 | 已注册 |
+| `app.screenshot` | 截图并等待完成，可含 ASCII、主色与可选 `annotate` 语义叠绘 | 已注册 |
+| `app.screenshot_diff` | 对比两张 PNG（容差、忽略区域、MAE/RMSE 与可选差异热力图 `diff_out`；三模式可用） | 已注册 |
 
 ### 6.3 `registry`
 
@@ -195,8 +196,9 @@ EngineCtx::call_as(origin, name, params)
 | `world.clear` | 清理 Agent 创建的实体，可保留例外（需 `world.admin`） | 已注册 [已注册·语义待对齐] |
 | `world.get_resource` | 读取全局资源 | 已注册 |
 | `world.set_resource` | 补丁式修改全局资源（需 `world.admin`） | 已注册 [已注册·语义待对齐] |
-| `world.batch` | 单事务批量 spawn/set/despawn（减少跨边界往返） | 仅设计/规划 [目标态→followup 第三阶段] |
-| `world.observe` | 在稳定点采集世界数据与可选同修订截图 | 仅设计/规划 [目标态→followup 第二阶段] |
+| `world.batch` | 单批顺序应用 spawn/set/remove/despawn/reparent（`$i` 占位，Phase A 预检） | 已注册 |
+| `world.observe` | 按实体 ID 或 `PureEntityKey`（`keys`）读取当前修订世界状态（校验 `expected_world_rev`/`expected_session_id`） | 已注册 |
+| `world.look_at` | 计算并写入 `Transform.rotation` 朝向目标世界坐标（拒绝退化向量与平行 `up`） | 已注册 |
 
 目标档位 B′ 指 `world.spawn/set/remove/reparent` 免标签，但 ADR-0007 §4 的现行条款限定它们只能操作脚本自己创建的实体。该限制与「Agent 搭建世界、脚本驱动世界」的冲突待决策，见 [ADR-0007](adr/0007-trust-boundaries-and-script-authorization.md) 复议记录 R1；逐能力矩阵以 ADR-0007 §4 为唯一推导源。
 
@@ -206,7 +208,7 @@ EngineCtx::call_as(origin, name, params)
 |---|---|---|
 | `time` | `info`、`set_scale`、`set_max_delta`、`set_fixed_delta` | 已注册 |
 | `log` | `tail`、`errors`、`write`、`clear` | 已注册 |
-| `render` | `info`、`set_clear_color`、`set_msaa`、`set_ambient` | 已注册 |
+| `render` | `info`、`set_clear_color`、`set_msaa`、`set_ambient`、`viewport_summary`（Phase 1 旁路，三模式 CPU 投影+UI 重叠体检）、`project`、`unproject` | 已注册 |
 
 `log.errors` 为正式能力（等同 `tail(limit=200, min_level=warn)` 预设，进入 Phase 1 控制旁路名单）。`log.clear` 的目标权限为 `engine.control`。**别名定级（Step5 冻结）**：`log.errors` 与 `registry.resources` 保留为正式注册项（有独立 Schema 与旁路/发现价值），不降级为参数预设；新增别名须证明有独立发现或旁路诉求，否则以参数预设实现。分组预算：单组能力数>20 或新增组须在准入清单回答「为何不进通用层」并记入 ADR-0006 三层归属（`collision` 属第二层单查询组、`ui` 属第三层预制组、`operation` 属 Engine Runtime Control 泵域组）。
 

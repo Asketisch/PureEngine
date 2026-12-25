@@ -457,14 +457,10 @@ fn template_test_script(lang: &str, dim: Dimension) -> &'static str {
     }
 }
 
-fn cmd_check(project_arg: Option<&Path>, json_mode: bool) -> i32 {
-    let project = match find_project(project_arg) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("{e}");
-            return 1;
-        }
-    };
+fn collect_check_report(
+    project_arg: Option<&Path>,
+) -> Result<(LoadedProject, Vec<pureengine::project::ProjectProblem>), String> {
+    let project = find_project(project_arg)?;
     let mut problems = project.config.check(&project.root);
     let mut seen = std::collections::HashSet::new();
     let mut entries = project.config.script_entries();
@@ -543,6 +539,17 @@ fn cmd_check(project_arg: Option<&Path>, json_mode: bool) -> i32 {
         }
         problems.push(problem);
     }
+    Ok((project, problems))
+}
+
+fn cmd_check(project_arg: Option<&Path>, json_mode: bool) -> i32 {
+    let (project, problems) = match collect_check_report(project_arg) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
     let has_error = problems.iter().any(|p| p.severity == "error");
     if json_mode {
         println!(
@@ -1424,32 +1431,31 @@ fn usage_err(msg: &str) -> i32 {
 mod mcp {
     use super::*;
 
+    fn build_session_engine(project_arg: Option<&Path>, headless: bool) -> Result<Engine, String> {
+        let project = load_project_opt(project_arg)?;
+        let mode = if headless {
+            Mode::Headless
+        } else {
+            Mode::NoRender
+        };
+        let mut cfg = base_config(project.as_ref(), mode);
+        cfg.rpc = true;
+        let mut engine = Engine::build(cfg, hosts_for(project.as_ref()))
+            .map_err(|e| format!("engine build failed: {e}"))?;
+        engine.start_manual(true);
+        Ok(engine)
+    }
+
     pub fn serve(project_arg: Option<&Path>, persistent: bool, headless: bool) -> i32 {
         let registry = build_registry();
         let mut engine = if persistent {
-            let project = match load_project_opt(project_arg) {
-                Ok(p) => p,
+            match build_session_engine(project_arg, headless) {
+                Ok(engine) => Some(engine),
                 Err(e) => {
                     eprintln!("{e}");
                     return 1;
                 }
-            };
-            let mode = if headless {
-                Mode::Headless
-            } else {
-                Mode::NoRender
-            };
-            let mut cfg = base_config(project.as_ref(), mode);
-            cfg.rpc = true;
-            let mut engine = match Engine::build(cfg, hosts_for(project.as_ref())) {
-                Ok(engine) => engine,
-                Err(err) => {
-                    eprintln!("engine build failed: {err}");
-                    return 1;
-                }
-            };
-            engine.start_manual(true);
-            Some(engine)
+            }
         } else {
             None
         };
@@ -1457,13 +1463,59 @@ mod mcp {
         tools.push(tool_meta(&registry, "capabilities", "system.capabilities"));
         tools.push(tool_meta(&registry, "describe", "system.describe"));
         tools.push(tool_meta(&registry, "call", "system.call"));
-        for (cap, desc) in [
-            ("app.screenshot", "screenshot"),
-            ("world.query", "query"),
-            ("script.eval", "eval"),
-        ] {
+        let mut screenshot_tool = tool_meta(&registry, "screenshot", "app.screenshot");
+        if let Some(props) = screenshot_tool
+            .pointer_mut("/inputSchema/properties")
+            .and_then(Value::as_object_mut)
+        {
+            props.insert(
+                "inline_image".to_string(),
+                json!({
+                    "type": "boolean",
+                    "description": "When true, attach a native base64 PNG image content block alongside the JSON summary"
+                }),
+            );
+        }
+        tools.push(screenshot_tool);
+        for (cap, desc) in [("world.query", "query"), ("script.eval", "eval")] {
             tools.push(tool_meta(&registry, desc, cap));
         }
+        // Project Control Plane tools (distinct from World Data Plane capabilities).
+        tools.push(json!({
+            "name": "check",
+            "description": "[Control Plane] Statically validate project.toml, scripts (Lua/JS/TS), and experiments without launching a renderer",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        }));
+        tools.push(json!({
+            "name": "run",
+            "description": "[Control Plane; MCP run ≠ CLI run] Advance N deterministic frames in the current persistent session and optionally capture a screenshot",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "frames": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Number of frames to advance (default 1)" },
+                    "dt": { "type": "number", "exclusiveMinimum": 0, "description": "Optional fixed delta override in seconds" },
+                    "screenshot_path": { "type": "string", "description": "Optional output path under .pure/screenshots/" },
+                    "annotate": { "type": "array", "items": { "type": "string" }, "description": "Optional screenshot overlays" },
+                    "inline_image": { "type": "boolean", "description": "Attach base64 PNG image block when capturing a screenshot" }
+                },
+                "additionalProperties": false
+            }
+        }));
+        tools.push(json!({
+            "name": "reset",
+            "description": "[Control Plane] Reset the persistent session cleanly (fresh engine instance) or restore from a CheckpointV1 path",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "checkpoint": { "type": "string", "description": "Optional checkpoint path/name to restore instead of cold rebuild" }
+                },
+                "additionalProperties": false
+            }
+        }));
         tools.push(json!({
             "name": "exp_flow_slice",
             "description": "Return a compact business flow slice projected for a single player (ADR-0008)",
@@ -1577,21 +1629,40 @@ mod mcp {
                 .to_string();
             let params = req.get("params").cloned().unwrap_or(Value::Null);
             let is_notification = !req.as_object().is_some_and(|o| o.contains_key("id"));
-            let result: Option<Value> = match method.as_str() {
-                "initialize" => Some(json!({
+            let outcome: Result<Value, (i32, String)> = match method.as_str() {
+                "initialize" => Ok(json!({
                     "protocolVersion": "2024-11-05",
-                    "capabilities": {"tools": {}},
+                    "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                     "session_mode": if engine.is_some() { "persistent" } else { "oneshot" },
                     "serverInfo": {"name": "pureengine", "version": env!("CARGO_PKG_VERSION")},
                 })),
-                "ping" => Some(json!({})),
-                "tools/list" => Some(json!({"tools": tools.clone()})),
+                "ping" => Ok(json!({})),
+                "tools/list" => Ok(json!({"tools": tools.clone()})),
                 "tools/call" => {
                     let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
                     let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-                    Some(call_tool(name, arguments, project_arg, engine.as_mut()))
+                    Ok(call_tool(
+                        name,
+                        arguments,
+                        project_arg,
+                        headless,
+                        &mut engine,
+                    ))
                 }
-                _ => None,
+                "resources/list" => Ok(json!({"resources": list_resources()})),
+                "resources/read" => {
+                    let uri = params.get("uri").and_then(|v| v.as_str()).unwrap_or("");
+                    read_resource(uri, &registry, project_arg, engine.as_mut())
+                        .map_err(|msg| (-32002, msg))
+                }
+                "prompts/list" => Ok(json!({"prompts": list_prompts()})),
+                "prompts/get" => {
+                    let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+                    get_prompt(name, &arguments).map_err(|msg| (-32602, msg))
+                }
+                _ if method.starts_with("notifications/") => Ok(Value::Null),
+                other => Err((-32601, format!("method not found: `{other}`"))),
             };
             if is_notification {
                 if let Some(code) = engine.as_mut().and_then(finish_exit) {
@@ -1599,8 +1670,13 @@ mod mcp {
                 }
                 continue;
             }
-            let result = result.unwrap_or(Value::Null);
-            let resp = json!({"jsonrpc": "2.0", "id": req.get("id").cloned().unwrap_or(Value::Null), "result": result});
+            let id = req.get("id").cloned().unwrap_or(Value::Null);
+            let resp = match outcome {
+                Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+                Err((code, message)) => {
+                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+                }
+            };
             let text = format!("{}\n", serde_json::to_string(&resp).unwrap_or_default());
             let _ = stdout.write_all(text.as_bytes());
             let _ = stdout.flush();
@@ -1609,6 +1685,178 @@ mod mcp {
             }
         }
         0
+    }
+
+    fn list_resources() -> Vec<Value> {
+        vec![
+            json!({"uri": "pure://guide", "name": "PureEngine Guide", "mimeType": "text/markdown", "description": "Concise quickstart manual for driving PureEngine"}),
+            json!({"uri": "pure://capabilities/summary", "name": "Capability Summary", "mimeType": "text/markdown", "description": "Layered llms.txt capability summary generated from the live registry"}),
+            json!({"uri": "pure://project", "name": "Project Manifest", "mimeType": "application/json", "description": "Loaded project.toml summary"}),
+            json!({"uri": "pure://world/summary", "name": "Viewport & World Summary", "mimeType": "application/json", "description": "Live app.stats and render.viewport_summary for the current session"}),
+            json!({"uri": "pure://errors/recent", "name": "Recent Errors", "mimeType": "application/json", "description": "Recent engine log errors and script error counts"}),
+        ]
+    }
+
+    fn read_resource(
+        uri: &str,
+        registry: &pureengine::ctx::CapabilityRegistry,
+        project_arg: Option<&Path>,
+        session: Option<&mut Engine>,
+    ) -> Result<Value, String> {
+        match uri {
+            "pure://guide" => Ok(json!({
+                "contents": [{
+                    "uri": uri,
+                    "mimeType": "text/markdown",
+                    "text": pureengine::caps::system::GUIDE,
+                }]
+            })),
+            "pure://capabilities/summary" => Ok(json!({
+                "contents": [{
+                    "uri": uri,
+                    "mimeType": "text/markdown",
+                    "text": types_gen::gen_llms(registry),
+                }]
+            })),
+            "pure://project" => {
+                let project = load_project_opt(project_arg)?;
+                let body = match project {
+                    Some(p) => json!({
+                        "root": p.root.display().to_string(),
+                        "name": p.config.project.name,
+                        "entries": p.config.scripts.entries,
+                        "scripts": p.config.script_entries().iter().map(|e| e.display().to_string()).collect::<Vec<_>>(),
+                    }),
+                    None => json!({"loaded": false}),
+                };
+                Ok(json!({
+                    "contents": [{
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": serde_json::to_string_pretty(&body).unwrap_or_default(),
+                    }]
+                }))
+            }
+            "pure://world/summary" => {
+                let Some(engine) = session else {
+                    return Ok(json!({
+                        "contents": [{
+                            "uri": uri,
+                            "mimeType": "application/json",
+                            "text": serde_json::to_string_pretty(&json!({"session_mode": "oneshot", "note": "start persistent MCP session to inspect live world"})).unwrap_or_default(),
+                        }]
+                    }));
+                };
+                let stats = exec_on_session(engine, "app.stats", json!({}));
+                let viewport = exec_on_session(engine, "render.viewport_summary", json!({}));
+                let body = json!({
+                    "stats": stats.value.unwrap_or_else(|| json!({"error": stats.error})),
+                    "viewport": viewport.value.unwrap_or_else(|| json!({"error": viewport.error})),
+                });
+                Ok(json!({
+                    "contents": [{
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": serde_json::to_string_pretty(&body).unwrap_or_default(),
+                    }]
+                }))
+            }
+            "pure://errors/recent" => {
+                let Some(engine) = session else {
+                    return Ok(json!({
+                        "contents": [{
+                            "uri": uri,
+                            "mimeType": "application/json",
+                            "text": serde_json::to_string_pretty(&json!({"session_mode": "oneshot", "errors": []})).unwrap_or_default(),
+                        }]
+                    }));
+                };
+                let log_errs = exec_on_session(engine, "log.errors", json!({}));
+                let scripts = exec_on_session(engine, "script.list", json!({}));
+                let body = json!({
+                    "log_errors": log_errs.value.unwrap_or_else(|| json!({"error": log_errs.error})),
+                    "scripts": scripts.value.unwrap_or_else(|| json!({"error": scripts.error})),
+                });
+                Ok(json!({
+                    "contents": [{
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": serde_json::to_string_pretty(&body).unwrap_or_default(),
+                    }]
+                }))
+            }
+            other => Err(format!("unknown resource URI `{other}`")),
+        }
+    }
+
+    fn list_prompts() -> Vec<Value> {
+        vec![
+            json!({
+                "name": "create_game_loop",
+                "description": "Step-by-step workflow to author and verify a 2D/3D game in PureEngine",
+                "arguments": [{"name": "goal", "description": "Game idea or feature to build", "required": true}]
+            }),
+            json!({
+                "name": "diagnose_replay_incident",
+                "description": "Triage a failing replay or incident bundle using ADR-0009 tools",
+                "arguments": [{"name": "bundle_path", "description": "Path to replay directory or .purereplay.json", "required": true}]
+            }),
+            json!({
+                "name": "add_regression_test",
+                "description": "Write a deterministic automated test script with viewport and visual assertions",
+                "arguments": [{"name": "feature", "description": "Gameplay invariant or behavior to cover", "required": true}]
+            }),
+        ]
+    }
+
+    fn get_prompt(name: &str, args: &Value) -> Result<Value, String> {
+        let arg = |k: &str, fallback: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or(fallback)
+                .to_string()
+        };
+        let (description, text) = match name {
+            "create_game_loop" => (
+                "PureEngine game authoring workflow",
+                format!(
+                    "Build `{}` in PureEngine:\n\
+                    1. Read `pure://guide` and call `capabilities` with `{{\"preset\":\"core\"}}`.\n\
+                    2. Spawn scene entities via `world.batch` with stable `PureEntityKey` tags.\n\
+                    3. Run `check` after edits, advance frames via `run`, and inspect framing/UI overlaps via `call` -> `render.viewport_summary`.\n\
+                    4. Only call `screenshot` with `inline_image: true` when visual verification is needed.",
+                    arg("goal", "playable prototype")
+                ),
+            ),
+            "diagnose_replay_incident" => (
+                "ADR-0009 replay incident triage workflow",
+                format!(
+                    "Diagnose `{}`:\n\
+                    1. Call `replay_inspect` with `{{\"path\":\"{}\"}}` to inspect integrity, keyframes, and fingerprint drift.\n\
+                    2. Compare against a passing bundle/checkpoint via `replay_diff`.\n\
+                    3. Restore the preceding keyframe via `reset` `{{\"checkpoint\":\"...\"}}` and step deterministically via `run`.\n\
+                    4. Fix root cause and re-run `pure test --replay`.",
+                    arg("bundle_path", ".pure/replays/incident"),
+                    arg("bundle_path", ".pure/replays/incident"),
+                ),
+            ),
+            "add_regression_test" => (
+                "Deterministic PureEngine regression test workflow",
+                format!(
+                    "Add a regression test covering `{}`:\n\
+                    1. Call `app.pause` and `app.step` for fixed-delta determinism.\n\
+                    2. Assert logical state via `world.observe` (with `keys` and `expected_world_rev`) and spatial/UI layout via `render.viewport_summary`.\n\
+                    3. For rendered checks, assert via `app.screenshot_diff` with tolerance/ignore_rects.\n\
+                    4. Verify via `pure test --record-on-fail`.",
+                    arg("feature", "gameplay behavior")
+                ),
+            ),
+            other => return Err(format!("unknown prompt `{other}`")),
+        };
+        Ok(json!({
+            "description": description,
+            "messages": [{"role": "user", "content": {"type": "text", "text": text}}]
+        }))
     }
 
     fn finish_exit(engine: &mut Engine) -> Option<i32> {
@@ -1636,12 +1884,229 @@ mod mcp {
         })
     }
 
+    fn exec_on_session(engine: &mut Engine, cap: &str, params: Value) -> OneShotResult {
+        let req = Request {
+            jsonrpc: "2.0".into(),
+            id: Some(RequestId::Number(1)),
+            method: "call".into(),
+            params: Some(json!({"capability": cap, "params": params})),
+        };
+        engine.push_request(req);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35);
+        let mut response = None;
+        while std::time::Instant::now() < deadline {
+            engine.tick();
+            for line in engine.take_output() {
+                if let Ok(value) = serde_json::from_str::<Value>(&line)
+                    && value.get("id") == Some(&json!(1))
+                {
+                    response = Some(value);
+                }
+            }
+            if response.is_some() {
+                break;
+            }
+        }
+        let value = response.as_ref().and_then(|r| r.get("result")).cloned();
+        let error = response
+            .as_ref()
+            .and_then(|r| r.get("error"))
+            .map(|e| e.get("data").cloned().unwrap_or_else(|| e.clone()));
+        OneShotResult {
+            value,
+            error,
+            output: Vec::new(),
+            script_errors: 0,
+            update_frames: 0,
+        }
+    }
+
+    pub(crate) fn base64_encode(bytes: &[u8]) -> String {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+        let mut i = 0;
+        while i < bytes.len() {
+            let b0 = bytes[i];
+            let b1 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+            let b2 = if i + 2 < bytes.len() { bytes[i + 2] } else { 0 };
+            out.push(TABLE[(b0 >> 2) as usize] as char);
+            out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+            if i + 1 < bytes.len() {
+                out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+            } else {
+                out.push('=');
+            }
+            if i + 2 < bytes.len() {
+                out.push(TABLE[(b2 & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+            i += 3;
+        }
+        out
+    }
+
+    pub(crate) fn format_screenshot_result(value: &Value, inline_image: bool) -> Value {
+        let mut content = Vec::new();
+        if inline_image
+            && let Some(path) = value.get("path").and_then(Value::as_str)
+            && let Ok(bytes) = std::fs::read(path)
+        {
+            content.push(json!({
+                "type": "image",
+                "data": base64_encode(&bytes),
+                "mimeType": "image/png",
+            }));
+        }
+        content.push(json!({
+            "type": "text",
+            "text": serde_json::to_string_pretty(value).unwrap_or_default(),
+        }));
+        json!({"content": content})
+    }
+
     fn call_tool(
         name: &str,
-        arguments: Value,
+        mut arguments: Value,
         project_arg: Option<&Path>,
-        session: Option<&mut Engine>,
+        headless: bool,
+        session: &mut Option<Engine>,
     ) -> Value {
+        match name {
+            "check" => {
+                return match collect_check_report(project_arg) {
+                    Ok((_project, problems)) => {
+                        let has_error = problems.iter().any(|p| p.severity == "error");
+                        let payload = json!({
+                            "ok": !has_error,
+                            "problems": problems.iter().map(|p| p.to_value()).collect::<Vec<_>>(),
+                            "count": problems.len(),
+                        });
+                        json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&payload).unwrap_or_default()}], "isError": has_error})
+                    }
+                    Err(e) => {
+                        json!({"content": [{"type": "text", "text": e}], "isError": true})
+                    }
+                };
+            }
+            "run" => {
+                let Some(engine) = session.as_mut() else {
+                    return json!({"content": [{"type": "text", "text": "`run` requires a persistent MCP session (omit `--oneshot`)"}], "isError": true});
+                };
+                let frames = arguments
+                    .get("frames")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1)
+                    .clamp(1, 10_000);
+                let mut step_params = json!({"frames": frames});
+                if let Some(dt) = arguments.get("dt")
+                    && let Some(obj) = step_params.as_object_mut()
+                {
+                    obj.insert("dt".to_string(), dt.clone());
+                }
+                let step_res = exec_on_session(engine, "app.step", step_params);
+                if let Some(err) = step_res.error {
+                    return json!({"content": [{"type": "text", "text": serde_json::to_string(&err).unwrap_or_default()}], "isError": true});
+                }
+                let mut summary = json!({"step": step_res.value});
+                let inline_image = arguments
+                    .get("inline_image")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if let Some(path) = arguments.get("screenshot_path").and_then(Value::as_str) {
+                    let mut shot_params = json!({"path": path});
+                    if let Some(ann) = arguments.get("annotate")
+                        && let Some(obj) = shot_params.as_object_mut()
+                    {
+                        obj.insert("annotate".to_string(), ann.clone());
+                    }
+                    let shot_res = exec_on_session(engine, "app.screenshot", shot_params);
+                    if let Some(err) = shot_res.error {
+                        return json!({"content": [{"type": "text", "text": serde_json::to_string(&err).unwrap_or_default()}], "isError": true});
+                    }
+                    if let Some(shot_val) = shot_res.value {
+                        if let Some(obj) = summary.as_object_mut() {
+                            obj.insert("screenshot".to_string(), shot_val.clone());
+                        }
+                        let mut res = format_screenshot_result(&shot_val, inline_image);
+                        if let Some(arr) = res.get_mut("content").and_then(Value::as_array_mut)
+                            && let Some(last) = arr.last_mut()
+                        {
+                            *last = json!({"type": "text", "text": serde_json::to_string_pretty(&summary).unwrap_or_default()});
+                        }
+                        return res;
+                    }
+                }
+                return json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&summary).unwrap_or_default()}]});
+            }
+            "reset" => {
+                if session.is_none() {
+                    return json!({"content": [{"type": "text", "text": "`reset` requires a persistent MCP session (omit `--oneshot`)"}], "isError": true});
+                }
+                if let Some(checkpoint) = arguments.get("checkpoint").and_then(Value::as_str) {
+                    let engine = session.as_mut().unwrap();
+                    let res = exec_on_session(engine, "state.restore", json!({"path": checkpoint}));
+                    return match (&res.error, &res.value) {
+                        (Some(e), _) => {
+                            json!({"content": [{"type": "text", "text": serde_json::to_string(e).unwrap_or_default()}], "isError": true})
+                        }
+                        (None, Some(v)) => {
+                            json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(v).unwrap_or_default()}]})
+                        }
+                        _ => {
+                            json!({"content": [{"type": "text", "text": "no result"}], "isError": true})
+                        }
+                    };
+                }
+                return match build_session_engine(project_arg, headless) {
+                    Ok(fresh) => {
+                        *session = Some(fresh);
+                        let stats =
+                            exec_on_session(session.as_mut().unwrap(), "app.stats", json!({}));
+                        let payload = json!({
+                            "reset": true,
+                            "mode": if headless { "headless" } else { "no_render" },
+                            "stats": stats.value,
+                        });
+                        json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&payload).unwrap_or_default()}]})
+                    }
+                    Err(e) => {
+                        json!({"content": [{"type": "text", "text": e}], "isError": true})
+                    }
+                };
+            }
+            "screenshot" => {
+                let inline_image = arguments
+                    .as_object_mut()
+                    .and_then(|o| o.remove("inline_image"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let res = exec_capability(
+                    "app.screenshot",
+                    arguments,
+                    project_arg,
+                    Mode::Headless,
+                    session.as_mut(),
+                );
+                return match (&res.error, &res.value) {
+                    (Some(e), _) => {
+                        json!({"content": [{"type": "text", "text": serde_json::to_string(e).unwrap_or_default()}], "isError": true})
+                    }
+                    (None, Some(v)) => format_screenshot_result(v, inline_image),
+                    _ => {
+                        json!({"content": [{"type": "text", "text": "no result"}], "isError": true})
+                    }
+                };
+            }
+            "exp_flow_slice" | "exp_flow_diff" | "exp_flow_impact" => {
+                return crate::exp_flow::handle_mcp_tool(name, &arguments, project_arg);
+            }
+            "replay_inspect" | "replay_diff" => {
+                return crate::replay_cmd::handle_mcp_tool(name, &arguments, project_arg);
+            }
+            _ => {}
+        }
         let (cap, params) = match name {
             "capabilities" => ("system.capabilities", arguments),
             "describe" => ("system.describe", arguments),
@@ -1652,27 +2117,47 @@ mod mcp {
                     .unwrap_or("")
                     .to_string();
                 let p = arguments.get("params").cloned().unwrap_or(json!({}));
-                return run_capability(&c, p, project_arg, Mode::NoRender, session);
+                return run_capability(&c, p, project_arg, Mode::NoRender, session.as_mut());
             }
-            "screenshot" => ("app.screenshot", arguments),
             "query" => ("world.query", arguments),
             "eval" => ("script.eval", arguments),
-            "exp_flow_slice" | "exp_flow_diff" | "exp_flow_impact" => {
-                return crate::exp_flow::handle_mcp_tool(name, &arguments, project_arg);
-            }
-            "replay_inspect" | "replay_diff" => {
-                return crate::replay_cmd::handle_mcp_tool(name, &arguments, project_arg);
-            }
             other => {
                 return json!({"content": [{"type": "text", "text": format!("unknown tool `{other}`")}], "isError": true});
             }
         };
-        let mode = if cap == "app.screenshot" {
-            Mode::Headless
+        run_capability(cap, params, project_arg, Mode::NoRender, session.as_mut())
+    }
+
+    fn exec_capability(
+        cap: &str,
+        params: Value,
+        project_arg: Option<&Path>,
+        mode: Mode,
+        session: Option<&mut Engine>,
+    ) -> OneShotResult {
+        if let Some(engine) = session {
+            exec_on_session(engine, cap, params)
         } else {
-            Mode::NoRender
-        };
-        run_capability(cap, params, project_arg, mode, session)
+            let project = match load_project_opt(project_arg) {
+                Ok(p) => p,
+                Err(e) => {
+                    return OneShotResult {
+                        value: None,
+                        error: Some(json!({"message": e})),
+                        output: Vec::new(),
+                        script_errors: 0,
+                        update_frames: 0,
+                    };
+                }
+            };
+            let req = Request {
+                jsonrpc: "2.0".into(),
+                id: Some(RequestId::Number(1)),
+                method: "call".into(),
+                params: Some(json!({"capability": cap, "params": params})),
+            };
+            run_one_shot(project.as_ref(), vec![req, quit_req()], mode, Some(30))
+        }
     }
 
     fn run_capability(
@@ -1682,52 +2167,7 @@ mod mcp {
         mode: Mode,
         session: Option<&mut Engine>,
     ) -> Value {
-        let project = if session.is_some() {
-            None
-        } else {
-            match load_project_opt(project_arg) {
-                Ok(p) => p,
-                Err(e) => return json!({"content":[{"type":"text", "text":e}],"isError":true}),
-            }
-        };
-        let req = Request {
-            jsonrpc: "2.0".into(),
-            id: Some(RequestId::Number(1)),
-            method: "call".into(),
-            params: Some(json!({"capability": cap, "params": params})),
-        };
-        let res = if let Some(engine) = session {
-            engine.push_request(req);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35);
-            let mut response = None;
-            while std::time::Instant::now() < deadline {
-                engine.tick();
-                for line in engine.take_output() {
-                    if let Ok(value) = serde_json::from_str::<Value>(&line)
-                        && value.get("id") == Some(&json!(1))
-                    {
-                        response = Some(value);
-                    }
-                }
-                if response.is_some() {
-                    break;
-                }
-            }
-            let value = response.as_ref().and_then(|r| r.get("result")).cloned();
-            let error = response
-                .as_ref()
-                .and_then(|r| r.get("error"))
-                .map(|e| e.get("data").cloned().unwrap_or_else(|| e.clone()));
-            OneShotResult {
-                value,
-                error,
-                output: Vec::new(),
-                script_errors: 0,
-                update_frames: 0,
-            }
-        } else {
-            run_one_shot(project.as_ref(), vec![req, quit_req()], mode, Some(30))
-        };
+        let res = exec_capability(cap, params, project_arg, mode, session);
         match (&res.error, &res.value) {
             (Some(e), _) => {
                 json!({"content": [{"type": "text", "text": serde_json::to_string(e).unwrap_or_default()}], "isError": true})
@@ -1737,5 +2177,40 @@ mod mcp {
             }
             _ => json!({"content": [{"type": "text", "text": "no result"}], "isError": true}),
         }
+    }
+}
+
+#[cfg(test)]
+mod mcp_tests {
+    use super::*;
+
+    #[test]
+    fn base64_encode_matches_rfc4648_vectors() {
+        assert_eq!(mcp::base64_encode(b""), "");
+        assert_eq!(mcp::base64_encode(b"f"), "Zg==");
+        assert_eq!(mcp::base64_encode(b"fo"), "Zm8=");
+        assert_eq!(mcp::base64_encode(b"foo"), "Zm9v");
+        assert_eq!(mcp::base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn format_screenshot_result_emits_inline_image_block() {
+        let path = std::env::temp_dir().join(format!("pure-mcp-img-{}.png", std::process::id()));
+        std::fs::write(&path, b"\x89PNG\r\n\x1a\n").unwrap();
+        let val = json!({"path": path.to_string_lossy(), "width": 1, "height": 1});
+
+        let without = mcp::format_screenshot_result(&val, false);
+        assert_eq!(without["content"].as_array().unwrap().len(), 1);
+        assert_eq!(without["content"][0]["type"], "text");
+
+        let with_img = mcp::format_screenshot_result(&val, true);
+        let content = with_img["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["type"], "image");
+        assert_eq!(content[0]["mimeType"], "image/png");
+        assert_eq!(content[0]["data"], mcp::base64_encode(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(content[1]["type"], "text");
+
+        let _ = std::fs::remove_file(&path);
     }
 }

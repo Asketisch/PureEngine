@@ -158,6 +158,36 @@ pub fn resolve_screenshot(root: &Path, relative: &Path) -> Result<PathBuf, Engin
     }
     Ok(target)
 }
+
+/// Read-only path under the project root (or `.pure/screenshots/<name>` for bare filenames).
+pub fn resolve_project_read(root: &Path, relative: &Path) -> Result<PathBuf, EngineError> {
+    let rel = normalized_rel(relative).ok_or_else(|| {
+        EngineError::param_error(
+            "path",
+            "path must be relative and stay inside the project",
+            Some(
+                "use a relative path like `.pure/screenshots/base.png` or `tests/golden.png`"
+                    .into(),
+            ),
+        )
+    })?;
+    let direct = root.join(&rel);
+    let target = if direct.exists() || rel.components().count() > 1 {
+        direct
+    } else {
+        root.join(".pure/screenshots").join(&rel)
+    };
+    let root_c = canonical_or_parent(root);
+    let resolved = canonical_or_parent(&target);
+    if !resolved.starts_with(&root_c) {
+        return Err(EngineError::param_error(
+            "path",
+            "path escapes the project root",
+            None,
+        ));
+    }
+    Ok(target)
+}
 pub fn assert_not_blacklisted(root: &Path, target: &Path) -> Result<(), EngineError> {
     if is_blacklisted(root, target) {
         Err(err("refusing to overwrite a protected project path"))

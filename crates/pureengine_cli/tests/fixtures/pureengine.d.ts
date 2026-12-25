@@ -33,7 +33,9 @@ interface RendererInfo { adapter: string; backend: string; device_type: string; 
 interface AppInfo { engine: string; bevy: string; mode: string; frame: number; uptime_secs: number; paused: boolean; stepping: number; project?: ProjectInfo | null; languages: string[]; scripts: number; capabilities: number; window?: WindowInfo | null; renderer?: RendererInfo | null; world_tainted: boolean; }
 interface Paused { paused: boolean; stepping: number; }
 interface QuitParams { code?: number; }
-interface ScreenshotParams { path?: string | null; ascii?: boolean; }
+interface ScreenshotParams { path?: string | null; ascii?: boolean; annotate?: string[]; }
+interface ScreenshotDiffParams { baseline: string; current: string; tolerance?: number; max_diff_ratio?: number; ignore_rects?: number[][]; diff_out?: string | null; }
+interface ScreenshotDiffResult { matched: boolean; size_mismatch: boolean; width: number; height: number; baseline_size: number[]; current_size: number[]; total_pixels: number; ignored_pixels: number; diff_pixels: number; diff_ratio: number; mae: number; rmse: number; max_channel_diff: number; diff_path?: string | null; }
 interface SetWindowParams { title?: string | null; width?: number | null; height?: number | null; visible?: boolean | null; }
 interface Stats { frame: number; fps: number; delta_secs: number; paused: boolean; entities: number; capability_calls: number; capability_errors: number; scripts: number; script_errors: number; runtime_assets: number; log_entries: number; pending_wait_ms_total: number; pending_by_capability: Record<string, unknown>; world_rev: number; sim_step: number; session_id: string; }
 interface StepParams { frames?: number; dt?: number | null; }
@@ -104,10 +106,20 @@ interface ComponentsResult { total: number; types: TypeSummary[]; hint?: string 
 interface DescribeTypeParams { name: string; }
 interface ResourcesResult { resources: TypeSummary[]; }
 interface RenderInfo { mode: string; backend?: string | null; adapter?: string | null; device_type?: string | null; width: number; height: number; msaa: string; cameras: number; }
+interface ProjectParams { position: number[]; camera?: EntityRef | null; }
+interface ProjectResult { screen: number[]; ndc: number[]; visibility: string; in_view: boolean; behind_camera: boolean; viewport: number[]; }
 interface AmbientParams { color?: string | [number, number, number] | [number, number, number, number]; brightness?: number | null; }
 interface ColorParams { color: string | [number, number, number] | [number, number, number, number]; }
 type MsaaSetting = "off" | "sample2" | "sample4" | "sample8";
 interface MsaaParams { msaa: MsaaSetting; }
+interface UnprojectParams { screen: number[]; camera?: EntityRef | null; z_plane?: number | null; }
+interface UnprojectResult { ray_origin: number[]; ray_dir: number[]; plane_hit?: number[] | null; viewport: number[]; }
+interface CameraSummary { entity: string; key?: string | null; projection: string; viewport: number[]; translation: number[]; forward: number[]; }
+interface EntityViewportRow { entity: string; key?: string | null; name?: string | null; kind: string; world_pos: number[]; ndc: number[]; screen_pos: number[]; screen_rect: number[]; collider_rect?: number[] | null; visibility: string; coverage: number; }
+interface UiViewportRow { entity: string; key?: string | null; parent?: string | null; text?: string | null; is_button: boolean; rect: number[]; offscreen: boolean; clipped: boolean; }
+interface UiIssue { kind: string; entities: string[]; detail: string; }
+interface ViewportSummaryParams { camera?: EntityRef | null; entities?: EntityRef[]; }
+interface ViewportSummary { camera: CameraSummary; entities: EntityViewportRow[]; ui: UiViewportRow[]; ui_issues: UiIssue[]; grid_3x3: Record<string, unknown>; session_id: string; sim_step: number; world_rev: number; }
 interface ArmRecorderParams { enabled?: boolean; keyframe_interval?: number; hash_every_frame?: boolean; auto_freeze_on_error?: boolean; }
 interface DumpIncidentParams { path?: string | null; single_file?: boolean; reason?: string | null; }
 interface ReplayPlayParamsPlayParams { until_step?: number | null; verify_hashes?: boolean; pause_on_divergence?: boolean; }
@@ -150,9 +162,10 @@ type Atomicity = "all" | "none" | "partial_reported";
 type SideEffects = "world" | "files" | "process";
 interface Example { title: string; params: unknown; description?: string | null; }
 type ErrorCode = "INVALID_PARAMS" | "UNKNOWN_CAPABILITY" | "NOT_FOUND" | "STALE_ENTITY" | "INVALID_STATE" | "PERMISSION_DENIED" | "UNSUPPORTED" | "SCRIPT_ERROR" | "TIMEOUT" | "IO" | "RENDER" | "INTERNAL" | "QUOTA_EXCEEDED";
-interface CapabilitiesParams { group?: string | null; search?: string | null; verbose?: boolean; }
+interface CapabilitiesParams { group?: string | null; search?: string | null; preset?: string | null; verbose?: boolean; }
 interface CapabilitiesResult { count: number; groups: Record<string, unknown>; capabilities: CapabilitySummary[]; next_steps: string[]; details?: Record<string, unknown>; }
 interface DescribeResult { capability: CapabilitySpec; errors: Record<string, unknown>; related: string[]; }
+interface GuideParams { topic?: string | null; }
 interface PingResult { pong: boolean; frame: number; engine: string; bevy: string; mode: string; }
 interface TimeInfo { frame: number; delta_secs: number; elapsed_secs: number; real_secs: number; fps: number; paused: boolean; stepping: boolean; steps_remaining: number; time_scale: number; max_delta: number; fixed_delta: number; session_id: string; sim_step: number; world_rev: number; }
 interface FixedDeltaParams { secs: number; }
@@ -176,7 +189,8 @@ interface EntitiesResult { count: number; entities: EntityRow[]; }
 interface GetParams { entity: EntityRef; components?: string[]; all?: boolean; }
 interface EntityData { entity: string; components: Components; missing?: string[]; }
 interface ResourceData { name: string; value: unknown; }
-interface ObserveParams { entities?: EntityRef[]; components?: string[]; expected_world_rev?: number | null; expected_session_id?: string | null; }
+interface LookAtParams { entity: EntityRef; target: number[]; up?: number[]; }
+interface ObserveParams { entities?: EntityRef[]; keys?: string[]; components?: string[]; expected_world_rev?: number | null; expected_session_id?: string | null; }
 interface QueryRow { entity: string; name?: string | null; components: Components; }
 interface QueryParams { with?: string[]; without?: string[]; components?: string[]; name?: string | null; limit?: number; offset?: number; }
 interface QueryResult { count: number; matches: QueryRow[]; }
@@ -1116,6 +1130,7 @@ interface EngineGroup_app {
   quit(params?: QuitParams): unknown; // Exit the process at the end of this frame
   resume(params?: Record<string, never>): Paused; // Resume game time after `app.pause` / `app.step`
   screenshot(params?: ScreenshotParams): unknown; // Capture the frame to a PNG and get a text preview
+  screenshot_diff(params: ScreenshotDiffParams): ScreenshotDiffResult; // Compare two PNG screenshots with tolerance, ignore rects, and optional heatmap output
   set_window(params?: SetWindowParams): WindowInfo; // Change the window title, size or visibility
   stats(params?: Record<string, never>): Stats; // Frame rate, entity count, capability call counters and script health
   step(params?: StepParams): unknown; // Advance N frames with a fixed delta while paused (deterministic)
@@ -1189,9 +1204,12 @@ interface EngineGroup_registry {
 }
 interface EngineGroup_render {
   info(params?: Record<string, never>): RenderInfo; // GPU, backend, resolution, MSAA and camera count
+  project(params: ProjectParams): ProjectResult; // Project a 3D/2D world position to screen pixel coordinates and NDC
   set_ambient(params?: AmbientParams): unknown; // Adjust the ambient light
   set_clear_color(params: ColorParams): unknown; // Set the background color
   set_msaa(params: MsaaParams): unknown; // Set anti-aliasing for every camera
+  unproject(params: UnprojectParams): UnprojectResult; // Unproject a screen pixel coordinate to a world ray (and optional z_plane hit)
+  viewport_summary(params?: ViewportSummaryParams): ViewportSummary; // CPU semantic viewport snapshot: screen rects, visibility, 3x3 grid, and UI overlap checks
 }
 interface EngineGroup_replay {
   arm_recorder(params?: ArmRecorderParams): unknown; // Enable or disable the bounded in-memory flight recorder
@@ -1228,9 +1246,9 @@ interface EngineGroup_state {
 }
 interface EngineGroup_system {
   call(params: CallParams): unknown; // Call any capability by name (the generic entry point)
-  capabilities(params?: CapabilitiesParams): CapabilitiesResult; // List capabilities, filterable by group or text
+  capabilities(params?: CapabilitiesParams): CapabilitiesResult; // List capabilities, filterable by group, preset or text
   describe(params: DescribeTypeParams): DescribeResult; // Full contract of one capability: params, result, examples, errors
-  guide(params?: Record<string, never>): unknown; // Short manual for driving the engine (markdown)
+  guide(params?: GuideParams): unknown; // Short topic-aware manual for driving the engine (markdown)
   ping(params?: Record<string, never>): PingResult; // Check that the engine is alive and on which frame
   schema(params?: Record<string, never>): unknown; // The whole capability registry as one JSON document
 }
@@ -1253,7 +1271,8 @@ interface EngineGroup_world {
   entities(params?: EntitiesParams): EntitiesResult; // List entities with name, parent, children and component names
   get(params: GetParams): EntityData; // Read components of one entity as JSON
   get_resource(params: DescribeTypeParams): ResourceData; // Read a global resource as JSON
-  observe(params?: ObserveParams): unknown; // Read entities+components at the current world revision (expected_world_rev/session_id checked)
+  look_at(params: LookAtParams): unknown; // Rotate an entity's Transform to face a world target point
+  observe(params?: ObserveParams): unknown; // Read entities+components at the current world revision (supports PureEntityKey `keys` and expected_world_rev/session_id checks)
   query(params?: QueryParams): QueryResult; // Find entities by the components they have
   remove(params: RemoveParams): Removed; // Remove components from an entity
   reparent(params: ReparentParams): EntityRow; // Attach an entity to another parent, or detach it

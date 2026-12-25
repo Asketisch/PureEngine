@@ -9,6 +9,7 @@
 ---@field quit fun(params?: table): table -- Exit the process at the end of this frame
 ---@field resume fun(params?: table): table -- Resume game time after `app.pause` / `app.step`
 ---@field screenshot fun(params?: table): table -- Capture the frame to a PNG and get a text preview
+---@field screenshot_diff fun(params?: table): table -- Compare two PNG screenshots with tolerance, ignore rects, and optional heatmap output
 ---@field set_window fun(params?: table): table -- Change the window title, size or visibility
 ---@field stats fun(params?: table): table -- Frame rate, entity count, capability call counters and script health
 ---@field step fun(params?: table): table -- Advance N frames with a fixed delta while paused (deterministic)
@@ -72,9 +73,12 @@
 ---@field resources fun(params?: table): table -- List resource types readable with `world.get_resource`
 ---@class PureEnginerender
 ---@field info fun(params?: table): table -- GPU, backend, resolution, MSAA and camera count
+---@field project fun(params?: table): table -- Project a 3D/2D world position to screen pixel coordinates and NDC
 ---@field set_ambient fun(params?: table): table -- Adjust the ambient light
 ---@field set_clear_color fun(params?: table): table -- Set the background color
 ---@field set_msaa fun(params?: table): table -- Set anti-aliasing for every camera
+---@field unproject fun(params?: table): table -- Unproject a screen pixel coordinate to a world ray (and optional z_plane hit)
+---@field viewport_summary fun(params?: table): table -- CPU semantic viewport snapshot: screen rects, visibility, 3x3 grid, and UI overlap checks
 ---@class PureEnginereplay
 ---@field arm_recorder fun(params?: table): table -- Enable or disable the bounded in-memory flight recorder
 ---@field dump_incident fun(params?: table): table -- Export a self-contained incident replay bundle with out-of-band diagnostics
@@ -106,9 +110,9 @@
 ---@field restore fun(params?: table): table -- Atomically restore the full game scene and authoritative state from a checkpoint
 ---@class PureEnginesystem
 ---@field call fun(params?: table): table -- Call any capability by name (the generic entry point)
----@field capabilities fun(params?: table): table -- List capabilities, filterable by group or text
+---@field capabilities fun(params?: table): table -- List capabilities, filterable by group, preset or text
 ---@field describe fun(params?: table): table -- Full contract of one capability: params, result, examples, errors
----@field guide fun(params?: table): table -- Short manual for driving the engine (markdown)
+---@field guide fun(params?: table): table -- Short topic-aware manual for driving the engine (markdown)
 ---@field ping fun(params?: table): table -- Check that the engine is alive and on which frame
 ---@field schema fun(params?: table): table -- The whole capability registry as one JSON document
 ---@class PureEnginetime
@@ -128,7 +132,8 @@
 ---@field entities fun(params?: table): table -- List entities with name, parent, children and component names
 ---@field get fun(params?: table): table -- Read components of one entity as JSON
 ---@field get_resource fun(params?: table): table -- Read a global resource as JSON
----@field observe fun(params?: table): table -- Read entities+components at the current world revision (expected_world_rev/session_id checked)
+---@field look_at fun(params?: table): table -- Rotate an entity's Transform to face a world target point
+---@field observe fun(params?: table): table -- Read entities+components at the current world revision (supports PureEntityKey `keys` and expected_world_rev/session_id checks)
 ---@field query fun(params?: table): table -- Find entities by the components they have
 ---@field remove fun(params?: table): table -- Remove components from an entity
 ---@field reparent fun(params?: table): table -- Attach an entity to another parent, or detach it

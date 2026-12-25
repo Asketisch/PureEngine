@@ -991,4 +991,225 @@ mod collision_tests {
         })
         .unwrap();
     }
+
+    #[test]
+    fn system_guide_topics_and_capabilities_preset_stay_compact() {
+        assert!(
+            crate::caps::system::GUIDE.len() < 4096,
+            "quickstart GUIDE must stay under 4 KiB, got {} bytes",
+            crate::caps::system::GUIDE.len()
+        );
+        let mut ctx = TestCtx::new();
+        for topic in [
+            "quickstart",
+            "world",
+            "perception",
+            "2d",
+            "3d",
+            "data_replay",
+            "experiments",
+            "testing",
+        ] {
+            let res = ctx
+                .call("system.guide", json!({ "topic": topic }))
+                .expect("guide topic");
+            assert_eq!(res["topic"], topic);
+            assert!(res["markdown"].as_str().is_some_and(|s| s.starts_with('#')));
+        }
+        let bad_topic = ctx
+            .call("system.guide", json!({ "topic": "nonexistent" }))
+            .unwrap_err();
+        assert_eq!(bad_topic.code, pure_spec::ErrorCode::InvalidParams);
+        assert!(bad_topic.hint.unwrap_or_default().contains("perception"));
+
+        let core = ctx
+            .call("system.capabilities", json!({ "preset": "core" }))
+            .expect("core preset");
+        let count = core["count"].as_u64().unwrap();
+        assert!(
+            count > 0 && count <= 32,
+            "expected compact core preset, got {count}"
+        );
+
+        let bad_preset = ctx
+            .call("system.capabilities", json!({ "preset": "bogus" }))
+            .unwrap_err();
+        assert_eq!(bad_preset.code, pure_spec::ErrorCode::InvalidParams);
+    }
+
+    #[test]
+    fn render_viewport_summary_projects_2d_and_detects_ui_issues() {
+        let mut ctx = TestCtx::new();
+        ctx.with(|ctx, _| {
+            ctx.session().width = 800;
+            ctx.session().height = 600;
+        })
+        .unwrap();
+        ctx.call("world.spawn", json!({ "components": { "Camera2d": {} } }))
+            .unwrap();
+        ctx.call(
+            "world.spawn",
+            json!({
+                "components": {
+                    "PureEntityKey": "player:hero",
+                    "Transform": { "translation": [0.0, 0.0, 0.0] },
+                    "Sprite": { "custom_size": [64.0, 64.0], "color": "#00ff00" }
+                }
+            }),
+        )
+        .unwrap();
+        ctx.call(
+            "world.spawn",
+            json!({
+                "components": {
+                    "PureEntityKey": "enemy:far",
+                    "Transform": { "translation": [1200.0, 0.0, 0.0] },
+                    "Sprite": { "custom_size": [32.0, 32.0], "color": "#ff0000" }
+                }
+            }),
+        )
+        .unwrap();
+        let b1 = ctx
+            .call(
+                "ui.button",
+                json!({ "text": "Play", "position": [100.0, 100.0], "size": [120.0, 40.0] }),
+            )
+            .unwrap();
+        let b2 = ctx
+            .call(
+                "ui.button",
+                json!({ "text": "Overlap", "position": [150.0, 110.0], "size": [120.0, 40.0] }),
+            )
+            .unwrap();
+        let off_label = ctx
+            .call(
+                "ui.label",
+                json!({ "text": "Gone", "position": [900.0, 20.0] }),
+            )
+            .unwrap();
+
+        let summary = ctx.call("render.viewport_summary", json!({})).unwrap();
+        assert_eq!(summary["camera"]["projection"], "orthographic");
+        let ents = summary["entities"].as_array().unwrap();
+        let hero = ents.iter().find(|e| e["key"] == "player:hero").unwrap();
+        assert_eq!(hero["visibility"], "in_view");
+        assert!((hero["screen_pos"][0].as_f64().unwrap() - 400.0).abs() < 1.0);
+        assert!((hero["screen_pos"][1].as_f64().unwrap() - 300.0).abs() < 1.0);
+        let far = ents.iter().find(|e| e["key"] == "enemy:far").unwrap();
+        assert_eq!(far["visibility"], "offscreen");
+        assert!(
+            summary["grid_3x3"]["center"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "player:hero")
+        );
+
+        let issues = summary["ui_issues"].as_array().unwrap();
+        let b1_id = b1["entity"].as_str().unwrap();
+        let b2_id = b2["entity"].as_str().unwrap();
+        let b1_text = b1["text_entity"].as_str().unwrap();
+        assert!(
+            issues.iter().any(|iss| iss["kind"] == "overlap"
+                && iss["entities"].as_array().unwrap().contains(&json!(b1_id))
+                && iss["entities"].as_array().unwrap().contains(&json!(b2_id))),
+            "expected sibling button overlap, got {issues:?}"
+        );
+        // Parent button and its own child text must NOT produce a false-positive overlap.
+        assert!(
+            !issues.iter().any(|iss| iss["kind"] == "overlap"
+                && iss["entities"].as_array().unwrap().contains(&json!(b1_id))
+                && iss["entities"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(b1_text))),
+            "parent button and child text must not flag overlap: {issues:?}"
+        );
+        assert!(
+            issues.iter().any(|iss| iss["kind"] == "out_of_bounds"
+                && iss["entities"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&off_label["entity"])),
+            "expected out_of_bounds label issue, got {issues:?}"
+        );
+
+        // Project/unproject round-trip on z=0 plane.
+        let proj = ctx
+            .call("render.project", json!({ "position": [100.0, -50.0, 0.0] }))
+            .unwrap();
+        assert_eq!(proj["in_view"], true);
+        let unproj = ctx
+            .call(
+                "render.unproject",
+                json!({ "screen": proj["screen"], "z_plane": 0.0 }),
+            )
+            .unwrap();
+        let hit = unproj["plane_hit"].as_array().unwrap();
+        assert!((hit[0].as_f64().unwrap() - 100.0).abs() < 1.0);
+        assert!((hit[1].as_f64().unwrap() - (-50.0)).abs() < 1.0);
+
+        // world.observe supports PureEntityKey lookup + missing_keys reporting.
+        let obs = ctx
+            .call(
+                "world.observe",
+                json!({ "keys": ["player:hero", "missing:ghost"], "components": ["Transform"] }),
+            )
+            .unwrap();
+        assert_eq!(obs["entities"].as_array().unwrap().len(), 1);
+        assert_eq!(obs["entities"][0]["key"], "player:hero");
+        assert_eq!(obs["missing_keys"], json!(["missing:ghost"]));
+    }
+
+    #[test]
+    fn render_project_3d_perspective_and_world_look_at() {
+        let mut ctx = TestCtx::new();
+        ctx.with(|ctx, _| {
+            ctx.session().width = 800;
+            ctx.session().height = 600;
+        })
+        .unwrap();
+        let cam = ctx
+            .call(
+                "world.spawn",
+                json!({
+                    "components": {
+                        "Camera3d": {},
+                        "Transform": { "translation": [0.0, 0.0, 5.0] }
+                    }
+                }),
+            )
+            .unwrap();
+        let cam_id = cam["entity"].as_str().unwrap();
+        ctx.call(
+            "world.look_at",
+            json!({ "entity": cam_id, "target": [0.0, 0.0, 0.0] }),
+        )
+        .unwrap();
+        let in_front = ctx
+            .call("render.project", json!({ "position": [0.0, 0.0, 0.0] }))
+            .unwrap();
+        assert_eq!(in_front["visibility"], "in_view");
+        assert!((in_front["screen"][0].as_f64().unwrap() - 400.0).abs() < 1.0);
+        let behind = ctx
+            .call("render.project", json!({ "position": [0.0, 0.0, 10.0] }))
+            .unwrap();
+        assert_eq!(behind["visibility"], "behind_camera");
+        assert_eq!(behind["behind_camera"], true);
+
+        let same_pos = ctx
+            .call(
+                "world.look_at",
+                json!({ "entity": cam_id, "target": [0.0, 0.0, 5.0] }),
+            )
+            .unwrap_err();
+        assert_eq!(same_pos.code, pure_spec::ErrorCode::InvalidParams);
+        let parallel_up = ctx
+            .call(
+                "world.look_at",
+                json!({ "entity": cam_id, "target": [0.0, 10.0, 5.0], "up": [0.0, 1.0, 0.0] }),
+            )
+            .unwrap_err();
+        assert_eq!(parallel_up.code, pure_spec::ErrorCode::InvalidParams);
+    }
 }
