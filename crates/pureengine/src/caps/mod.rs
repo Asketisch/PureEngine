@@ -25,6 +25,7 @@ pub mod state;
 pub mod system;
 pub mod time;
 pub mod ui;
+pub mod verify;
 pub mod world;
 
 use std::sync::Arc;
@@ -67,6 +68,7 @@ pub fn build_registry() -> CapabilityRegistry {
     data::register(&mut registry);
     state::register(&mut registry);
     replay::register(&mut registry);
+    verify::register(&mut registry);
     registry
 }
 

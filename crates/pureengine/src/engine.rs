@@ -970,7 +970,9 @@ fn phase6_settle(world: &mut World) {
             ctx.session().pending_world_rev_bump = false;
             ctx.session().world_rev += 1;
         }
-        rpc::settle_step_phase6(ctx);
+        let frame_violations = crate::verify::phase6_check(ctx);
+        rpc::settle_step_phase6(ctx, &frame_violations);
+        ctx.session().verifier.clear_frame_events();
         crate::replay::phase6_settle(ctx);
         if let Some(root) = ctx
             .session()

@@ -13,6 +13,7 @@
 ---@field set_window fun(params?: table): table -- Change the window title, size or visibility
 ---@field stats fun(params?: table): table -- Frame rate, entity count, capability call counters and script health
 ---@field step fun(params?: table): table -- Advance N frames with a fixed delta while paused (deterministic)
+---@field step_until fun(params?: table): table -- Advance up to `max_frames` until an event, data, entity, error, or invariant condition matches
 ---@field window fun(params?: table): table -- Current window title, size and flags
 ---@class PureEngineasset
 ---@field create_material_2d fun(params?: table): table -- Make a 2D material (color, optional texture)
@@ -124,6 +125,12 @@
 ---@field button fun(params?: table): table -- Create a clickable screen-space button
 ---@field click fun(params?: table): table -- Activate a UI button
 ---@field label fun(params?: table): table -- Create a screen-space text label
+---@class PureEngineverify
+---@field add fun(params?: table): table -- Register or replace a continuous per-frame invariant guard (ADR-0010)
+---@field check fun(params?: table): table -- Evaluate all enabled invariants immediately against the live world
+---@field configure fun(params?: table): table -- Configure invariant auto incident dumping and clear recorded violations
+---@field list fun(params?: table): table -- List registered invariants and recent violations
+---@field remove fun(params?: table): table -- Remove a registered invariant guard by id
 ---@class PureEngineworld
 ---@field batch fun(params?: table): table -- Apply spawn/set/remove/despawn/reparent ops as one batch ($i placeholders refer to earlier spawns)
 ---@field clear fun(params?: table): table -- Delete every entity the agent created

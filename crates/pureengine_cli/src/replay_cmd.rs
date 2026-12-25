@@ -79,6 +79,16 @@ pub enum ReplaySub {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Minimize a failing replay bundle via Delta Debugging to the shortest reproducing input sequence (ADR-0010).
+    Shrink {
+        /// Path to failing replay directory or `*.purereplay.json` bundle.
+        path: PathBuf,
+        /// Destination path for the minimized `*.purereplay.json` bundle.
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, value_parser = ["no_render", "headless"], default_value = "no_render")]
+        mode: String,
+    },
 }
 
 pub fn run(project_arg: Option<&Path>, sub: ReplaySub, json_mode: bool) -> i32 {
@@ -120,6 +130,9 @@ pub fn run(project_arg: Option<&Path>, sub: ReplaySub, json_mode: bool) -> i32 {
         ),
         ReplaySub::Pack { dir, out } => cmd_pack(&dir, &out, json_mode),
         ReplaySub::Unpack { bundle, out } => cmd_unpack(&bundle, &out, json_mode),
+        ReplaySub::Shrink { path, out, mode } => {
+            cmd_shrink(project_arg, &path, &out, &mode, json_mode)
+        }
     }
 }
 
@@ -916,4 +929,339 @@ fn mcp_err(msg: &str) -> Value {
         "content": [{ "type": "text", "text": msg }],
         "isError": true
     })
+}
+
+fn count_journal_inputs(journal: &[pure_spec::replay::JournalFrame]) -> usize {
+    journal
+        .iter()
+        .map(|f| f.external_ops.len() + f.window_inputs.len())
+        .sum()
+}
+
+fn write_temp_candidate_bundle(
+    project_root: &Path,
+    base: &LoadedReplay,
+    journal: &[pure_spec::replay::JournalFrame],
+) -> Result<(String, PathBuf), String> {
+    let mut manifest = base.manifest.clone();
+    let init_hash = manifest.initial_blob_hash.clone();
+    manifest
+        .keyframes
+        .retain(|k| init_hash.as_deref() == Some(k.blob_hash.as_str()));
+    manifest.final_blob_hash = None;
+    manifest.total_journal_frames = journal.len();
+    manifest.final_step = journal
+        .last()
+        .map(|f| f.sim_step)
+        .unwrap_or(manifest.initial_step);
+    let clean_journal: Vec<pure_spec::replay::JournalFrame> = journal
+        .iter()
+        .cloned()
+        .map(|mut f| {
+            f.state_hash = None;
+            f
+        })
+        .collect();
+    let blobs = base
+        .blobs
+        .iter()
+        .filter(|(k, _)| init_hash.as_deref() == Some(k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let bundle = pure_spec::replay::ReplayBundleV1::seal(
+        manifest,
+        blobs,
+        clean_journal,
+        base.diagnostics.clone(),
+    );
+    let bytes = serde_json::to_vec(&bundle).map_err(|e| e.to_string())?;
+    let name = format!(
+        "_shrink_{}_{}.purereplay.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let rel = format!("_tmp/{name}");
+    let full = project_root.join(".pure/replays").join(&rel);
+    if let Some(parent) = full.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&full, bytes).map_err(|e| e.to_string())?;
+    Ok((rel, full))
+}
+
+fn eval_shrink_failure(
+    project: Option<&LoadedProject>,
+    mode: Mode,
+    rel_path: &str,
+    frame_count: usize,
+) -> Result<Option<String>, String> {
+    let mut engine = build_replay_engine(project, mode)?;
+    let _ = send_and_wait(
+        &mut engine,
+        1,
+        "verify.add",
+        json!({ "id": "shrink_no_nan", "rule": { "kind": "no_nan_transform" } }),
+        16,
+    )?;
+    let _ = send_and_wait(
+        &mut engine,
+        2,
+        "verify.add",
+        json!({ "id": "shrink_no_script_errors", "rule": { "kind": "no_script_errors" } }),
+        16,
+    )?;
+    let load_resp = send_and_wait(
+        &mut engine,
+        3,
+        "replay.load",
+        json!({ "path": rel_path }),
+        64,
+    )?;
+    if let Some(err) = load_resp.get("error") {
+        return Err(format!("candidate replay.load failed: {err}"));
+    }
+    let max_ticks = frame_count.saturating_add(120).max(200);
+    let _ = send_and_wait(
+        &mut engine,
+        4,
+        "replay.play",
+        json!({ "verify_hashes": false, "pause_on_divergence": false }),
+        max_ticks,
+    )?;
+    let check_resp = send_and_wait(&mut engine, 5, "verify.check", json!({}), 32)?;
+    let _ = send_and_wait(&mut engine, 6, "app.quit", json!({ "code": 0 }), 16);
+    if check_resp["result"]["ok"] == false
+        && let Some(first) = check_resp["result"]["violations"]
+            .as_array()
+            .and_then(|v| v.first())
+    {
+        return Ok(Some(
+            first["detail"]
+                .as_str()
+                .unwrap_or("invariant violation")
+                .to_string(),
+        ));
+    }
+    Ok(None)
+}
+
+fn cmd_shrink(
+    project_arg: Option<&Path>,
+    raw_path: &Path,
+    out_path: &Path,
+    mode_str: &str,
+    json_mode: bool,
+) -> i32 {
+    let project = match crate::load_project_opt(project_arg) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let mode = parse_mode(mode_str);
+    let resolved = resolve_input_path(project.as_ref(), raw_path);
+    let loaded = match load_replay_from_path(&resolved, project.as_ref()) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("shrink cannot load replay `{}`: {e}", resolved.display());
+            return 1;
+        }
+    };
+    let project_root = project
+        .as_ref()
+        .map(|p| p.root.clone())
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+
+    let original_inputs = count_journal_inputs(&loaded.journal);
+    let original_frames = loaded.journal.len();
+    let mut best_journal = loaded.journal.clone();
+    let mut iterations = 0usize;
+
+    // Anti-false-green check: the original replay must actually reproduce a failure first.
+    let failure_reason = {
+        let (rel, full) = match write_temp_candidate_bundle(&project_root, &loaded, &best_journal) {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("shrink error: {e}");
+                return 1;
+            }
+        };
+        let res = eval_shrink_failure(project.as_ref(), mode, &rel, best_journal.len());
+        let _ = std::fs::remove_file(&full);
+        iterations += 1;
+        match res {
+            Ok(Some(reason)) => reason,
+            Ok(None) => {
+                eprintln!(
+                    "original replay does not reproduce any script error or NaN invariant failure; nothing to shrink"
+                );
+                return 1;
+            }
+            Err(e) => {
+                eprintln!("shrink baseline check failed: {e}");
+                return 1;
+            }
+        }
+    };
+
+    let mut test_candidate = |candidate: &[pure_spec::replay::JournalFrame]| -> bool {
+        let Ok((rel, full)) = write_temp_candidate_bundle(&project_root, &loaded, candidate) else {
+            return false;
+        };
+        let res = eval_shrink_failure(project.as_ref(), mode, &rel, candidate.len());
+        let _ = std::fs::remove_file(&full);
+        iterations += 1;
+        matches!(res, Ok(Some(_)))
+    };
+
+    // Pass 1: Delta Debugging chunk removal over all recorded input events (external_ops + window_inputs).
+    // Collect stable coordinates `(frame_idx, is_window, item_idx)` for active inputs.
+    loop {
+        let active: Vec<(usize, bool, usize)> = best_journal
+            .iter()
+            .enumerate()
+            .flat_map(|(fi, f)| {
+                let ext = (0..f.external_ops.len()).map(move |oi| (fi, false, oi));
+                let win = (0..f.window_inputs.len()).map(move |wi| (fi, true, wi));
+                ext.chain(win)
+            })
+            .collect();
+        if active.is_empty() {
+            break;
+        }
+        let mut granularity = 2usize.min(active.len());
+        let mut reduced = false;
+        while !reduced {
+            let chunk_size = active.len().div_ceil(granularity);
+            for start in (0..active.len()).step_by(chunk_size) {
+                let end = (start + chunk_size).min(active.len());
+                let mut drop_set = std::collections::HashSet::new();
+                for &coord in &active[start..end] {
+                    drop_set.insert(coord);
+                }
+                let mut candidate = best_journal.clone();
+                for (fi, frame) in candidate.iter_mut().enumerate() {
+                    frame.external_ops = frame
+                        .external_ops
+                        .iter()
+                        .enumerate()
+                        .filter(|(oi, _)| !drop_set.contains(&(fi, false, *oi)))
+                        .map(|(_, op)| op.clone())
+                        .collect();
+                    frame.window_inputs = frame
+                        .window_inputs
+                        .iter()
+                        .enumerate()
+                        .filter(|(wi, _)| !drop_set.contains(&(fi, true, *wi)))
+                        .map(|(_, w)| w.clone())
+                        .collect();
+                }
+                if test_candidate(&candidate) {
+                    best_journal = candidate;
+                    reduced = true;
+                    break;
+                }
+            }
+            if !reduced {
+                if granularity >= active.len() {
+                    break;
+                }
+                granularity = (granularity * 2).min(active.len());
+            }
+        }
+        if !reduced {
+            break;
+        }
+    }
+
+    // Pass 2: Binary search trimming trailing frames after the earliest failure point.
+    if best_journal.len() > 1 {
+        let mut lo = 1usize;
+        let mut hi = best_journal.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if test_candidate(&best_journal[..mid]) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        best_journal.truncate(lo);
+    }
+
+    // Write final minimized bundle.
+    let mut manifest = loaded.manifest.clone();
+    let init_hash = manifest.initial_blob_hash.clone();
+    manifest
+        .keyframes
+        .retain(|k| init_hash.as_deref() == Some(k.blob_hash.as_str()));
+    manifest.final_blob_hash = None;
+    manifest.total_journal_frames = best_journal.len();
+    manifest.final_step = best_journal
+        .last()
+        .map(|f| f.sim_step)
+        .unwrap_or(manifest.initial_step);
+    manifest.notes = Some(format!(
+        "shrunk via Delta Debugging from {original_inputs} inputs/{original_frames} frames ({iterations} evaluations)"
+    ));
+    let clean_journal: Vec<pure_spec::replay::JournalFrame> = best_journal
+        .iter()
+        .cloned()
+        .map(|mut f| {
+            f.state_hash = None;
+            f
+        })
+        .collect();
+    let blobs = loaded
+        .blobs
+        .into_iter()
+        .filter(|(k, _)| init_hash.as_deref() == Some(k.as_str()))
+        .collect();
+    let bundle =
+        pure_spec::replay::ReplayBundleV1::seal(manifest, blobs, clean_journal, loaded.diagnostics);
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let bytes = match serde_json::to_vec_pretty(&bundle) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("cannot serialize shrunk bundle: {e}");
+            return 1;
+        }
+    };
+    if let Err(e) = std::fs::write(out_path, bytes) {
+        eprintln!("cannot write `{}`: {e}", out_path.display());
+        return 1;
+    }
+
+    let report = json!({
+        "ok": true,
+        "source": resolved.display().to_string(),
+        "out": out_path.display().to_string(),
+        "original_inputs": original_inputs,
+        "shrunk_inputs": count_journal_inputs(&best_journal),
+        "original_frames": original_frames,
+        "shrunk_frames": best_journal.len(),
+        "iterations": iterations,
+        "failure_reason": failure_reason,
+    });
+    if json_mode {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    } else {
+        println!(
+            "shrunk replay saved to {}: inputs {} -> {}, frames {} -> {} ({iterations} evals)",
+            out_path.display(),
+            original_inputs,
+            count_journal_inputs(&best_journal),
+            original_frames,
+            best_journal.len()
+        );
+    }
+    0
 }

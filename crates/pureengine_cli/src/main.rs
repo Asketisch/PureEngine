@@ -27,6 +27,7 @@ mod exp_archive;
 mod exp_ast;
 mod exp_cmd;
 mod exp_flow;
+mod fuzz_cmd;
 mod replay_cmd;
 mod sim_runner;
 mod types_gen;
@@ -112,11 +113,13 @@ enum Command {
         #[command(subcommand)]
         sub: exp_cmd::ExpCommand,
     },
-    /// Deterministic replay inspection, execution, field diffing, restore, and pack/unpack (ADR-0009).
+    /// Deterministic replay inspection, execution, field diffing, restore, pack/unpack, and shrink (ADR-0009/0010).
     Replay {
         #[command(subcommand)]
         sub: replay_cmd::ReplaySub,
     },
+    /// Deterministic headless fuzz exploration with invariant checks and automatic incident dumps (ADR-0010).
+    Fuzz(fuzz_cmd::FuzzArgs),
 }
 
 #[derive(clap::Args)]
@@ -206,6 +209,7 @@ fn run(cli: Cli) -> i32 {
         } => mcp::serve(cli.project.as_deref(), !oneshot, headless),
         Command::Exp { sub } => exp_cmd::run(cli.project.as_deref(), sub, json_mode),
         Command::Replay { sub } => replay_cmd::run(cli.project.as_deref(), sub, json_mode),
+        Command::Fuzz(args) => fuzz_cmd::run(cli.project.as_deref(), args, json_mode),
     }
 }
 

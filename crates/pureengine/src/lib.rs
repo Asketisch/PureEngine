@@ -39,5 +39,6 @@ pub mod script_components;
 pub mod simulator;
 pub mod state_manager;
 pub mod type_index;
+pub mod verify;
 
 pub use engine::{Engine, EngineConfig, Mode};

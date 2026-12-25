@@ -264,6 +264,8 @@ pub struct Session {
     pub checkpoints: crate::state_manager::CheckpointRing,
     /// Deterministic replay, flight recorder, seek, and divergence controller (ADR-0009).
     pub replay: crate::replay::ReplayController,
+    /// Continuous invariant guards and per-frame event observation (ADR-0010).
+    pub verifier: crate::verify::VerifyState,
     /// Script errors, folded by (script, event, message).
     errors: Vec<ScriptError>,
     max_errors: usize,
@@ -325,6 +327,7 @@ impl Session {
             experiments: crate::experiments::ExperimentRuntime::new(),
             checkpoints: crate::state_manager::CheckpointRing::default(),
             replay: crate::replay::ReplayController::default(),
+            verifier: crate::verify::VerifyState::default(),
             errors: Vec::new(),
             max_errors: 50,
         }

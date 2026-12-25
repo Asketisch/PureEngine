@@ -47,13 +47,16 @@ pub enum Pending {
         /// Requested by the host for `--screenshot-at-exit` (nothing to send back).
         for_exit: bool,
     },
-    /// `app.step`: done once the requested frames have settled in Phase 6.
+    /// `app.step` / `app.step_until`: done once frames settle or condition matches in Phase 6.
     Step {
         id: Option<RequestId>,
         op_id: String,
         requested_frames: u32,
         completed_frames: u32,
         inflight_step: u8,
+        until: Option<Vec<crate::verify::StepUntilCondition>>,
+        match_mode: crate::verify::MatchMode,
+        until_baseline_errors: usize,
         started: Instant,
         last_progress: Instant,
     },
@@ -395,6 +398,8 @@ pub fn is_bypass_method(method: &str) -> bool {
             | "render.viewport_summary"
             | "render.project"
             | "render.unproject"
+            | "verify.list"
+            | "verify.check"
     )
 }
 
@@ -420,14 +425,36 @@ pub(crate) fn mark_step_inflight(ctx: &mut EngineCtx) {
 
 /// Phase-6 hook: settle an inflight simulation step after `TransformSystems::Propagate`.
 /// Returns `true` if a step frame completed.
-pub(crate) fn settle_step_phase6(ctx: &mut EngineCtx) -> bool {
-    let mut finished: Option<(Pending, String)> = None;
+pub(crate) fn settle_step_phase6(
+    ctx: &mut EngineCtx,
+    frame_violations: &[crate::verify::InvariantViolationReport],
+) -> bool {
+    struct FinishedStep {
+        pending: Pending,
+        op_id: String,
+        reason: Option<&'static str>,
+        matched: Option<Value>,
+        frames_run: u32,
+    }
+    struct UntilCheck {
+        conds: Vec<crate::verify::StepUntilCondition>,
+        mode: crate::verify::MatchMode,
+        baseline_errs: usize,
+        done_frames: u32,
+        req_frames: u32,
+        op_id: String,
+    }
+    let mut finished: Option<FinishedStep> = None;
     let mut progressed = false;
+    let mut check_until: Option<UntilCheck> = None;
     if let Some(Pending::Step {
         requested_frames,
         completed_frames,
         inflight_step,
         last_progress,
+        until,
+        match_mode,
+        until_baseline_errors,
         op_id,
         ..
     }) = &mut ctx.session().pending
@@ -437,25 +464,78 @@ pub(crate) fn settle_step_phase6(ctx: &mut EngineCtx) -> bool {
         *completed_frames = completed_frames.saturating_add(1);
         *last_progress = Instant::now();
         progressed = true;
-        if *completed_frames >= *requested_frames {
+        if let Some(conds) = until.clone() {
+            check_until = Some(UntilCheck {
+                conds,
+                mode: *match_mode,
+                baseline_errs: *until_baseline_errors,
+                done_frames: *completed_frames,
+                req_frames: *requested_frames,
+                op_id: op_id.clone(),
+            });
+        } else if *completed_frames >= *requested_frames {
             let done_op = op_id.clone();
+            let done_frames = *completed_frames;
             if let Some(pending) = ctx.session().pending.clone() {
-                finished = Some((pending, done_op));
+                finished = Some(FinishedStep {
+                    pending,
+                    op_id: done_op,
+                    reason: None,
+                    matched: None,
+                    frames_run: done_frames,
+                });
             }
         }
     }
-    if let Some((pending, op_id)) = finished {
-        let capability = pending_capability(&pending);
-        record_pending_wait(ctx, &pending);
+    if let Some(u) = check_until {
+        let hit = crate::verify::evaluate_step_until(
+            ctx,
+            &u.conds,
+            u.mode,
+            u.baseline_errs,
+            frame_violations,
+        );
+        if let Some(matched) = hit {
+            ctx.session().actions.steps = 0;
+            ctx.session().stepping = false;
+            if let Some(pending) = ctx.session().pending.clone() {
+                finished = Some(FinishedStep {
+                    pending,
+                    op_id: u.op_id,
+                    reason: Some("condition_matched"),
+                    matched: Some(matched),
+                    frames_run: u.done_frames,
+                });
+            }
+        } else if u.done_frames >= u.req_frames
+            && let Some(pending) = ctx.session().pending.clone()
+        {
+            finished = Some(FinishedStep {
+                pending,
+                op_id: u.op_id,
+                reason: Some("max_frames"),
+                matched: None,
+                frames_run: u.done_frames,
+            });
+        }
+    }
+    if let Some(f) = finished {
+        let capability = pending_capability(&f.pending);
+        record_pending_wait(ctx, &f.pending);
         ctx.session().pending = None;
         let mut value = ctx
             .call_as(Origin::Host, "time.info", Value::Null)
             .unwrap_or_else(|err| json!({ "error": err.to_value() }));
         if let Some(obj) = value.as_object_mut() {
-            obj.insert("op_id".to_string(), json!(op_id));
+            obj.insert("op_id".to_string(), json!(f.op_id));
+            if let Some(r) = f.reason {
+                obj.insert("stopped_reason".to_string(), json!(r));
+                obj.insert("frames_run".to_string(), json!(f.frames_run));
+                obj.insert("matched".to_string(), f.matched.unwrap_or(Value::Null));
+            }
         }
-        notify_terminal(ctx, &op_id, capability, Some(&value), None);
-        reply(ctx, pending.id().cloned(), Ok(value));
+        notify_terminal(ctx, &f.op_id, capability, Some(&value), None);
+        reply(ctx, f.pending.id().cloned(), Ok(value));
     }
     progressed
 }
@@ -490,7 +570,8 @@ pub(crate) fn settle_replay_phase6(ctx: &mut EngineCtx, outcome: Result<Value, E
 pub fn pending_capability(p: &Pending) -> &'static str {
     match p {
         Pending::Screenshot { .. } => "app.screenshot",
-        Pending::Step { .. } => "app.step",
+        Pending::Step { until: Some(_), .. } => "app.step_until",
+        Pending::Step { until: None, .. } => "app.step",
         Pending::Load { .. } => "asset.load",
         Pending::Scene { .. } => "scene.spawn",
         Pending::Replay { kind, .. } => match kind {

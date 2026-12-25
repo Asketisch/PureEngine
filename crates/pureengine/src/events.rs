@@ -171,6 +171,9 @@ pub fn dispatch(ctx: &mut EngineCtx) {
     crate::replay::observe_events(ctx, &events);
     for (kind, payload) in events {
         let derived = derive(&kind, &payload);
+        ctx.session().verifier.record_events(
+            std::iter::once(kind.clone()).chain(derived.iter().map(|(n, _)| (*n).to_string())),
+        );
         let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, &kind, payload.clone()));
         for (name, data) in derived {
             let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, name, data));

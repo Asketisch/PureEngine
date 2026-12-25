@@ -278,6 +278,11 @@ EngineCtx::call_as(origin, name, params)
 - **`state`（权威现场检查点与差异分析）**：`state.hash`、`state.checkpoints`（均纳入 Phase 1 控制旁路）、`state.diff` 为只读；`state.checkpoint` 与 `state.restore` 为 `control_plane_only`。
 - **`replay`（Engine Runtime Control：录制、回放、Seek 与黑匣子）**：`replay.status`（Phase 1 控制旁路，只读）；`replay.start`、`replay.stop`、`replay.load`、`replay.play`（async `Pending::Replay`）、`replay.seek`（async `Pending::Replay`）、`replay.arm_recorder`、`replay.dump_incident` 均为 `control_plane_only`。契约细节见 [data-and-replay.md](data-and-replay.md) §4。
 
+### 6.13 `verify` 与条件推进（[ADR-0010](adr/0010-verification-invariants-and-fuzz-shrinking.md)）
+
+- **`app.step_until`**：与 `app.step` 共用单 Pending 槽，强制 `max_frames`（`1..=10000`），每帧 Phase 6 结算后求值 `event`/`data`/`entity`/`error`/`invariant_violation` 条件（`any`/`all`）。
+- **`verify`**：`verify.add`、`verify.remove`、`verify.configure`、`verify.list`（Phase 1 旁路，只读）、`verify.check`（Phase 1 旁路，只读），支持违例自动调用 `replay.dump_incident`。
+
 ## 7. 统计与可观测性
 
 每次 Capability 调用应更新：

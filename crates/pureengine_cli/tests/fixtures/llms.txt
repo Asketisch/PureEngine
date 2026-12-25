@@ -24,7 +24,7 @@ PureEngine is a Bevy-based game engine (2D + 3D). Every operation is a *capabili
 Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, `testing`.
 
 ## Groups
-- `app` (10): app.info, app.pause, app.quit, app.resume, app.screenshot, app.screenshot_diff, app.set_window, app.stats, app.step, app.window
+- `app` (11): app.info, app.pause, app.quit, app.resume, app.screenshot, app.screenshot_diff, app.set_window, app.stats, app.step, app.step_until, app.window
 - `asset` (10): asset.create_material_2d, asset.create_material_3d, asset.create_mesh, asset.create_texture, asset.files, asset.inspect, asset.list, asset.load, asset.release, asset.status
 - `audio` (6): audio.list, audio.pause, audio.play, audio.resume, audio.set_volume, audio.stop
 - `collision` (1): collision.overlap_2d
@@ -42,6 +42,7 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `system` (6): system.call, system.capabilities, system.describe, system.guide, system.ping, system.schema
 - `time` (4): time.info, time.set_fixed_delta, time.set_max_delta, time.set_scale
 - `ui` (3): ui.button, ui.click, ui.label
+- `verify` (5): verify.add, verify.check, verify.configure, verify.list, verify.remove
 - `world` (15): world.batch, world.clear, world.count, world.despawn, world.entities, world.get, world.get_resource, world.look_at, world.observe, world.query, world.remove, world.reparent, world.set, world.set_resource, world.spawn
 
 ## Capability Index
@@ -54,6 +55,7 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `app.set_window` — Change the window title, size or visibility [perm:engine.control]
 - `app.stats` — Frame rate, entity count, capability call counters and script health
 - `app.step` — Advance N frames with a fixed delta while paused (deterministic) [perm:engine.control]
+- `app.step_until` — Advance up to `max_frames` until an event, data, entity, error, or invariant condition matches [perm:engine.control]
 - `app.window` — Current window title, size and flags
 - `asset.create_material_2d` — Make a 2D material (color, optional texture)
 - `asset.create_material_3d` — Make a PBR material from `StandardMaterial` fields
@@ -148,6 +150,11 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `ui.button` — Create a clickable screen-space button
 - `ui.click` — Activate a UI button [perm:input.inject]
 - `ui.label` — Create a screen-space text label
+- `verify.add` — Register or replace a continuous per-frame invariant guard (ADR-0010)
+- `verify.check` — Evaluate all enabled invariants immediately against the live world
+- `verify.configure` — Configure invariant auto incident dumping and clear recorded violations
+- `verify.list` — List registered invariants and recent violations
+- `verify.remove` — Remove a registered invariant guard by id
 - `world.batch` — Apply spawn/set/remove/despawn/reparent ops as one batch ($i placeholders refer to earlier spawns)
 - `world.clear` — Delete every entity the agent created [perm:world.admin]
 - `world.count` — Count entities matching a component filter

@@ -25,6 +25,7 @@ interface Engine {
   system: EngineGroup_system;
   time: EngineGroup_time;
   ui: EngineGroup_ui;
+  verify: EngineGroup_verify;
   world: EngineGroup_world;
 }
 interface ProjectInfo { name: string; root: string; entry: string; dimension: string; version: string; }
@@ -39,6 +40,10 @@ interface ScreenshotDiffResult { matched: boolean; size_mismatch: boolean; width
 interface SetWindowParams { title?: string | null; width?: number | null; height?: number | null; visible?: boolean | null; }
 interface Stats { frame: number; fps: number; delta_secs: number; paused: boolean; entities: number; capability_calls: number; capability_errors: number; scripts: number; script_errors: number; runtime_assets: number; log_entries: number; pending_wait_ms_total: number; pending_by_capability: Record<string, unknown>; world_rev: number; sim_step: number; session_id: string; }
 interface StepParams { frames?: number; dt?: number | null; }
+type StepUntilCondition = { kind: "event"; name: string; } | { kind: "data"; key: string; op: CompareOp; value?: unknown; } | { kind: "entity"; key?: string | null; entity?: string | null; exists?: boolean | null; component?: string | null; field?: string | null; op?: CompareOp | null; value?: unknown; } | { kind: "error"; } | { kind: "invariant_violation"; };
+type CompareOp = "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "exists";
+type MatchMode = "any" | "all";
+interface StepUntilParams { max_frames: number; dt?: number | null; until: StepUntilCondition[]; match_mode?: MatchMode; }
 interface CreateMaterial2dParams { color?: string | [number, number, number] | [number, number, number, number]; texture?: string | null; }
 interface CreatedMaterial { ref: string; asset_type: string; }
 type CreateMaterial3dParams = Record<string, unknown>;
@@ -177,6 +182,13 @@ interface ButtonParams { text: string; position: number[]; size: number[]; font_
 interface ButtonResult { entity: string; text_entity: string; }
 interface LabelParams { text: string; position: number[]; font_size?: number; color?: string | [number, number, number] | [number, number, number, number]; camera?: EntityRef | null; }
 interface LabelResult { entity: string; }
+type InvariantKind = { kind: "no_nan_transform"; } | { kind: "no_script_errors"; } | { kind: "entity_count_max"; max: number; } | { kind: "ui_no_overlap"; } | { kind: "in_bounds"; min: number[]; max: number[]; key?: string | null; } | { kind: "data_rule"; key: string; op: CompareOp; value?: unknown; require_present?: boolean; };
+interface AddParams { id: string; enabled?: boolean; rule: InvariantKind; }
+interface InvariantViolationReport { id: string; kind: string; sim_step: number; frame: number; detail: string; incident_path?: string | null; }
+interface CheckResult { ok: boolean; checked: number; violations: InvariantViolationReport[]; }
+interface ConfigureParams { auto_dump_incident?: boolean | null; clear_violations?: boolean; }
+interface InvariantRule { id: string; enabled?: boolean; rule: InvariantKind; }
+interface VerifyListResultListResult { invariants: InvariantRule[]; violations: InvariantViolationReport[]; auto_dump_incident: boolean; }
 interface BatchParams { ops: unknown[]; }
 interface ClearParams { except?: EntityRef[]; }
 interface Despawned { despawned: number; }
@@ -1134,6 +1146,7 @@ interface EngineGroup_app {
   set_window(params?: SetWindowParams): WindowInfo; // Change the window title, size or visibility
   stats(params?: Record<string, never>): Stats; // Frame rate, entity count, capability call counters and script health
   step(params?: StepParams): unknown; // Advance N frames with a fixed delta while paused (deterministic)
+  step_until(params: StepUntilParams): unknown; // Advance up to `max_frames` until an event, data, entity, error, or invariant condition matches
   window(params?: Record<string, never>): WindowInfo; // Current window title, size and flags
 }
 interface EngineGroup_asset {
@@ -1262,6 +1275,13 @@ interface EngineGroup_ui {
   button(params: ButtonParams): ButtonResult; // Create a clickable screen-space button
   click(params: EntityParams): OkResult; // Activate a UI button
   label(params: LabelParams): LabelResult; // Create a screen-space text label
+}
+interface EngineGroup_verify {
+  add(params: AddParams): unknown; // Register or replace a continuous per-frame invariant guard (ADR-0010)
+  check(params?: Record<string, never>): CheckResult; // Evaluate all enabled invariants immediately against the live world
+  configure(params?: ConfigureParams): unknown; // Configure invariant auto incident dumping and clear recorded violations
+  list(params?: Record<string, never>): VerifyListResultListResult; // List registered invariants and recent violations
+  remove(params: UnloadParams): unknown; // Remove a registered invariant guard by id
 }
 interface EngineGroup_world {
   batch(params: BatchParams): unknown; // Apply spawn/set/remove/despawn/reparent ops as one batch ($i placeholders refer to earlier spawns)

@@ -445,3 +445,93 @@ end)
 
     let _ = std::fs::remove_dir_all(&project);
 }
+
+#[test]
+fn cli_fuzz_discovers_bug_and_replay_shrink_minimizes_inputs() {
+    let project = make_temp_project(
+        "fuzz-shrink",
+        r#"
+local frame = 0
+engine.on("init", function()
+  engine.world.spawn({ components = { Transform = { translation = { 0, 0, 0 } } } })
+end)
+engine.on("key_down", function(e)
+  if e.key == "Space" then
+    error("deliberate fuzz crash on Space")
+  end
+end)
+engine.on("update", function()
+  frame = frame + 1
+  engine.data.set({ namespace = "game", key = "tick", value = frame })
+end)
+"#,
+    );
+
+    let (code, stdout, stderr) = pure_in(
+        &project,
+        &[
+            "--json",
+            "fuzz",
+            "--seed",
+            "7",
+            "--steps",
+            "80",
+            "--keys",
+            "KeyW,KeyA,KeyS,KeyD,Space",
+            "--no-ui-clicks",
+        ],
+    );
+    assert_eq!(
+        code, 1,
+        "fuzz must fail when Space bug triggers: stdout={stdout} stderr={stderr}"
+    );
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["ok"], json!(false));
+    let incident_path = report["incident_path"].as_str().expect("incident_path");
+    assert!(
+        Path::new(incident_path).is_file(),
+        "missing {incident_path}"
+    );
+
+    let shrunk_out = project.join(".pure/replays/shrunk.purereplay.json");
+    let (scode, sstdout, sstderr) = pure_in(
+        &project,
+        &[
+            "--json",
+            "replay",
+            "shrink",
+            incident_path,
+            "--out",
+            shrunk_out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(scode, 0, "shrink failed: stdout={sstdout} stderr={sstderr}");
+    let sreport: Value = serde_json::from_str(&sstdout).unwrap();
+    assert_eq!(sreport["ok"], json!(true));
+    let orig = sreport["original_inputs"].as_u64().unwrap();
+    let shrunk = sreport["shrunk_inputs"].as_u64().unwrap();
+    assert!(
+        shrunk <= orig && shrunk <= 2,
+        "expected shrink to compress inputs to <=2 (orig={orig}, shrunk={shrunk}): {sreport}"
+    );
+    assert!(shrunk_out.is_file());
+
+    let (rcode, rstdout, _rstderr) = pure_in(
+        &project,
+        &[
+            "--json",
+            "replay",
+            "run",
+            shrunk_out.to_str().unwrap(),
+            "--verify",
+            "false",
+        ],
+    );
+    assert_eq!(rcode, 1, "shrunk replay must still fail: {rstdout}");
+    assert!(
+        rstdout.contains("deliberate fuzz crash on Space"),
+        "{rstdout}"
+    );
+
+    let _ = std::fs::remove_dir_all(&project);
+}

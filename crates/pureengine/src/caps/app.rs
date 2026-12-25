@@ -318,11 +318,85 @@ fn step(ctx: &mut EngineCtx, params: StepParams) -> Result<Value> {
             requested_frames: frames,
             completed_frames: 0,
             inflight_step: 0,
+            until: None,
+            match_mode: crate::verify::MatchMode::Any,
+            until_baseline_errors: 0,
             started: now,
             last_progress: now,
         });
     }
     Ok(json!({ "op_id": op_id, "capability": "app.step", "status": "accepted", "frames": frames }))
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StepUntilParams {
+    /// Maximum frames to advance (must be in `1..=10000`).
+    pub max_frames: u32,
+    /// Optional fixed delta override in seconds.
+    #[serde(default)]
+    pub dt: Option<f64>,
+    /// Conditions evaluated at the end of every Phase 6 settlement.
+    pub until: Vec<crate::verify::StepUntilCondition>,
+    /// `any` (default) stops on the first matching condition; `all` requires all conditions.
+    #[serde(default)]
+    pub match_mode: crate::verify::MatchMode,
+}
+
+fn step_until(ctx: &mut EngineCtx, params: StepUntilParams) -> Result<Value> {
+    if params.until.is_empty() {
+        return Err(EngineError::param_error(
+            "until",
+            "must supply at least one stopping condition",
+            Some(
+                "e.g. [{\"kind\":\"event\",\"name\":\"ui_click\"}] or [{\"kind\":\"error\"}]"
+                    .into(),
+            ),
+        ));
+    }
+    if let Some(pending) = &ctx.session().pending {
+        return Err(EngineError::invalid_state(pending.busy_message()));
+    }
+    let frames = params.max_frames.clamp(1, 10_000);
+    if let Some(dt) = params.dt {
+        let dt = dt.min(10.0);
+        let duration = std::time::Duration::try_from_secs_f64(dt)
+            .ok()
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| {
+                EngineError::param_error("dt", "must be a positive, finite duration", None)
+            })?;
+        if let Some(mut fixed) = ctx
+            .world()
+            .get_resource_mut::<bevy::time::Time<bevy::time::Fixed>>()
+        {
+            fixed.set_timestep(duration);
+        }
+    }
+    let id = ctx.session().current_request.clone();
+    let op_id = ctx.session().next_op_id();
+    let baseline_errors = ctx.session().script_errors().len();
+    {
+        let session = ctx.session();
+        session.paused = true;
+        session.actions.steps += frames;
+        let now = std::time::Instant::now();
+        session.set_pending(Pending::Step {
+            id,
+            op_id: op_id.clone(),
+            requested_frames: frames,
+            completed_frames: 0,
+            inflight_step: 0,
+            until: Some(params.until),
+            match_mode: params.match_mode,
+            until_baseline_errors: baseline_errors,
+            started: now,
+            last_progress: now,
+        });
+    }
+    Ok(
+        json!({ "op_id": op_id, "capability": "app.step_until", "status": "accepted", "max_frames": frames }),
+    )
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -430,6 +504,20 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .async_op(pure_spec::registry::accepted_envelope_schema())
         .example("ten deterministic frames", json!({ "frames": 10 }))
         .handler(step);
+
+    registry
+        .capability::<StepUntilParams, Value>(
+            "app.step_until",
+            "Advance up to `max_frames` until an event, data, entity, error, or invariant condition matches",
+        )
+        .description("Single-Pending deterministic conditional stepping (ADR-0010). Returns `stopped_reason`, `frames_run`, `matched`, and `time.info`.")
+        .permission(permission::ENGINE_CONTROL)
+        .async_op(pure_spec::registry::accepted_envelope_schema())
+        .example(
+            "wait for ui_click or error",
+            json!({ "max_frames": 120, "until": [{ "kind": "event", "name": "ui_click" }, { "kind": "error" }] }),
+        )
+        .handler(step_until);
 
     registry
         .capability::<QuitParams, Value>("app.quit", "Exit the process at the end of this frame")

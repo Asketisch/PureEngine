@@ -817,6 +817,258 @@
       "permission": "engine.control"
     },
     {
+      "name": "app.step_until",
+      "group": "app",
+      "summary": "Advance up to `max_frames` until an event, data, entity, error, or invariant condition matches",
+      "description": "Single-Pending deterministic conditional stepping (ADR-0010). Returns `stopped_reason`, `frames_run`, `matched`, and `time.info`.",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "StepUntilParams",
+        "type": "object",
+        "properties": {
+          "max_frames": {
+            "description": "Maximum frames to advance (must be in `1..=10000`).",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "dt": {
+            "description": "Optional fixed delta override in seconds.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          },
+          "until": {
+            "description": "Conditions evaluated at the end of every Phase 6 settlement.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/StepUntilCondition"
+            }
+          },
+          "match_mode": {
+            "description": "`any` (default) stops on the first matching condition; `all` requires all conditions.",
+            "$ref": "#/$defs/MatchMode",
+            "default": "any"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "max_frames",
+          "until"
+        ],
+        "$defs": {
+          "StepUntilCondition": {
+            "oneOf": [
+              {
+                "description": "Stop when an event with this name is dispatched during the frame (e.g. `ui_click`, `key_down`).",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "event"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ]
+              },
+              {
+                "description": "Stop when a `data.*` key satisfies the comparison.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "data"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "op": {
+                    "$ref": "#/$defs/CompareOp"
+                  },
+                  "value": {
+                    "default": null
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "op"
+                ]
+              },
+              {
+                "description": "Stop when an entity (by `key` or `entity` id) satisfies existence or component field condition.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "entity"
+                  },
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "entity": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "exists": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "component": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "field": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "op": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/CompareOp"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "value": {
+                    "default": null
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "Stop when a new script error is recorded compared to when `app.step_until` began.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "error"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "Stop when any registered `verify.*` invariant rule is violated.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "invariant_violation"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            ]
+          },
+          "CompareOp": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "gt",
+              "gte",
+              "lt",
+              "lte",
+              "exists"
+            ]
+          },
+          "MatchMode": {
+            "type": "string",
+            "enum": [
+              "any",
+              "all"
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "execution": "async",
+      "accepted": {
+        "type": "object",
+        "properties": {
+          "op_id": {
+            "type": "string",
+            "description": "Monotonic operation id (`op-<session_id>-<seq>`)."
+          },
+          "capability": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "running",
+              "succeeded",
+              "failed",
+              "timed_out",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "op_id",
+          "capability",
+          "status"
+        ]
+      },
+      "examples": [
+        {
+          "title": "wait for ui_click or error",
+          "params": {
+            "max_frames": 120,
+            "until": [
+              {
+                "kind": "event",
+                "name": "ui_click"
+              },
+              {
+                "kind": "error"
+              }
+            ]
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable",
+      "permission": "engine.control"
+    },
+    {
       "name": "app.window",
       "group": "app",
       "summary": "Current window title, size and flags",
@@ -7477,6 +7729,568 @@
       "stability": "stable"
     },
     {
+      "name": "verify.add",
+      "group": "verify",
+      "summary": "Register or replace a continuous per-frame invariant guard (ADR-0010)",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AddParams",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "rule": {
+            "$ref": "#/$defs/InvariantKind"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "rule"
+        ],
+        "$defs": {
+          "InvariantKind": {
+            "oneOf": [
+              {
+                "description": "Fail if any entity `Transform` contains NaN or infinite translation/rotation/scale.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "no_nan_transform"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "Fail if any script errors are present.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "no_script_errors"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "Fail if agent entity count exceeds `max`.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "entity_count_max"
+                  },
+                  "max": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "kind",
+                  "max"
+                ]
+              },
+              {
+                "description": "Fail if `render.viewport_summary` reports any non-parent-child UI overlap.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "ui_no_overlap"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "Fail if tracked entity (or all entities with `Transform`) leaves `[min, max]`.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "in_bounds"
+                  },
+                  "min": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "float"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "max": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "float"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "kind",
+                  "min",
+                  "max"
+                ]
+              },
+              {
+                "description": "Fail if a `data.*` key does NOT satisfy the comparison (skipped when key missing unless `op == exists`).",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "data_rule"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "op": {
+                    "$ref": "#/$defs/CompareOp"
+                  },
+                  "value": {
+                    "default": null
+                  },
+                  "require_present": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "op"
+                ]
+              }
+            ]
+          },
+          "CompareOp": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "gt",
+              "gte",
+              "lt",
+              "lte",
+              "exists"
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "guard against NaN transforms",
+          "params": {
+            "id": "no_nan",
+            "rule": {
+              "kind": "no_nan_transform"
+            }
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "verify.check",
+      "group": "verify",
+      "summary": "Evaluate all enabled invariants immediately against the live world",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CheckResult",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "checked": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/InvariantViolationReport"
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "checked",
+          "violations"
+        ],
+        "$defs": {
+          "InvariantViolationReport": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "sim_step": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "frame": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "detail": {
+                "type": "string"
+              },
+              "incident_path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "sim_step",
+              "frame",
+              "detail"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "verify.configure",
+      "group": "verify",
+      "summary": "Configure invariant auto incident dumping and clear recorded violations",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ConfigureParams",
+        "type": "object",
+        "properties": {
+          "auto_dump_incident": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "clear_violations": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "examples": [
+        {
+          "title": "enable auto dump",
+          "params": {
+            "auto_dump_incident": true
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
+      "name": "verify.list",
+      "group": "verify",
+      "summary": "List registered invariants and recent violations",
+      "description": "",
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ListResult",
+        "type": "object",
+        "properties": {
+          "invariants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/InvariantRule"
+            }
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/InvariantViolationReport"
+            }
+          },
+          "auto_dump_incident": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "invariants",
+          "violations",
+          "auto_dump_incident"
+        ],
+        "$defs": {
+          "InvariantRule": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              },
+              "rule": {
+                "$ref": "#/$defs/InvariantKind"
+              }
+            },
+            "required": [
+              "id",
+              "rule"
+            ]
+          },
+          "InvariantKind": {
+            "oneOf": [
+              {
+                "description": "Fail if any entity `Transform` contains NaN or infinite translation/rotation/scale.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "no_nan_transform"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "Fail if any script errors are present.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "no_script_errors"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "Fail if agent entity count exceeds `max`.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "entity_count_max"
+                  },
+                  "max": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "kind",
+                  "max"
+                ]
+              },
+              {
+                "description": "Fail if `render.viewport_summary` reports any non-parent-child UI overlap.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "ui_no_overlap"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "Fail if tracked entity (or all entities with `Transform`) leaves `[min, max]`.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "in_bounds"
+                  },
+                  "min": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "float"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "max": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "float"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "kind",
+                  "min",
+                  "max"
+                ]
+              },
+              {
+                "description": "Fail if a `data.*` key does NOT satisfy the comparison (skipped when key missing unless `op == exists`).",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "data_rule"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "op": {
+                    "$ref": "#/$defs/CompareOp"
+                  },
+                  "value": {
+                    "default": null
+                  },
+                  "require_present": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "op"
+                ]
+              }
+            ]
+          },
+          "CompareOp": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "gt",
+              "gte",
+              "lt",
+              "lte",
+              "exists"
+            ]
+          },
+          "InvariantViolationReport": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "sim_step": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "frame": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "detail": {
+                "type": "string"
+              },
+              "incident_path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "sim_step",
+              "frame",
+              "detail"
+            ]
+          }
+        }
+      },
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "verify.remove",
+      "group": "verify",
+      "summary": "Remove a registered invariant guard by id",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "RemoveParams",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AnyValue"
+      },
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
       "name": "world.batch",
       "group": "world",
       "summary": "Apply spawn/set/remove/despawn/reparent ops as one batch ($i placeholders refer to earlier spawns)",
@@ -8685,6 +9499,7 @@
       "app.set_window",
       "app.stats",
       "app.step",
+      "app.step_until",
       "app.window"
     ],
     "asset": [
@@ -8813,6 +9628,13 @@
       "ui.button",
       "ui.click",
       "ui.label"
+    ],
+    "verify": [
+      "verify.add",
+      "verify.check",
+      "verify.configure",
+      "verify.list",
+      "verify.remove"
     ],
     "world": [
       "world.batch",
