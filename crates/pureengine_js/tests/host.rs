@@ -589,3 +589,65 @@ fn js_on_snapshot_and_restore_round_trips_closure_state() {
     })
     .unwrap();
 }
+
+#[test]
+fn js_extensionless_ts_import_and_nested_same_name_modules() {
+    let root = std::env::temp_dir().join(format!(
+        "pure-js-mod-res-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(root.join("scripts/sub")).unwrap();
+    std::fs::write(
+        root.join("scripts/utils.ts"),
+        "export const rootVal: number = 10;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("scripts/sub/utils.ts"),
+        "export const subVal: number = 32;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("scripts/sub/helper.ts"),
+        "import { subVal } from './utils';\nexport const combined: number = subVal;\n",
+    )
+    .unwrap();
+    let entry = r#"
+        import { rootVal } from "./utils";
+        import { combined } from "./sub/helper";
+        engine.on("init", () => {
+            engine.data.set({ namespace: "game", key: "sum", value: rootVal + combined });
+        });
+    "#;
+    std::fs::write(root.join("scripts/main.ts"), entry).unwrap();
+
+    let mut ctx = TestCtx::new();
+    ctx.with(|ctx, hub| {
+        let manifest = pureengine::project::manifest_template(
+            "js_mod",
+            "scripts/main.ts",
+            pureengine::project::Dimension::D2,
+        );
+        ctx.session().project = Some(pureengine::project::LoadedProject {
+            root: root.clone(),
+            config: pureengine::project::Project::parse(&manifest).unwrap(),
+        });
+        hub.add_host(js_host(&pureengine::project::ScriptsConfig::default()));
+        let _guard = pureengine::bridge::activate(ctx);
+        ctx.in_vm(|ctx, hub| {
+            hub.load(ctx, "scripts/main.ts", entry).expect("load ts");
+            hub.emit(ctx, "init", json!({}));
+        })
+        .unwrap();
+        let sum = ctx
+            .call("data.get", json!({ "namespace": "game", "key": "sum" }))
+            .unwrap();
+        assert_eq!(sum["value"], json!(42), "unexpected sum: {sum}");
+    })
+    .unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

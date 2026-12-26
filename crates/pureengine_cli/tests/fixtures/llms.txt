@@ -38,11 +38,11 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `replay` (8): replay.arm_recorder, replay.dump_incident, replay.load, replay.play, replay.seek, replay.start, replay.status, replay.stop
 - `scene` (4): scene.restore, scene.save, scene.snapshot, scene.spawn
 - `script` (8): script.clear_errors, script.errors, script.eval, script.events, script.list, script.load, script.reload, script.unload
-- `spatial` (6): spatial.find_path_2d, spatial.nearest, spatial.overlap_circle, spatial.overlap_sphere, spatial.raycast_2d, spatial.raycast_3d
+- `spatial` (8): spatial.find_path_2d, spatial.find_path_3d, spatial.nearest, spatial.overlap_circle, spatial.overlap_sphere, spatial.raycast_2d, spatial.raycast_3d, spatial.sample_height
 - `state` (5): state.checkpoint, state.checkpoints, state.diff, state.hash, state.restore
 - `system` (6): system.call, system.capabilities, system.describe, system.guide, system.ping, system.schema
 - `time` (4): time.info, time.set_fixed_delta, time.set_max_delta, time.set_scale
-- `ui` (6): ui.button, ui.click, ui.label, ui.panel, ui.progress_bar, ui.set_text
+- `ui` (7): ui.button, ui.click, ui.label, ui.panel, ui.progress_bar, ui.set_progress, ui.set_text
 - `verify` (5): verify.add, verify.check, verify.configure, verify.list, verify.remove
 - `world` (15): world.batch, world.clear, world.count, world.despawn, world.entities, world.get, world.get_resource, world.look_at, world.observe, world.query, world.remove, world.reparent, world.set, world.set_resource, world.spawn
 
@@ -136,11 +136,13 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `script.reload` — Re-read scripts from disk and reload the changed ones
 - `script.unload` — Unload a script; returns what was removed
 - `spatial.find_path_2d` — Deterministic A* grid pathfinding over a PureTilemap2d entity
+- `spatial.find_path_3d` — Deterministic A* terrain pathfinding over a PureHeightmap3d entity
 - `spatial.nearest` — Find closest entities to a world point sorted by distance
 - `spatial.overlap_circle` — Find PureCollider2d entities overlapping a 2D circle
 - `spatial.overlap_sphere` — Find PureCollider3d entities overlapping a 3D sphere
 - `spatial.raycast_2d` — Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles
-- `spatial.raycast_3d` — Cast a 3D ray against PureCollider3d volumes
+- `spatial.raycast_3d` — Cast a 3D ray against PureCollider3d and PureHeightmap3d volumes
+- `spatial.sample_height` — Bilinearly sample terrain height from a PureHeightmap3d entity
 - `state.checkpoint` — Capture a lossless authoritative checkpoint into memory and optionally persist it
 - `state.checkpoints` — List in-memory checkpoint ring slots and memory quota usage (control bypass)
 - `state.diff` — Compare two checkpoints (or live world vs a checkpoint) at field-path granularity
@@ -161,6 +163,7 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `ui.label` — Create a screen-space text label
 - `ui.panel` — Create a flex layout UI panel container
 - `ui.progress_bar` — Create a UI progress bar with background and inner fill node
+- `ui.set_progress` — Update fill ratio of a UI progress bar or fill node
 - `ui.set_text` — Update text of a UI label or button child text entity
 - `verify.add` — Register or replace a continuous per-frame invariant guard (ADR-0010)
 - `verify.check` — Evaluate all enabled invariants immediately against the live world

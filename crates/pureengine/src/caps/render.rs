@@ -153,15 +153,25 @@ fn set_ambient(ctx: &mut EngineCtx, params: AmbientParams) -> Result<Value> {
     Ok(json!({ "brightness": ambient.brightness as f64 }))
 }
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::{
-    camera::Projection,
-    ecs::{hierarchy::ChildOf, name::Name, system::SystemState, world::World},
+    asset::Assets,
+    camera::{Projection, primitives::MeshAabb},
+    ecs::{
+        hierarchy::{ChildOf, Children},
+        name::Name,
+        system::SystemState,
+        world::World,
+    },
     math::{Mat4, Vec2, Vec3, Vec4},
+    mesh::Mesh,
     prelude::{GlobalTransform, Mesh2d, Mesh3d, Sprite, Transform},
     transform::helper::TransformHelper,
-    ui::{ComputedNode, Node, PositionType, UiGlobalTransform, Val},
+    ui::{
+        AlignItems, ComputedNode, Display, FlexDirection, JustifyContent, Node, PositionType,
+        UiGlobalTransform, Val,
+    },
     ui_widgets::Button,
 };
 
@@ -587,6 +597,195 @@ fn is_ancestor(world: &World, ancestor: Entity, mut candidate: Entity) -> bool {
     false
 }
 
+fn estimate_ui_size(
+    world: &World,
+    e: Entity,
+    node: &Node,
+    basis_w: f32,
+    basis_h: f32,
+) -> (f32, f32) {
+    let mut w = val_px(node.width, basis_w);
+    let mut h = val_px(node.height, basis_h);
+    if w <= 0.0
+        && let Some(t) = world.get::<bevy::prelude::Text>(e)
+    {
+        let fs = world
+            .get::<bevy::text::TextFont>(e)
+            .map(|f| match f.font_size {
+                bevy::text::FontSize::Px(px) => px,
+                _ => 20.0,
+            })
+            .unwrap_or(20.0);
+        w = (t.0.chars().count().max(1) as f32) * fs * 0.55;
+        if h <= 0.0 {
+            h = fs * 1.25;
+        }
+    }
+    (w.max(0.0), h.max(0.0))
+}
+
+fn computed_ui_rect(world: &World, e: Entity) -> Option<[f32; 4]> {
+    let computed = world.get::<ComputedNode>(e)?;
+    let ugt = world.get::<UiGlobalTransform>(e)?;
+    if computed.size.x > 0.0 && computed.size.y > 0.0 {
+        let inv = if computed.inverse_scale_factor > 0.0 {
+            computed.inverse_scale_factor
+        } else {
+            1.0
+        };
+        let size = computed.size * inv;
+        let center = ugt.affine().translation * inv;
+        Some([
+            round2(center.x - size.x * 0.5),
+            round2(center.y - size.y * 0.5),
+            round2(size.x),
+            round2(size.y),
+        ])
+    } else {
+        None
+    }
+}
+
+fn fallback_ui_rect(
+    world: &World,
+    e: Entity,
+    vw: f32,
+    vh: f32,
+    cache: &mut HashMap<Entity, [f32; 4]>,
+    depth: usize,
+) -> [f32; 4] {
+    if let Some(&cached) = cache.get(&e) {
+        return cached;
+    }
+    if depth > 64 {
+        return [0.0, 0.0, 0.0, 0.0];
+    }
+    if let Some(exact) = computed_ui_rect(world, e) {
+        cache.insert(e, exact);
+        return exact;
+    }
+    let Some(node) = world.get::<Node>(e) else {
+        return [0.0, 0.0, 0.0, 0.0];
+    };
+    let parent = world
+        .get::<ChildOf>(e)
+        .map(ChildOf::parent)
+        .filter(|&p| world.get::<Node>(p).is_some());
+
+    let rect = if let Some(p) = parent {
+        let [px, py, pw, ph] = fallback_ui_rect(world, p, vw, vh, cache, depth + 1);
+        let basis_w = if pw > 0.0 { pw } else { vw };
+        let basis_h = if ph > 0.0 { ph } else { vh };
+        let (w, h) = estimate_ui_size(world, e, node, basis_w, basis_h);
+        if node.position_type == PositionType::Absolute {
+            let x = px + val_px(node.left, basis_w);
+            let y = py + val_px(node.top, basis_h);
+            [round2(x), round2(y), round2(w), round2(h)]
+        } else if let Some(pnode) = world.get::<Node>(p) {
+            let pad_l = val_px(pnode.padding.left, basis_w);
+            let pad_t = val_px(pnode.padding.top, basis_h);
+            let pad_r = val_px(pnode.padding.right, basis_w);
+            let pad_b = val_px(pnode.padding.bottom, basis_h);
+            let inner_w = (pw - pad_l - pad_r).max(0.0);
+            let inner_h = (ph - pad_t - pad_b).max(0.0);
+
+            let is_col = matches!(
+                pnode.flex_direction,
+                FlexDirection::Column | FlexDirection::ColumnReverse
+            );
+            let gap = if pnode.display == Display::Flex {
+                if is_col {
+                    val_px(pnode.row_gap, basis_h)
+                } else {
+                    val_px(pnode.column_gap, basis_w)
+                }
+            } else {
+                0.0
+            };
+
+            let mut sibling_offset = 0.0f32;
+            let mut total_main = 0.0f32;
+            let mut flow_count = 0usize;
+            if let Some(children) = world.get::<Children>(p) {
+                let mut seen_self = false;
+                for &child in children.iter() {
+                    let Some(cnode) = world.get::<Node>(child) else {
+                        continue;
+                    };
+                    if cnode.position_type == PositionType::Absolute {
+                        continue;
+                    }
+                    let (cw, ch) = estimate_ui_size(world, child, cnode, basis_w, basis_h);
+                    let main_sz = if is_col { ch } else { cw };
+                    if child == e {
+                        seen_self = true;
+                        sibling_offset = total_main;
+                    }
+                    if flow_count > 0 {
+                        total_main += gap;
+                        if !seen_self {
+                            sibling_offset = total_main;
+                        }
+                    }
+                    total_main += main_sz;
+                    flow_count += 1;
+                }
+            }
+
+            let align_offset = |avail: f32, sz: f32, center: bool, end: bool| {
+                if center && avail > 0.0 {
+                    (avail - sz) * 0.5
+                } else if end && avail > 0.0 {
+                    avail - sz
+                } else {
+                    0.0
+                }
+            };
+            let main_center = matches!(pnode.justify_content, JustifyContent::Center);
+            let main_end = matches!(
+                pnode.justify_content,
+                JustifyContent::FlexEnd | JustifyContent::End
+            );
+            let cross_center = matches!(pnode.align_items, AlignItems::Center);
+            let cross_end = matches!(pnode.align_items, AlignItems::FlexEnd | AlignItems::End);
+
+            let (x, y) = if is_col {
+                let oy = align_offset(inner_h, total_main, main_center, main_end) + sibling_offset;
+                let ox = align_offset(inner_w, w, cross_center, cross_end);
+                (
+                    px + pad_l + ox + val_px(node.left, basis_w),
+                    py + pad_t + oy + val_px(node.top, basis_h),
+                )
+            } else {
+                let ox = align_offset(inner_w, total_main, main_center, main_end) + sibling_offset;
+                let oy = align_offset(inner_h, h, cross_center, cross_end);
+                (
+                    px + pad_l + ox + val_px(node.left, basis_w),
+                    py + pad_t + oy + val_px(node.top, basis_h),
+                )
+            };
+            [round2(x), round2(y), round2(w), round2(h)]
+        } else {
+            [round2(px), round2(py), round2(w), round2(h)]
+        }
+    } else {
+        let x = if node.position_type == PositionType::Absolute {
+            val_px(node.left, vw)
+        } else {
+            0.0
+        };
+        let y = if node.position_type == PositionType::Absolute {
+            val_px(node.top, vh)
+        } else {
+            0.0
+        };
+        let (w, h) = estimate_ui_size(world, e, node, vw, vh);
+        [round2(x), round2(y), round2(w), round2(h)]
+    };
+    cache.insert(e, rect);
+    rect
+}
+
 /// Compute a CPU-only semantic viewport snapshot (works in `no_render`, `headless`, and `windowed`).
 pub(crate) fn collect_viewport_snapshot(
     ctx: &mut EngineCtx,
@@ -619,6 +818,7 @@ pub(crate) fn collect_viewport_snapshot(
     let mut grid_3x3: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut ui = Vec::new();
     let mut ui_entity_ids = Vec::new();
+    let mut ui_rect_cache: HashMap<Entity, [f32; 4]> = HashMap::new();
     let vw = viewport[0] as f32;
     let vh = viewport[1] as f32;
 
@@ -630,59 +830,10 @@ pub(crate) fn collect_viewport_snapshot(
         let name = world.get::<Name>(e).map(|n| n.as_str().to_string());
         let parent = world.get::<ChildOf>(e).map(ChildOf::parent);
 
-        if let Some(node) = world.get::<Node>(e).cloned() {
+        if world.get::<Node>(e).is_some() {
             let text = world.get::<bevy::prelude::Text>(e).map(|t| t.0.clone());
             let is_button = world.get::<Button>(e).is_some();
-            let rect = if let (Some(computed), Some(ugt)) = (
-                world.get::<ComputedNode>(e),
-                world.get::<UiGlobalTransform>(e),
-            ) && computed.size.x > 0.0
-                && computed.size.y > 0.0
-            {
-                let inv = if computed.inverse_scale_factor > 0.0 {
-                    computed.inverse_scale_factor
-                } else {
-                    1.0
-                };
-                let size = computed.size * inv;
-                let center = ugt.affine().translation * inv;
-                [
-                    round2(center.x - size.x * 0.5),
-                    round2(center.y - size.y * 0.5),
-                    round2(size.x),
-                    round2(size.y),
-                ]
-            } else {
-                // Fallback for `no_render` mode or frame-0 before UI layout runs.
-                let x = if node.position_type == PositionType::Absolute {
-                    val_px(node.left, vw)
-                } else {
-                    0.0
-                };
-                let y = if node.position_type == PositionType::Absolute {
-                    val_px(node.top, vh)
-                } else {
-                    0.0
-                };
-                let mut w = val_px(node.width, vw);
-                let mut h = val_px(node.height, vh);
-                if w <= 0.0
-                    && let Some(t) = &text
-                {
-                    let fs = world
-                        .get::<bevy::text::TextFont>(e)
-                        .map(|f| match f.font_size {
-                            bevy::text::FontSize::Px(px) => px,
-                            _ => 20.0,
-                        })
-                        .unwrap_or(20.0);
-                    w = (t.chars().count().max(1) as f32) * fs * 0.55;
-                    if h <= 0.0 {
-                        h = fs * 1.25;
-                    }
-                }
-                [round2(x), round2(y), round2(w.max(0.0)), round2(h.max(0.0))]
-            };
+            let rect = fallback_ui_rect(world, e, vw, vh, &mut ui_rect_cache, 0);
             let offscreen = rect[0] + rect[2] <= 0.0
                 || rect[1] + rect[3] <= 0.0
                 || rect[0] >= vw
@@ -736,8 +887,13 @@ pub(crate) fn collect_viewport_snapshot(
                 Vec3::new(col.offset[0], col.offset[1], 0.0),
                 Vec3::new(col.size[0] * 0.5, col.size[1] * 0.5, 0.0),
             )
-        } else if has_mesh3d {
-            (Vec3::ZERO, Vec3::splat(0.5))
+        } else if let Some(mesh3d) = world.get::<Mesh3d>(e) {
+            world
+                .get_resource::<Assets<Mesh>>()
+                .and_then(|assets| assets.get(&mesh3d.0))
+                .and_then(MeshAabb::get_aabb)
+                .map(|aabb| (Vec3::from(aabb.center), Vec3::from(aabb.half_extents)))
+                .unwrap_or((Vec3::ZERO, Vec3::splat(0.5)))
         } else if has_mesh2d {
             (Vec3::ZERO, Vec3::new(16.0, 16.0, 0.0))
         } else {

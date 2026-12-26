@@ -17,6 +17,7 @@
 
 use std::{
     collections::BTreeMap,
+    path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -152,7 +153,7 @@ impl ScriptHost for LuaHost {
         let origin = Origin::script("lua", id);
         let lua = make_vm(self.timeout_ms, self.memory_mb, origin.clone())?;
         // Install the engine object for this VM.
-        install_engine(&lua, origin.clone(), self.timeout_ms, modules)?;
+        install_engine(&lua, id, origin.clone(), self.timeout_ms, modules)?;
         let chunk = lua.load(source).set_name(id);
         let mut failure: Option<ScriptFailure> = None;
         let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
@@ -225,7 +226,13 @@ impl ScriptHost for LuaHost {
     ) -> Result<JsonValue, EngineError> {
         let origin = Origin::script("lua", name);
         let lua = make_vm(self.timeout_ms, self.memory_mb, origin.clone())?;
-        install_engine(&lua, origin.clone(), self.timeout_ms, &BTreeMap::new())?;
+        install_engine(
+            &lua,
+            name,
+            origin.clone(),
+            self.timeout_ms,
+            &BTreeMap::new(),
+        )?;
         let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
         let result = self.run_guarded(&lua, deadline, || {
             lua.load(code).set_name(name).eval::<LuaValue>()
@@ -461,10 +468,18 @@ fn strip_markers(v: JsonValue) -> JsonValue {
     match v {
         JsonValue::Object(mut m) => {
             if let Some(inner) = m.remove("__pure_array") {
-                return strip_markers(inner);
+                return match strip_markers(inner) {
+                    JsonValue::Object(map) if map.is_empty() => JsonValue::Array(Vec::new()),
+                    other => other,
+                };
             }
             if let Some(inner) = m.remove("__pure_object") {
-                return strip_markers(inner);
+                return match strip_markers(inner) {
+                    JsonValue::Array(arr) if arr.is_empty() => {
+                        JsonValue::Object(serde_json::Map::new())
+                    }
+                    other => other,
+                };
             }
             JsonValue::Object(
                 m.into_iter()
@@ -479,6 +494,7 @@ fn strip_markers(v: JsonValue) -> JsonValue {
 
 fn install_engine(
     lua: &Lua,
+    entry_id: &str,
     origin: Origin,
     _timeout_ms: u64,
     modules: &BTreeMap<String, String>,
@@ -587,14 +603,42 @@ fn install_engine(
     // require(): "pureengine", else a module captured at load time (project-relative only).
     let pure_clone = pure.clone();
     let module_map: BTreeMap<String, String> = modules.clone();
+    let entry_id_owned = entry_id.replace('\\', "/");
     let require_fn = lua
         .create_function(move |lua, name: String| -> mlua::Result<LuaValue> {
             if name == "pureengine" {
                 return Ok(LuaValue::Table(pure_clone.clone()));
             }
-            // Specifiers are stored exactly as written in the source; accept the usual
-            // Lua spellings (bare name, with extension, with a leading `./`).
-            let mut candidates = vec![name.clone(), format!("{name}.lua"), format!("./{name}"), format!("./{name}.lua")];
+            let caller = lua
+                .inspect_stack(1, |debug| {
+                    debug
+                        .source()
+                        .source
+                        .map(|s| s.trim_start_matches('@').replace('\\', "/"))
+                })
+                .flatten()
+                .filter(|s| !s.is_empty() && !s.starts_with('='))
+                .unwrap_or_else(|| entry_id_owned.clone());
+            let mut candidates: Vec<String> = Vec::new();
+            for base_file in [caller.as_str(), entry_id_owned.as_str()] {
+                let base_dir = Path::new(base_file)
+                    .parent()
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                let joined = if base_dir.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{base_dir}/{name}")
+                };
+                if let Some(rel) = pureengine::script::normalize_relative(&joined) {
+                    candidates.push(rel.clone());
+                    candidates.push(format!("{rel}.lua"));
+                }
+            }
+            if let Some(rel) = pureengine::script::normalize_relative(&name) {
+                candidates.push(rel.clone());
+                candidates.push(format!("{rel}.lua"));
+            }
             let suffix = format!("/{name}.lua");
             for spec in module_map.keys() {
                 if spec.ends_with(&suffix) {
@@ -642,9 +686,9 @@ fn install_group_proxies(
                     let params: JsonValue = if matches!(params, LuaValue::Nil) {
                         JsonValue::Null
                     } else {
-                        lua.from_value(params).map_err(|e| {
+                        strip_markers(lua.from_value(params).map_err(|e| {
                             mlua::Error::runtime(format!("params are not JSON: {e}"))
-                        })?
+                        })?)
                     };
                     let result =
                         bridge::call_as(origin_fn.clone(), &full_name, params).map_err(|e| {

@@ -545,3 +545,406 @@ fn gameplay_components_ui_layout_and_input_edges() {
     assert!((tw_t.translation.x - 10.0).abs() < 1e-3);
     assert!(!tw_comp.active);
 }
+
+#[test]
+fn spatial_capsule_raycast_and_overlap_use_full_height() {
+    let mut engine = Engine::build(
+        {
+            let mut c = EngineConfig::no_render();
+            c.rpc = true;
+            c
+        },
+        Hosts::default(),
+    )
+    .expect("engine");
+    engine.start_manual(true);
+    let mut next_id = 1i64;
+    let mut call = |cap: &str, params: Value| -> Value {
+        let id = next_id;
+        next_id += 1;
+        let resp = send_wait(&mut engine, id, cap, params, 16);
+        assert!(resp.get("error").is_none(), "{cap} failed: {resp}");
+        resp["result"].clone()
+    };
+
+    let cap = call(
+        "world.spawn",
+        json!({
+            "name": "hero",
+            "components": {
+                "Transform": { "translation": [0.0, 0.0, -5.0] },
+                "PureCollider3d": { "shape": "capsule", "radius": 0.45, "height": 1.8 }
+            }
+        }),
+    );
+    let cap_id = cap["entity"].as_str().unwrap().to_string();
+
+    // Vertical cylinder spans y in [-0.45, +0.45], caps extend to y in [-0.90, +0.90].
+    let ray_high = call(
+        "spatial.raycast_3d",
+        json!({ "origin": [0.35, 0.70, 0.0], "direction": [0.0, 0.0, -1.0], "max_distance": 20.0 }),
+    );
+    assert_eq!(
+        ray_high["hit"], true,
+        "expected upper capsule hit: {ray_high}"
+    );
+    assert_eq!(ray_high["entity"], cap_id);
+
+    let ray_above = call(
+        "spatial.raycast_3d",
+        json!({ "origin": [0.0, 1.1, 0.0], "direction": [0.0, 0.0, -1.0], "max_distance": 20.0 }),
+    );
+    assert_eq!(
+        ray_above["hit"], false,
+        "ray above capsule cap should miss: {ray_above}"
+    );
+
+    let ov_top = call(
+        "spatial.overlap_sphere",
+        json!({ "center": [0.0, 0.95, -5.0], "radius": 0.15 }),
+    );
+    assert_eq!(
+        ov_top["count"], 1,
+        "sphere near top cap should overlap: {ov_top}"
+    );
+    assert_eq!(ov_top["entities"], json!([cap_id]));
+}
+
+#[test]
+fn viewport_summary_no_render_ui_children_and_mesh3d_aabb() {
+    let mut engine = Engine::build(
+        {
+            let mut c = EngineConfig::no_render();
+            c.rpc = true;
+            c
+        },
+        Hosts::default(),
+    )
+    .expect("engine");
+    engine.start_manual(true);
+    let mut next_id = 1i64;
+    let mut call = |cap: &str, params: Value| -> Value {
+        let id = next_id;
+        next_id += 1;
+        let resp = send_wait(&mut engine, id, cap, params, 16);
+        assert!(resp.get("error").is_none(), "{cap} failed: {resp}");
+        resp["result"].clone()
+    };
+
+    let cam = call(
+        "world.spawn",
+        json!({
+            "components": {
+                "Camera3d": {},
+                "Transform": { "translation": [0.0, 40.0, 60.0], "rotation": [-0.28, 0.0, 0.0, 0.96] }
+            }
+        }),
+    )["entity"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Non-overlapping top HUD label, progress bar with child fill, and two bottom buttons with child texts.
+    call(
+        "ui.label",
+        json!({ "text": "HUD TITLE", "position": [16, 12], "font_size": 16, "camera": cam }),
+    );
+    call(
+        "ui.progress_bar",
+        json!({ "position": [16, 44], "size": [200, 14], "value": 0.5, "camera": cam }),
+    );
+    call(
+        "ui.button",
+        json!({ "text": "Action A", "position": [16, 656], "size": [140, 40], "font_size": 14, "camera": cam }),
+    );
+    call(
+        "ui.button",
+        json!({ "text": "Action B", "position": [172, 656], "size": [140, 40], "font_size": 14, "camera": cam }),
+    );
+
+    // Large 100x100 plane mesh vs unit 1x1 cube baseline.
+    let plane_asset = call(
+        "asset.create_mesh",
+        json!({ "shape": "plane", "size": 100.0 }),
+    )["ref"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let ground = call(
+        "world.spawn",
+        json!({
+            "name": "ground",
+            "components": {
+                "Transform": { "translation": [0.0, 0.0, 0.0] },
+                "Mesh3d": plane_asset
+            }
+        }),
+    )["entity"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let vp = call("render.viewport_summary", json!({ "camera": cam }));
+    let ui_issues = vp["ui_issues"].as_array().unwrap();
+    assert!(
+        ui_issues.is_empty(),
+        "unexpected UI false positives: {ui_issues:?}"
+    );
+
+    let row = vp["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["entity"] == ground)
+        .expect("ground row");
+    assert!(
+        row["coverage"].as_f64().unwrap() > 0.1,
+        "expected large mesh coverage > 0.1, got: {row}"
+    );
+}
+
+#[test]
+fn data_save_load_float_roundtrip_preserves_sha256() {
+    let root = std::env::temp_dir().join(format!(
+        "pure-float-rt-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::write(root.join("scripts/main.lua"), "-- float roundtrip\n").unwrap();
+    let manifest = pureengine::project::manifest_template(
+        "float_rt",
+        "scripts/main.lua",
+        pureengine::project::Dimension::D2,
+    );
+    let mut c = EngineConfig::no_render();
+    c.rpc = true;
+    c.project = Some(pureengine::project::LoadedProject {
+        root: root.clone(),
+        config: pureengine::project::Project::parse(&manifest).unwrap(),
+    });
+    let mut engine = Engine::build(c, Hosts::default()).expect("engine");
+    engine.start_manual(true);
+
+    // Numbers known to differ by 1 ULP under serde_json without `float_roundtrip`.
+    let vals = json!({
+        "a": -349.1666664499999_f64,
+        "b": 0.1_f64 + 0.2_f64,
+        "c": 1.0_f64 / 3.0_f64,
+        "d": 1.0_f64 / 60.0_f64,
+        "e": 123.45678901234567_f64,
+        "f": 0.06666666666666667_f64,
+        "g": 1.1869581732645864e-5_f64,
+        "h": 2.0_f64 / 3.0_f64,
+        "i": 1.0_f64 / 7.0_f64
+    });
+    let set = send_wait(
+        &mut engine,
+        1,
+        "data.set",
+        json!({ "namespace": "game", "key": "floats", "value": vals }),
+        16,
+    );
+    assert!(set.get("error").is_none(), "{set}");
+    let save = send_wait(
+        &mut engine,
+        2,
+        "data.save",
+        json!({ "namespace": "game", "path": "floats.json" }),
+        16,
+    );
+    assert!(save.get("error").is_none(), "{save}");
+    let load = send_wait(
+        &mut engine,
+        3,
+        "data.load",
+        json!({ "path": "floats.json", "merge": false }),
+        16,
+    );
+    assert!(
+        load.get("error").is_none(),
+        "data.load failed integrity: {load}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn heightmap_body3d_path3d_progress_and_input_edges() {
+    let mut engine = Engine::build(
+        {
+            let mut c = EngineConfig::no_render();
+            c.rpc = true;
+            c.fixed_dt = Some(1.0 / 60.0);
+            c
+        },
+        Hosts::default(),
+    )
+    .expect("engine");
+    engine.start_manual(true);
+    let mut next_id = 1i64;
+    let mut call = |engine: &mut Engine, cap: &str, params: Value| -> Value {
+        let id = next_id;
+        next_id += 1;
+        let resp = send_wait(engine, id, cap, params, 16);
+        assert!(resp.get("error").is_none(), "{cap} failed: {resp}");
+        resp["result"].clone()
+    };
+
+    // 1. ui.set_progress updates fill width cleanly.
+    let cam = call(
+        &mut engine,
+        "world.spawn",
+        json!({ "components": { "Camera2d": {} } }),
+    )["entity"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bar = call(
+        &mut engine,
+        "ui.progress_bar",
+        json!({ "position": [10, 10], "size": [200, 16], "value": 0.25, "camera": cam }),
+    );
+    let bar_id = bar["entity"].as_str().unwrap().to_string();
+    let fill_id = bar["fill_entity"].as_str().unwrap().to_string();
+    let upd = call(
+        &mut engine,
+        "ui.set_progress",
+        json!({ "entity": bar_id, "value": 0.75 }),
+    );
+    assert_eq!(upd["fill_entity"], fill_id);
+    assert!((upd["value"].as_f64().unwrap() - 0.75).abs() < 1e-4);
+    let fill_e = pureengine::entity_id::resolve(engine.app.world(), &json!(fill_id)).unwrap();
+    assert_eq!(
+        engine
+            .app
+            .world()
+            .get::<bevy::ui::Node>(fill_e)
+            .unwrap()
+            .width,
+        bevy::ui::Val::Percent(75.0)
+    );
+
+    // 2. PureHeightmap3d (3x3, center ridge at (1,1) = 10.0) + sample_height + raycast + find_path_3d.
+    let hm_id = call(
+        &mut engine,
+        "world.spawn",
+        json!({
+            "name": "terrain",
+            "components": {
+                "PureHeightmap3d": {
+                    "origin": [0.0, 0.0, 0.0],
+                    "cell_size": 4.0,
+                    "height_scale": 1.0,
+                    "heights": [
+                        [0.0, 0.0, 0.0],
+                        [0.0, 10.0, 0.0],
+                        [0.0, 0.0, 0.0]
+                    ]
+                }
+            }
+        }),
+    )["entity"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let h_center = call(
+        &mut engine,
+        "spatial.sample_height",
+        json!({ "x": 0.0, "z": 0.0 }),
+    );
+    assert_eq!(h_center["hit"], true, "{h_center}");
+    assert!((h_center["height"].as_f64().unwrap() - 10.0).abs() < 1e-3);
+
+    let ray_hm = call(
+        &mut engine,
+        "spatial.raycast_3d",
+        json!({ "origin": [0.0, 20.0, 0.0], "direction": [0.0, -1.0, 0.0], "max_distance": 50.0 }),
+    );
+    assert_eq!(ray_hm["hit"], true, "{ray_hm}");
+    assert_eq!(ray_hm["entity"], hm_id);
+    assert!((ray_hm["point"][1].as_f64().unwrap() - 10.0).abs() < 0.5);
+
+    // Steep ridge blocks straight path from (0,1) -> (2,1) when max_slope = 2.0, so A* detours around.
+    let path3 = call(
+        &mut engine,
+        "spatial.find_path_3d",
+        json!({ "heightmap": hm_id, "start": [0, 1], "goal": [2, 1], "max_slope": 2.0, "allow_diagonal": false }),
+    );
+    assert_eq!(path3["found"], true, "{path3}");
+    let cells = path3["cells"].as_array().unwrap();
+    assert!(
+        !cells.iter().any(|c| c == &json!([1, 1])),
+        "should detour ridge: {cells:?}"
+    );
+
+    // 3. PureBody3d falls under gravity and lands cleanly on terrain height 10 + half_extents.y (1.0) = 11.0.
+    let actor_id = call(
+        &mut engine,
+        "world.spawn",
+        json!({
+            "name": "body3",
+            "components": {
+                "Transform": { "translation": [0.0, 13.0, 0.0] },
+                "PureBody3d": { "velocity": [0.0, 0.0, 0.0], "gravity_scale": 1.0, "solid": true, "half_extents": [0.5, 1.0, 0.5] }
+            }
+        }),
+    )["entity"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let step_resp = send_wait(&mut engine, 100, "app.step", json!({ "frames": 60 }), 128);
+    assert!(
+        step_resp.get("error").is_none(),
+        "app.step failed: {step_resp}"
+    );
+    let actor_e = pureengine::entity_id::resolve(engine.app.world(), &json!(actor_id)).unwrap();
+    let actor_t = engine
+        .app
+        .world()
+        .get::<bevy::prelude::Transform>(actor_e)
+        .unwrap();
+    let actor_b = engine
+        .app
+        .world()
+        .get::<pureengine::gameplay::PureBody3d>(actor_e)
+        .unwrap();
+    assert!(actor_b.grounded, "expected body3d grounded");
+    assert!(
+        (actor_t.translation.y - 11.0).abs() < 1e-2,
+        "expected y≈11.0, got {}",
+        actor_t.translation.y
+    );
+
+    // 4. PendingInputEdges promotes deferred script-update edges to the next frame and clears afterward.
+    {
+        let mut edges = engine
+            .app
+            .world_mut()
+            .resource_mut::<pureengine::caps::input::PendingInputEdges>();
+        edges.in_script_update = true;
+        edges.deferred_keys_pressed.push("KeyK".to_string());
+        edges.in_script_update = false;
+    }
+    let _ = send_wait(&mut engine, 101, "app.step", json!({ "frames": 1 }), 16); // advances deferred -> current
+    let st_next = call(&mut engine, "input.state", json!({}));
+    assert!(
+        st_next["just_pressed_keys"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("KeyK")),
+        "{st_next}"
+    );
+    let _ = send_wait(&mut engine, 102, "app.step", json!({ "frames": 1 }), 16); // clears current
+    let st_after = call(&mut engine, "input.state", json!({}));
+    assert!(
+        !st_after["just_pressed_keys"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("KeyK")),
+        "{st_after}"
+    );
+}

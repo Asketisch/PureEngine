@@ -107,11 +107,13 @@
 ---@field unload fun(params?: table): table -- Unload a script; returns what was removed
 ---@class PureEnginespatial
 ---@field find_path_2d fun(params?: table): table -- Deterministic A* grid pathfinding over a PureTilemap2d entity
+---@field find_path_3d fun(params?: table): table -- Deterministic A* terrain pathfinding over a PureHeightmap3d entity
 ---@field nearest fun(params?: table): table -- Find closest entities to a world point sorted by distance
 ---@field overlap_circle fun(params?: table): table -- Find PureCollider2d entities overlapping a 2D circle
 ---@field overlap_sphere fun(params?: table): table -- Find PureCollider3d entities overlapping a 3D sphere
 ---@field raycast_2d fun(params?: table): table -- Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles
----@field raycast_3d fun(params?: table): table -- Cast a 3D ray against PureCollider3d volumes
+---@field raycast_3d fun(params?: table): table -- Cast a 3D ray against PureCollider3d and PureHeightmap3d volumes
+---@field sample_height fun(params?: table): table -- Bilinearly sample terrain height from a PureHeightmap3d entity
 ---@class PureEnginestate
 ---@field checkpoint fun(params?: table): table -- Capture a lossless authoritative checkpoint into memory and optionally persist it
 ---@field checkpoints fun(params?: table): table -- List in-memory checkpoint ring slots and memory quota usage (control bypass)
@@ -136,6 +138,7 @@
 ---@field label fun(params?: table): table -- Create a screen-space text label
 ---@field panel fun(params?: table): table -- Create a flex layout UI panel container
 ---@field progress_bar fun(params?: table): table -- Create a UI progress bar with background and inner fill node
+---@field set_progress fun(params?: table): table -- Update fill ratio of a UI progress bar or fill node
 ---@field set_text fun(params?: table): table -- Update text of a UI label or button child text entity
 ---@class PureEngineverify
 ---@field add fun(params?: table): table -- Register or replace a continuous per-frame invariant guard (ADR-0010)

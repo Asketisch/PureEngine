@@ -360,3 +360,50 @@ end)
     })
     .unwrap();
 }
+
+#[test]
+fn lua_group_proxies_strip_array_and_object_markers() {
+    let script = r#"
+engine.on("init", function()
+  engine.data.set({ namespace = "game", key = "hand", value = engine.array({ "strike", "defend" }) })
+  engine.data.set({ namespace = "game", key = "empty_arr", value = engine.array({}) })
+  engine.data.set({ namespace = "game", key = "meta", value = engine.object({ gold = 99, turn = 1 }) })
+  engine.data.set({ namespace = "game", key = "nested", value = { list = engine.array({ 1, 2 }), obj = engine.object({}) } })
+end)
+"#;
+    let mut ctx = TestCtx::new();
+    ctx.with(|ctx, hub| {
+        hub.add_host(lua_host(&pureengine::project::ScriptsConfig::default()));
+        let _guard = pureengine::bridge::activate(ctx);
+        ctx.with_vm(|ctx, hub| hub.load(ctx, "scripts/main.lua", script))
+            .expect("load lua");
+        ctx.in_vm(|ctx, hub| {
+            hub.emit(ctx, "init", json!({ "late": false }));
+        })
+        .unwrap();
+        let hand = ctx
+            .call("data.get", json!({ "namespace": "game", "key": "hand" }))
+            .unwrap();
+        assert_eq!(hand["value"], json!(["strike", "defend"]), "{hand}");
+        let empty = ctx
+            .call(
+                "data.get",
+                json!({ "namespace": "game", "key": "empty_arr" }),
+            )
+            .unwrap();
+        assert_eq!(empty["value"], json!([]), "{empty}");
+        let meta = ctx
+            .call("data.get", json!({ "namespace": "game", "key": "meta" }))
+            .unwrap();
+        assert_eq!(meta["value"], json!({ "gold": 99, "turn": 1 }), "{meta}");
+        let nested = ctx
+            .call("data.get", json!({ "namespace": "game", "key": "nested" }))
+            .unwrap();
+        assert_eq!(
+            nested["value"],
+            json!({ "list": [1, 2], "obj": {} }),
+            "{nested}"
+        );
+    })
+    .unwrap();
+}

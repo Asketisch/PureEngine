@@ -1218,14 +1218,28 @@ fn build_pixel_art_asset(params: &CreatePixelArtParams) -> Result<(Image, u32, u
     Ok((image, out_w, out_h))
 }
 
-fn create_pixel_art(ctx: &mut EngineCtx, params: CreatePixelArtParams) -> Result<Value> {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CreatedPixelArt {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+}
+
+fn create_pixel_art(ctx: &mut EngineCtx, params: CreatePixelArtParams) -> Result<CreatedPixelArt> {
     let (image, width, height) = build_pixel_art_asset(&params)?;
     let bytes = image_bytes(width, height);
     let recipe = pure_spec::replay::AssetRecipe::PixelArt {
         params: serde_json::to_value(&params).unwrap_or(Value::Null),
     };
     let reference = register_asset(ctx, "texture", image, bytes, Some(recipe))?;
-    Ok(json!({ "ref": reference, "width": width, "height": height, "bytes": bytes }))
+    Ok(CreatedPixelArt {
+        reference,
+        width,
+        height,
+        bytes,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1343,7 +1357,18 @@ fn build_sfx_wav(params: &CreateSfxParams) -> Result<(Vec<u8>, u32, f32)> {
     Ok((wav, sample_rate, dur))
 }
 
-fn create_sfx(ctx: &mut EngineCtx, params: CreateSfxParams) -> Result<Value> {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CreatedSfx {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub sample_rate: u32,
+    pub duration_secs: f32,
+    pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+}
+
+fn create_sfx(ctx: &mut EngineCtx, params: CreateSfxParams) -> Result<CreatedSfx> {
     let (wav, sample_rate, dur) = build_sfx_wav(&params)?;
     let bytes = wav.len() as u64;
     let src = bevy::audio::AudioSource { bytes: wav.into() };
@@ -1351,13 +1376,13 @@ fn create_sfx(ctx: &mut EngineCtx, params: CreateSfxParams) -> Result<Value> {
         params: serde_json::to_value(&params).unwrap_or(Value::Null),
     };
     let reference = register_asset(ctx, "sfx", src, bytes, Some(recipe))?;
-    Ok(json!({
-        "ref": reference,
-        "sample_rate": sample_rate,
-        "duration_secs": dur,
-        "bytes": bytes,
-        "preset": params.preset,
-    }))
+    Ok(CreatedSfx {
+        reference,
+        sample_rate,
+        duration_secs: dur,
+        bytes,
+        preset: params.preset,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1439,7 +1464,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(create_texture);
 
     registry
-        .capability::<CreatePixelArtParams, Value>(
+        .capability::<CreatePixelArtParams, CreatedPixelArt>(
             "asset.create_pixel_art",
             "Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)",
         )
@@ -1454,7 +1479,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(create_pixel_art);
 
     registry
-        .capability::<CreateSfxParams, Value>(
+        .capability::<CreateSfxParams, CreatedSfx>(
             "asset.create_sfx",
             "Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)",
         )

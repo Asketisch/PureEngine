@@ -388,20 +388,27 @@ impl Engine {
             config.title.clone()
         };
 
+        static LOG_PLUGIN_INSTALLED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        let install_log = !bevy::log::tracing::dispatcher::has_been_set()
+            && !LOG_PLUGIN_INSTALLED.swap(true, std::sync::atomic::Ordering::AcqRel);
+
         match config.mode {
             Mode::NoRender => {
-                // MinimalPlugins has no LogPlugin; add it separately (shared buffer layer).
+                // MinimalPlugins has no LogPlugin; add it once per process (shared buffer layer).
                 app.add_plugins(
                     MinimalPlugins
                         .set(ScheduleRunnerPlugin::default())
                         .disable::<ScheduleRunnerPlugin>(),
                 );
-                app.add_plugins((
-                    LogPlugin {
+                if install_log {
+                    app.add_plugins(LogPlugin {
                         level: config.log_level.to_bevy_level(),
                         custom_layer: crate::log_buffer::layer,
                         ..default()
-                    },
+                    });
+                }
+                app.add_plugins((
                     bevy::transform::TransformPlugin,
                     bevy::input::InputPlugin,
                     WindowPlugin {
@@ -415,17 +422,21 @@ impl Engine {
             }
             Mode::Windowed | Mode::Headless => {
                 let mut plugins = DefaultPlugins
-                    .set(LogPlugin {
-                        level: config.log_level.to_bevy_level(),
-                        custom_layer: crate::log_buffer::layer,
-                        ..default()
-                    })
                     .set(AssetPlugin {
                         file_path: config.asset_root().to_string_lossy().into_owned(),
                         watch_for_changes_override: config.simulator.then_some(true),
                         ..default()
                     })
                     .set(ImagePlugin::default_nearest());
+                if install_log {
+                    plugins = plugins.set(LogPlugin {
+                        level: config.log_level.to_bevy_level(),
+                        custom_layer: crate::log_buffer::layer,
+                        ..default()
+                    });
+                } else {
+                    plugins = plugins.disable::<LogPlugin>();
+                }
                 plugins = match config.mode {
                     Mode::Windowed => plugins.set(WindowPlugin {
                         primary_window: Some(Window {
@@ -539,6 +550,7 @@ impl Engine {
             crate::simulator::spawn_overlay(app.world_mut());
         }
         register_defaults(&mut app);
+        app.init_resource::<crate::caps::input::PendingInputEdges>();
 
         // Seven-stage controlled frame pipeline (ADR-0005):
         //   Phase 1 (`First`): engine_stage (bypass + RPC + run_control + init + SubscribedEvents)
@@ -979,7 +991,20 @@ fn script_update(world: &mut World) {
         rpc::mark_step_inflight(ctx);
         crate::gameplay::tick_gameplay(ctx, dt as f32);
         let payload = update_payload(dt, elapsed, ctx.frame());
+        if let Some(mut edges) = ctx
+            .world()
+            .get_resource_mut::<crate::caps::input::PendingInputEdges>()
+        {
+            edges.in_script_update = true;
+        }
         let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, crate::script::EVENT_UPDATE, payload));
+        if let Some(mut edges) = ctx
+            .world()
+            .get_resource_mut::<crate::caps::input::PendingInputEdges>()
+        {
+            edges.in_script_update = false;
+            edges.advance_frame();
+        }
     });
 }
 
@@ -1187,7 +1212,9 @@ fn register_world_components(app: &mut App) {
         crate::caps::collision::PureCollider2d,
         crate::gameplay::PureCollider3d,
         crate::gameplay::PureTilemap2d,
+        crate::gameplay::PureHeightmap3d,
         crate::gameplay::PureBody2d,
+        crate::gameplay::PureBody3d,
         crate::gameplay::PureTween,
         crate::gameplay::PureTimer,
         crate::gameplay::PureSpriteAnim,
@@ -1249,7 +1276,9 @@ pub fn register_types(app: &mut App) {
         crate::caps::collision::PureCollider2d,
         crate::gameplay::PureCollider3d,
         crate::gameplay::PureTilemap2d,
+        crate::gameplay::PureHeightmap3d,
         crate::gameplay::PureBody2d,
+        crate::gameplay::PureBody3d,
         crate::gameplay::PureTween,
         crate::gameplay::PureTimer,
         crate::gameplay::PureSpriteAnim,
@@ -1304,5 +1333,7 @@ pub(crate) fn register_defaults(app: &mut App) {
         Handle<ColorMaterial>,
         Handle<bevy::audio::AudioSource>,
         PureEntityKey,
+        Vec<f32>,
+        Vec<Vec<f32>>,
     );
 }
