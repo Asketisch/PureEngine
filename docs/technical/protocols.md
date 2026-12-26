@@ -117,6 +117,8 @@ client                    engine(frame)
 | `mouse_move` | `{"x","y","dx","dy"}`，delta 缺失时为 0 |
 | `mouse_down/up` | `{"button": <反射 JSON>}` |
 | `wheel` | `{"x","y","unit"}` |
+| `audio_started` / `audio_finished` | `{"entity","path","name"?}`（`no_render` 虚拟音频与常规模式一致，见 [ADR-0013](../adr/0013-visionless-playwright-headless-testing.md)） |
+| 自定义玩法事件（`event.emit`） | 任意合法 JSON 载荷，同时写入 256 条 `EventHistory`（`event.recent` 可查，并可触发 `app.step_until`） |
 | 原始消息名 | 按 `SubscribedEvents` 按需通过 `codec.to_json` 转换（如 `KeyboardInput` 全字段；录制/黑匣子激活期强制捕获四类输入消息） |
 
 ## 6. 错误线格式
@@ -150,13 +152,14 @@ client                    engine(frame)
 | `language/event/fatal/line/column/source_line` | `SCRIPT_ERROR` |
 | `os_error` | `IO` 错误 |
 | `limit/used/requested/resource` | `QUOTA_EXCEEDED` |
-| `reason` | 细分原因（`unnameable_handle`、`checkpoint_version`、`parent_cycle` 等） |
+| `reason` / `occluded_by` | 细分原因（`unnameable_handle`、`checkpoint_version`、`parent_cycle`、`hidden`/`offscreen`/`disabled`/`occluded` 等） |
 
-## 7. 检查点与回放包线格式（ADR-0009）
+## 7. 检查点、回放包与 Failure Trace Dossier 线格式（ADR-0009 / ADR-0013）
 
 完整结构定义在 `crates/pure_spec/src/replay.rs`，规范见 [data-and-replay.md](../data-and-replay.md) §3：
 
-- `CheckpointV1`（`pureengine.checkpoint` v1）：无损反射实体与组件、运行时资产配方与计数器、时钟、按键保持态、`GameDataStore`、确定性 RNG 流、脚本快照态、实验赋值与 8 分域+组合 SHA-256（实体 ID 规范化后抗世代变化）；
+- `CheckpointV1`（`pureengine.checkpoint` v1）：无损反射实体与组件（含 `PureSemantic`）、运行时资产配方与计数器、时钟、按键保持态、`GameDataStore`、确定性 RNG 流、脚本快照态、实验赋值与 8 分域+组合 SHA-256（实体 ID 与匿名实体均按规范序哈希，抗世代与分配序变化，`E-09`/`E-10`/`E-11` 已修复）；
 - `JournalFrame`（`journal.jsonl`）：`{ frame, sim_step, dt_nanos, elapsed_nanos, paused, stepping, external_ops, window_inputs, state_hash? }`，支持截断末行容错；
 - `ReplayBundleV1`（`pureengine.replay_bundle` v1，`*.purereplay.json`）：内联 `manifest`/`blobs`/`journal`/`diagnostics` 与顶层 `integrity_sha256`；
-- Phase 1 只读控制旁路扩展：`state.hash`、`state.checkpoints`、`replay.status` 均在 `Pending` 期间即时响应。
+- `pureengine.trace.v1`（`.pure/traces/<slug>.trace.json`）：`pure test` Playwright Spec 用例失败时自动落盘的结构化 Failure Trace Dossier，含失败断言、最近 30 步动作时间线与 `delta_summary`、`semantic_yaml`、`visual_lint`、`text_view`、`recent_events`、`audio_history`、`script_errors` 及可选 `replay_path` / `shrink_command`；
+- Phase 1 只读控制旁路扩展：`ping`、`system.ping`、`app.info`、`app.stats`、`log.tail`、`log.errors`、`operation.status`、`operation.cancel`、`state.hash`、`state.checkpoints`、`replay.status`、`render.viewport_summary`、`render.project`、`render.unproject`、`render.semantic_snapshot`、`render.text_view`、`render.semantic_diff`、`interact.locate`、`interact.hit_test`、`event.recent`、`audio.history`、`verify.list`、`verify.check` 均在 `Pending` 期间即时响应。

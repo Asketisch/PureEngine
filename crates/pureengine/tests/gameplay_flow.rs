@@ -120,9 +120,10 @@ fn procedural_pixel_art_sfx_meshes_and_checkpoint_restore() {
         assert_eq!(&src.bytes[8..12], b"WAVE");
     }
 
-    // In no_render mode, centralized `requires("audio")` gate rejects audio.play with UNSUPPORTED.
+    // In no_render mode, virtual audio plays deterministically via VirtualAudioState (ADR-0013).
     let play_nr = send_wait(&mut engine, 5, "audio.play", json!({ "path": sfx_ref }), 20);
-    assert_eq!(play_nr["error"]["data"]["code"], "UNSUPPORTED");
+    assert_eq!(play_nr["result"]["playing"], true, "{play_nr}");
+    assert_eq!(play_nr["result"]["virtual"], true, "{play_nr}");
     let _ = pix_ref;
 
     // Unknown SFX preset returns INVALID_PARAMS

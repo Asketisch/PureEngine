@@ -31,9 +31,10 @@ mod exp_flow;
 mod fuzz_cmd;
 mod replay_cmd;
 mod sim_runner;
+mod spec_runner;
 mod types_gen;
 
-use types_gen::{describe_components, gen_dts, gen_llms, gen_lua_annotations};
+use types_gen::{describe_components, gen_dts, gen_llms, gen_lua_annotations, gen_pure_test_dts};
 
 #[derive(Parser)]
 #[command(
@@ -137,6 +138,9 @@ struct RunArgs {
     windowed: bool,
     #[arg(long)]
     no_render: bool,
+    /// Force wgpu software fallback renderer (Lavapipe / WARP) in headless GPU mode.
+    #[arg(long)]
+    software: bool,
     #[arg(long)]
     frames: Option<u64>,
     #[arg(long)]
@@ -174,6 +178,18 @@ struct CallArgs {
 struct TestArgs {
     #[arg(long)]
     frames: Option<u64>,
+    /// Run specs/tests in GPU headless mode instead of zero-GPU `no_render`.
+    #[arg(long)]
+    headless: bool,
+    /// Force wgpu software fallback renderer (Lavapipe / WARP) when running with `--headless`.
+    #[arg(long)]
+    software: bool,
+    /// Filter Playwright-style `*.spec.{ts,js}` test cases by case/suite name substring.
+    #[arg(long)]
+    filter: Option<String>,
+    /// Output reporter format: `text` (default), `json`, or `junit` (XML).
+    #[arg(long, value_parser = ["text", "json", "junit"])]
+    reporter: Option<String>,
     /// Arm in-memory flight recorder during test execution and export `.pure/replays/failures/<case>.purereplay.json` on failure.
     #[arg(long)]
     record_on_fail: bool,
@@ -643,6 +659,7 @@ fn cmd_run(project_arg: Option<&Path>, args: RunArgs, json_mode: bool) -> i32 {
         Mode::Headless
     };
     let mut cfg = base_config(project.as_ref(), mode);
+    cfg.software_render = args.software;
     cfg.frames = args.frames.or(if args.rpc || args.windowed {
         None
     } else {
@@ -1137,18 +1154,44 @@ fn cmd_test(project_arg: Option<&Path>, args: TestArgs, json_mode: bool) -> i32 
             return 1;
         }
     };
-    let cases: Vec<Option<String>> = if files.is_empty() {
-        vec![None]
+    let test_mode = if args.headless {
+        Mode::Headless
     } else {
-        files.into_iter().map(Some).collect()
+        Mode::NoRender
     };
+    let (spec_files, legacy_files): (Vec<String>, Vec<String>) = files
+        .into_iter()
+        .partition(|f| spec_runner::is_spec_file(f));
+
+    let mut spec_results = Vec::new();
     let mut results = Vec::new();
     let mut all_output = Vec::new();
     let mut errors = 0usize;
     let mut ok = true;
 
+    for spec_path in &spec_files {
+        let res = spec_runner::run_spec_file_for_project(
+            &project,
+            spec_path,
+            test_mode,
+            args.software,
+            args.filter.as_deref(),
+            initial_checkpoint.as_ref(),
+            args.record_on_fail,
+        );
+        ok &= res.ok;
+        errors += res.failed + usize::from(res.load_error.is_some());
+        spec_results.push(res);
+    }
+
+    let cases: Vec<Option<String>> = if legacy_files.is_empty() && spec_files.is_empty() {
+        vec![None]
+    } else {
+        legacy_files.into_iter().map(Some).collect()
+    };
+
     for case in cases {
-        if !args.record_on_fail && initial_checkpoint.is_none() {
+        if !args.record_on_fail && initial_checkpoint.is_none() && !args.software {
             let request = |id, method: &str, params| Request {
                 jsonrpc: "2.0".into(),
                 id: Some(RequestId::Number(id)),
@@ -1162,7 +1205,7 @@ fn cmd_test(project_arg: Option<&Path>, args: TestArgs, json_mode: bool) -> i32 
             reqs.push(request(3, "app.step", json!({"frames": frames})));
             reqs.push(request(4, "script.errors", json!({})));
             reqs.push(request(5, "app.quit", json!({})));
-            let res = run_one_shot(Some(&project), reqs, Mode::NoRender, Some(frames + 10));
+            let res = run_one_shot(Some(&project), reqs, test_mode, Some(frames + 10));
             let responses: Vec<Value> = res
                 .output
                 .iter()
@@ -1204,9 +1247,10 @@ fn cmd_test(project_arg: Option<&Path>, args: TestArgs, json_mode: bool) -> i32 
             continue;
         }
 
-        // Interactive manual-tick execution for `--record-on-fail` and/or `--from-checkpoint`.
-        let mut cfg = base_config(Some(&project), Mode::NoRender);
+        // Interactive manual-tick execution for `--record-on-fail`, `--from-checkpoint`, or `--software`.
+        let mut cfg = base_config(Some(&project), test_mode);
         cfg.rpc = true;
+        cfg.software_render = args.software;
         let hosts = hosts_for(Some(&project));
         let mut engine = match Engine::build(cfg, hosts) {
             Ok(e) => e,
@@ -1401,15 +1445,56 @@ fn cmd_test(project_arg: Option<&Path>, args: TestArgs, json_mode: bool) -> i32 
         all_output.extend(case_output);
     }
 
-    if json_mode {
-        println!(
+    let reporter = args
+        .reporter
+        .as_deref()
+        .unwrap_or(if json_mode { "json" } else { "text" });
+    if reporter == "junit" {
+        print!(
             "{}",
-            serde_json::to_string_pretty(
-                &json!({"ok": ok, "script_errors": errors, "output": all_output, "cases": results})
-            )
-            .unwrap()
+            spec_runner::render_junit_xml(&project.config.project.name, &spec_results, &results)
         );
+    } else if reporter == "json" || json_mode {
+        let mut payload = json!({
+            "ok": ok,
+            "script_errors": errors,
+            "output": all_output,
+            "cases": results,
+        });
+        if !spec_results.is_empty() {
+            payload["specs"] = serde_json::to_value(&spec_results).unwrap_or(Value::Null);
+        }
+        println!("{}", serde_json::to_string_pretty(&payload).unwrap());
     } else {
+        for spec in &spec_results {
+            if let Some(err) = &spec.load_error {
+                eprintln!("FAIL {} (load error): {err}", spec.file);
+                continue;
+            }
+            eprintln!(
+                "{} {} ({} passed, {} failed, {} skipped, {}ms)",
+                if spec.ok { "PASS" } else { "FAIL" },
+                spec.file,
+                spec.passed,
+                spec.failed,
+                spec.skipped,
+                spec.duration_ms,
+            );
+            for c in &spec.cases {
+                let tag = match c.status.as_str() {
+                    "passed" => "  ok  ",
+                    "skipped" => "  skip",
+                    _ => "  FAIL",
+                };
+                eprintln!("{tag} {} ({}ms)", c.full_name, c.duration_ms);
+                if let Some(err) = &c.error {
+                    eprintln!("       {err}");
+                }
+                if let Some(tp) = &c.trace_path {
+                    eprintln!("       trace: {tp}");
+                }
+            }
+        }
         for line in &all_output {
             eprintln!("{line}");
         }
@@ -1444,6 +1529,7 @@ fn cmd_types(project_arg: Option<&Path>, out: Option<PathBuf>, json_mode: bool) 
             "pureengine.d.ts",
             gen_dts(&registry, &component_docs, &nested_docs),
         ),
+        ("pure-test.d.ts", gen_pure_test_dts()),
         ("pureengine.lua", gen_lua_annotations(&registry)),
         ("llms.txt", gen_llms(&registry)),
     ];
@@ -1647,6 +1733,56 @@ mod mcp {
                     "max_changes": { "type": "integer" }
                 },
                 "required": ["path_a", "path_b"]
+            }
+        }));
+        // Vision-less Playwright-grade blind perception/action/assertion shortcuts (ADR-0013).
+        tools.push(json!({
+            "name": "snapshot",
+            "description": "Zero-GPU semantic ARIA tree + CPU Visual Lint (YAML or JSON) and optional ASCII text_view for vision-less models (ADR-0013)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "format": { "type": "string", "enum": ["yaml", "json", "both"], "description": "Default: yaml (lowest token cost)" },
+                    "include_text_view": { "type": "boolean", "description": "Also include a symbolic ASCII canvas (`render.text_view`)" },
+                    "text_mode": { "type": "string", "enum": ["viewport", "top_down", "side_xy"] },
+                    "include_hidden": { "type": "boolean" },
+                    "include_lint": { "type": "boolean" },
+                    "save_baseline": { "type": "string" }
+                }
+            }
+        }));
+        tools.push(json!({
+            "name": "act",
+            "description": "Perform a semantic action (click/hover/drag/tap/type_text/sequence), advance frames, and return structured Action Delta (`render.semantic_diff`) (ADR-0013)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["click", "hover", "drag", "tap", "type_text", "sequence"] },
+                    "params": { "type": "object", "description": "Parameters forwarded to `interact.<action>` or `input.<action>`" },
+                    "step_frames": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "Frames to step after acting (default 1)" },
+                    "step_until": { "type": "array", "items": { "type": "object" }, "description": "Optional `app.step_until` conditions instead of fixed `step_frames`" },
+                    "max_frames": { "type": "integer", "minimum": 1, "maximum": 10000 }
+                },
+                "required": ["action"]
+            }
+        }));
+        tools.push(json!({
+            "name": "assert",
+            "description": "Auto-waiting zero-GPU assertion (visible/hidden/actionable/text/no_issues/event/sound/data) backed by the capability registry (ADR-0013)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["visible", "hidden", "actionable", "text", "no_issues", "event", "sound", "data"] },
+                    "locator": { "type": "object" },
+                    "text": { "type": "string" },
+                    "event": { "type": "string" },
+                    "sound": { "type": "string" },
+                    "key": { "type": "string" },
+                    "expected": {},
+                    "within_frames": { "type": "integer", "minimum": 0, "maximum": 600 },
+                    "strict": { "type": "boolean" }
+                },
+                "required": ["kind"]
             }
         }));
         let mut stdout = std::io::stdout();
@@ -2224,6 +2360,309 @@ mod mcp {
             }
             "replay_inspect" | "replay_diff" => {
                 return crate::replay_cmd::handle_mcp_tool(name, &arguments, project_arg);
+            }
+            "snapshot" => {
+                let format = arguments
+                    .get("format")
+                    .and_then(Value::as_str)
+                    .unwrap_or("yaml");
+                let include_text_view = arguments
+                    .get("include_text_view")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let text_mode = arguments
+                    .get("text_mode")
+                    .and_then(Value::as_str)
+                    .unwrap_or("viewport");
+                let mut snap_params = json!({
+                    "format": format,
+                    "include_hidden": arguments.get("include_hidden").and_then(Value::as_bool).unwrap_or(false),
+                    "include_lint": arguments.get("include_lint").and_then(Value::as_bool).unwrap_or(true),
+                });
+                if let Some(slot) = arguments.get("save_baseline").and_then(Value::as_str) {
+                    snap_params["save_baseline"] = json!(slot);
+                }
+                let snap_res = exec_capability(
+                    "render.semantic_snapshot",
+                    snap_params,
+                    project_arg,
+                    Mode::NoRender,
+                    session.as_mut(),
+                );
+                if let Some(err) = snap_res.error {
+                    return json!({"content": [{"type": "text", "text": serde_json::to_string(&err).unwrap_or_default()}], "isError": true});
+                }
+                let mut out = snap_res.value.unwrap_or_else(|| json!({}));
+                if include_text_view {
+                    let tv_res = exec_capability(
+                        "render.text_view",
+                        json!({ "mode": text_mode }),
+                        project_arg,
+                        Mode::NoRender,
+                        session.as_mut(),
+                    );
+                    if let Some(tv) = tv_res.value {
+                        out["text_view"] = tv;
+                    }
+                }
+                return json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&out).unwrap_or_default()}]});
+            }
+            "act" => {
+                let Some(target) = session.as_mut() else {
+                    return json!({"content": [{"type": "text", "text": "`act` requires a persistent or attached MCP session (omit `--oneshot`)"}], "isError": true});
+                };
+                let action = arguments
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let cap = match action {
+                    "click" => "interact.click",
+                    "hover" => "interact.hover",
+                    "drag" => "interact.drag",
+                    "tap" => "input.tap",
+                    "type_text" => "input.type_text",
+                    "sequence" => "input.sequence",
+                    other => {
+                        return json!({"content": [{"type": "text", "text": format!("unknown act action `{other}`")}], "isError": true});
+                    }
+                };
+                let _ = exec_on_target(
+                    target,
+                    "render.semantic_snapshot",
+                    json!({ "format": "json", "include_lint": false }),
+                );
+                let act_params = arguments
+                    .get("params")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let act_res = exec_on_target(target, cap, act_params);
+                if let Some(err) = act_res.error {
+                    return json!({"content": [{"type": "text", "text": serde_json::to_string(&err).unwrap_or_default()}], "isError": true});
+                }
+                let step_val = if let Some(until) = arguments.get("step_until") {
+                    let max_frames = arguments
+                        .get("max_frames")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(120);
+                    let st = exec_on_target(
+                        target,
+                        "app.step_until",
+                        json!({ "max_frames": max_frames, "until": until }),
+                    );
+                    if let Some(err) = st.error {
+                        return json!({"content": [{"type": "text", "text": serde_json::to_string(&err).unwrap_or_default()}], "isError": true});
+                    }
+                    st.value
+                } else {
+                    let frames = arguments
+                        .get("step_frames")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(1);
+                    if frames > 0 {
+                        let st = exec_on_target(target, "app.step", json!({ "frames": frames }));
+                        if let Some(err) = st.error {
+                            return json!({"content": [{"type": "text", "text": serde_json::to_string(&err).unwrap_or_default()}], "isError": true});
+                        }
+                        st.value
+                    } else {
+                        None
+                    }
+                };
+                let delta = exec_on_target(target, "render.semantic_diff", json!({})).value;
+                let payload = json!({
+                    "action": action,
+                    "capability": cap,
+                    "result": act_res.value,
+                    "step": step_val,
+                    "delta": delta,
+                });
+                return json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&payload).unwrap_or_default()}]});
+            }
+            "assert" => {
+                let kind = arguments.get("kind").and_then(Value::as_str).unwrap_or("");
+                let within_frames = arguments
+                    .get("within_frames")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(30)
+                    .min(600);
+                let mut waited = 0u64;
+                let mut passed = false;
+                let mut last_detail = Value::Null;
+
+                for step_idx in 0..=within_frames {
+                    if step_idx > 0 {
+                        if let Some(target) = session.as_mut() {
+                            let _ = exec_on_target(target, "app.step", json!({ "frames": 1 }));
+                            waited = step_idx;
+                        } else {
+                            break;
+                        }
+                    }
+                    match kind {
+                        "visible" | "hidden" | "actionable" | "text" => {
+                            let loc = arguments
+                                .get("locator")
+                                .cloned()
+                                .unwrap_or_else(|| json!({}));
+                            let res = exec_capability(
+                                "interact.locate",
+                                loc,
+                                project_arg,
+                                Mode::NoRender,
+                                session.as_mut(),
+                            );
+                            let matches = res
+                                .value
+                                .as_ref()
+                                .and_then(|v| v.get("matches"))
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            passed = match kind {
+                                "visible" => matches
+                                    .iter()
+                                    .any(|m| m.get("visible") == Some(&Value::Bool(true))),
+                                "hidden" => {
+                                    matches.is_empty()
+                                        || matches
+                                            .iter()
+                                            .all(|m| m.get("visible") != Some(&Value::Bool(true)))
+                                }
+                                "actionable" => {
+                                    matches.len() == 1
+                                        && matches[0].get("actionable") == Some(&Value::Bool(true))
+                                }
+                                "text" => {
+                                    let want =
+                                        arguments.get("text").and_then(Value::as_str).unwrap_or("");
+                                    matches.iter().any(|m| {
+                                        m.get("text").and_then(Value::as_str) == Some(want)
+                                            || m.get("label").and_then(Value::as_str) == Some(want)
+                                    })
+                                }
+                                _ => false,
+                            };
+                            last_detail =
+                                res.value.unwrap_or_else(|| json!({ "error": res.error }));
+                        }
+                        "no_issues" => {
+                            let strict = arguments
+                                .get("strict")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            let res = exec_capability(
+                                "render.semantic_snapshot",
+                                json!({ "format": "json", "include_lint": true }),
+                                project_arg,
+                                Mode::NoRender,
+                                session.as_mut(),
+                            );
+                            let issues: Vec<Value> = res
+                                .value
+                                .as_ref()
+                                .and_then(|v| v.get("snapshot"))
+                                .and_then(|s| s.get("visual_lint"))
+                                .and_then(Value::as_array)
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter(|i| {
+                                            strict
+                                                || i.get("severity").and_then(Value::as_str)
+                                                    == Some("error")
+                                        })
+                                        .cloned()
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            passed = issues.is_empty();
+                            last_detail = json!({ "issues": issues });
+                        }
+                        "event" => {
+                            let ev_name =
+                                arguments.get("event").and_then(Value::as_str).unwrap_or("");
+                            let res = exec_capability(
+                                "event.recent",
+                                json!({ "name": ev_name, "limit": 50 }),
+                                project_arg,
+                                Mode::NoRender,
+                                session.as_mut(),
+                            );
+                            let evs = res
+                                .value
+                                .as_ref()
+                                .and_then(|v| v.get("events"))
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            passed = !evs.is_empty();
+                            last_detail = json!({ "events": evs });
+                        }
+                        "sound" => {
+                            let needle = arguments
+                                .get("sound")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let res = exec_capability(
+                                "audio.history",
+                                json!({ "limit": 50 }),
+                                project_arg,
+                                Mode::NoRender,
+                                session.as_mut(),
+                            );
+                            let evs = res
+                                .value
+                                .as_ref()
+                                .and_then(|v| v.get("events"))
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            passed = evs.iter().any(|e| {
+                                e.get("path")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|p| p.to_ascii_lowercase().contains(&needle))
+                            });
+                            last_detail = json!({ "audio_events": evs });
+                        }
+                        "data" => {
+                            let key = arguments.get("key").and_then(Value::as_str).unwrap_or("");
+                            let expected =
+                                arguments.get("expected").cloned().unwrap_or(Value::Null);
+                            let res = exec_capability(
+                                "data.get",
+                                json!({ "key": key }),
+                                project_arg,
+                                Mode::NoRender,
+                                session.as_mut(),
+                            );
+                            let actual = res
+                                .value
+                                .as_ref()
+                                .and_then(|v| v.get("value"))
+                                .cloned()
+                                .unwrap_or(Value::Null);
+                            passed = actual == expected;
+                            last_detail =
+                                json!({ "key": key, "expected": expected, "actual": actual });
+                        }
+                        other => {
+                            return json!({"content": [{"type": "text", "text": format!("unknown assert kind `{other}`")}], "isError": true});
+                        }
+                    }
+                    if passed {
+                        break;
+                    }
+                }
+                let payload = json!({
+                    "passed": passed,
+                    "kind": kind,
+                    "waited_frames": waited,
+                    "detail": last_detail,
+                });
+                return json!({
+                    "content": [{"type": "text", "text": serde_json::to_string_pretty(&payload).unwrap_or_default()}],
+                    "isError": !passed,
+                });
             }
             _ => {}
         }

@@ -245,7 +245,7 @@ pub fn collect_modules(root: &Path, entry_id: &str, source: &str) -> BTreeMap<St
                     continue;
                 };
                 if let Ok(text) = std::fs::read_to_string(&path) {
-                    out.entry(spec.clone()).or_insert_with(|| text.clone());
+                    out.entry(candidate.clone()).or_insert_with(|| text.clone());
                     if visited.insert(candidate.clone()) {
                         queue.push_back((candidate, text));
                     }
@@ -817,15 +817,18 @@ local bad = require("../../outside")
 "#;
         let modules = collect_modules(&root, "scripts/main.lua", source);
         assert_eq!(
-            modules.get("lib").map(String::as_str),
+            modules.get("scripts/lib.lua").map(String::as_str),
             Some("return { answer = 42 }")
         );
         assert_eq!(
-            modules.get("./util.js").map(String::as_str),
+            modules.get("scripts/util.js").map(String::as_str),
             Some("export const n = 1;")
         );
         // Escaping the project root is never read.
-        assert!(!modules.contains_key("../../outside"), "{modules:?}");
+        assert!(
+            !modules.keys().any(|k| k.contains("outside")),
+            "{modules:?}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -848,10 +851,55 @@ local c = require("./c")"#,
         std::fs::write(root.join("scripts/sub/c.lua"), "return 99").unwrap();
         let entry = r#"local a = require("./a.lua")"#;
         let modules = collect_modules(&root, "scripts/main.lua", entry);
-        assert!(modules.contains_key("./a.lua"), "{modules:?}");
-        assert!(modules.contains_key("./sub/b.lua"), "{modules:?}");
-        assert!(modules.contains_key("./c"), "{modules:?}");
-        assert_eq!(modules.get("./c").map(String::as_str), Some("return 99"));
+        assert!(modules.contains_key("scripts/a.lua"), "{modules:?}");
+        assert!(modules.contains_key("scripts/sub/b.lua"), "{modules:?}");
+        assert!(modules.contains_key("scripts/sub/c.lua"), "{modules:?}");
+        assert_eq!(
+            modules.get("scripts/sub/c.lua").map(String::as_str),
+            Some("return 99")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collect_modules_distinguishes_same_basename_across_subdirectories_e01_e02() {
+        let root = std::env::temp_dir().join(format!("pure-modules-sub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("scripts/a")).unwrap();
+        std::fs::create_dir_all(root.join("scripts/b")).unwrap();
+        std::fs::write(
+            root.join("scripts/a/mod.ts"),
+            r#"import { v } from "./utils"; export const a = v;"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("scripts/a/utils.ts"),
+            "export const v: number = 1;",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("scripts/b/mod.ts"),
+            r#"import { v } from "./utils"; export const b = v;"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("scripts/b/utils.ts"),
+            "export const v: number = 2;",
+        )
+        .unwrap();
+        let entry = r#"
+import { a } from "./a/mod";
+import { b } from "./b/mod";
+"#;
+        let modules = collect_modules(&root, "scripts/main.ts", entry);
+        assert_eq!(
+            modules.get("scripts/a/utils.ts").map(String::as_str),
+            Some("export const v: number = 1;")
+        );
+        assert_eq!(
+            modules.get("scripts/b/utils.ts").map(String::as_str),
+            Some("export const v: number = 2;")
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

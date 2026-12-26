@@ -43,7 +43,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
 ] }
 
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 schemars = "1"
 thiserror = "2"
 clap = { version = "4", features = ["derive"] }
@@ -58,6 +58,7 @@ rquickjs = { version = "0.15", features = ["loader", "macro", "parallel"] }
 # Pinned to the exact versions Bevy 0.20.1 uses (see Cargo.lock) so nothing is built twice.
 wgpu = "30.0.2"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+taffy = "0.14.0"
 
 [profile.dev]
 # Our own crates: light optimisation keeps the frame loop usable in debug builds.

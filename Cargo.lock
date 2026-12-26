@@ -5495,6 +5495,7 @@ dependencies = [
  "serde",
  "serde_json",
  "strsim",
+ "taffy",
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
  "wgpu",
@@ -5529,6 +5530,7 @@ dependencies = [
  "pure_spec",
  "pureengine",
  "rquickjs",
+ "serde",
  "serde_json",
 ]
 

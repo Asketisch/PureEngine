@@ -13,6 +13,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod ast_analyze;
+pub mod spec_driver;
 pub use ast_analyze::{JsAstFact, JsAstFacts, analyze_script_ast};
 
 use std::{
@@ -108,10 +109,13 @@ impl JsHost {
                 .lock()
                 .map_or(true, |deadline| Instant::now() > *deadline)
         })));
+        let shared_sources = Arc::new(sources);
         runtime.set_loader(
-            PureResolver,
+            PureResolver {
+                sources: shared_sources.clone(),
+            },
             PureLoader {
-                sources: Arc::new(sources),
+                sources: shared_sources,
             },
         );
         let context = Context::full(&runtime)
@@ -400,7 +404,7 @@ fn take_failures(ctx: &Ctx<'_>) -> Vec<ScriptFailure> {
     out
 }
 
-fn reset_deadline(deadline: &Mutex<Instant>, timeout_ms: u64) {
+pub(crate) fn reset_deadline(deadline: &Mutex<Instant>, timeout_ms: u64) {
     if let Ok(mut deadline) = deadline.lock() {
         *deadline = Instant::now() + Duration::from_millis(timeout_ms);
     }
@@ -865,17 +869,90 @@ fn source_type_for(path: &str) -> oxc_span::SourceType {
     }
 }
 
-struct PureResolver;
+fn normalize_module_path(joined: &str) -> Option<String> {
+    let normalized = joined.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in normalized.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+pub(crate) fn resolve_relative_module(
+    sources: &BTreeMap<String, String>,
+    base: &str,
+    specifier: &str,
+) -> Option<String> {
+    if !specifier.starts_with('.') && !specifier.starts_with('/') {
+        return None;
+    }
+    let base_norm = base.replace('\\', "/");
+    let base_dir = Path::new(&base_norm)
+        .parent()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let joined = if specifier.starts_with('/') || base_dir.is_empty() {
+        specifier.trim_start_matches('/').to_string()
+    } else {
+        format!("{base_dir}/{specifier}")
+    };
+    if let Some(rel) = normalize_module_path(&joined) {
+        for cand in [
+            rel.clone(),
+            format!("{rel}.ts"),
+            format!("{rel}.js"),
+            format!("{rel}.mts"),
+            format!("{rel}.mjs"),
+            format!("{rel}.cts"),
+            format!("{rel}.cjs"),
+        ] {
+            if sources.contains_key(&cand) {
+                return Some(cand);
+            }
+        }
+    }
+    if sources.contains_key(specifier) {
+        return Some(specifier.to_string());
+    }
+    for ext in [".ts", ".js", ".mts", ".mjs"] {
+        let with_ext = format!("{specifier}{ext}");
+        if sources.contains_key(&with_ext) {
+            return Some(with_ext);
+        }
+    }
+    None
+}
+
+struct PureResolver {
+    sources: Arc<BTreeMap<String, String>>,
+}
 
 impl Resolver for PureResolver {
     fn resolve<'js>(
         &mut self,
         ctx: &Ctx<'js>,
-        _base: &str,
+        base: &str,
         specifier: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> Result<String, JsError> {
-        if specifier == "pureengine" || specifier.starts_with('.') || specifier.starts_with('/') {
+        if specifier == "pureengine" {
+            return Ok(specifier.to_string());
+        }
+        if specifier.starts_with('.') || specifier.starts_with('/') {
+            // Canonical resolution against importer's base path (fixes E-01 & E-02).
+            if let Some(hit) = resolve_relative_module(&self.sources, base, specifier) {
+                return Ok(hit);
+            }
             Ok(specifier.to_string())
         } else {
             Err(

@@ -163,3 +163,10 @@ GPU/窗口相关测试以 `#[ignore]` 隔离并在 CI 中单开任务；本地 M
 `cargo fmt --check`、`cargo check --offline --workspace --all-targets`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 和 `cargo test --offline --workspace` 通过。非 GPU 测试计数以命令输出为准（见 status 现行表）。`cargo test --offline --workspace --test frame_loop -- --ignored --test-threads=1` 的两项 GPU 测试通过 `[V1]`，日志为 `docs/evidence/logs/gpu-headless-2026-12-16.log`。六套示例与六套新建项目的 `pure check`、`pure test` 均通过，TS 示例及测试文件通过 `tsc --strict`。
 
 窗口截图和 MCP 离屏截图已实测。真实窗口键鼠点击与 Windows 实机尚未验证（V2 未达成）。
+
+## 11. 无视觉 / 零 GPU Playwright 式端到端测试（ADR-0013）
+
+- **外部驱动 Spec（`tests/*.spec.{ts,js,mts,mjs}`）**：由 `pure test` 内置的 QuickJS + `oxc` 控制侧 VM 运行（零 Node 依赖），导入 `import { describe, test, expect, beforeEach, afterEach, game } from "pure:test"`（类型由 `pure types` 写入独立环境声明 `pure-test.d.ts`）。每个用例开始前自动通过置顶检查点 `state.restore` 毫秒级恢复干净基线，并清空 `EventHistory`/`VirtualAudioState`/`SemanticBaselineStore`/`scheduled_inputs`，与既有世界内 `tests/*.{ts,js,lua}` 脚本并行兼容。
+- **自动等待与盲测断言**：`expect(game.locator(...))` 支持 `toBeVisible` / `toBeHidden` / `toBeActionable` / `toBeInViewport` / `toHaveText` / `toContainText` / `toHaveCount`（均带 `withinFrames` 自动推进等待）；`expect(game)` 支持 `toHaveNoIssues`（CPU 视觉可读性审计）、`toHaveEvent`、`toContainSound`、`toHaveData`。
+- **Failure Trace Dossier 与 CI 报告**：任意 Spec 用例失败自动写出 `.pure/traces/<slug>.trace.json`（`pureengine.trace.v1`：失败断言、最近 30 步动作时间线与 Action Delta、`semantic_yaml`、`visual_lint`、`text_view`、`recent_events`、`audio_history`、`script_errors` 及 `--record-on-fail` 时的 `pure replay shrink` 命令）；支持 `--filter <substr>` 与 `--reporter text|json|junit`。
+- **零 GPU 双档渲染验证**：Tier A 使用 `app.screenshot({ mode: "schematic" })`（`no_render` 下 `auto` 默认启用）生成纯 Rust CPU 示意 PNG；Tier B 使用 `pure run/test --headless --software` 开启 `WgpuSettings.force_fallback_adapter` 供 Lavapipe/WARP CI 运行真着色器与 `app.screenshot_diff` 回归。

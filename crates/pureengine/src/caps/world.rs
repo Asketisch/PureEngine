@@ -1106,7 +1106,26 @@ pub struct ObserveParams {
     pub expected_session_id: Option<String>,
 }
 
-fn observe(ctx: &mut EngineCtx, params: ObserveParams) -> Result<Value> {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ObserveEntityRow {
+    pub entity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub components: BTreeMap<String, Value>,
+    pub missing: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ObserveResult {
+    pub session_id: String,
+    pub sim_step: u64,
+    pub world_rev: u64,
+    pub entities: Vec<ObserveEntityRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_keys: Vec<String>,
+}
+
+fn observe(ctx: &mut EngineCtx, params: ObserveParams) -> Result<ObserveResult> {
     {
         let s = ctx.session();
         if let Some(want) = params.expected_world_rev
@@ -1175,27 +1194,20 @@ fn observe(ctx: &mut EngineCtx, params: ObserveParams) -> Result<Value> {
             .world()
             .get::<crate::engine::PureEntityKey>(*e)
             .map(|k| k.0.clone());
-        let mut row =
-            json!({"entity": entity_id::encode(*e), "components": found, "missing": missing});
-        if let Some(k) = key
-            && let Some(obj) = row.as_object_mut()
-        {
-            obj.insert("key".to_string(), json!(k));
-        }
-        rows.push(row);
+        rows.push(ObserveEntityRow {
+            entity: entity_id::encode(*e),
+            key,
+            components: found,
+            missing,
+        });
     }
-    let mut result = json!({
-        "session_id": ctx.session().session_id.clone(),
-        "sim_step": ctx.session().sim_step,
-        "world_rev": ctx.session().world_rev,
-        "entities": rows,
-    });
-    if !missing_keys.is_empty()
-        && let Some(obj) = result.as_object_mut()
-    {
-        obj.insert("missing_keys".to_string(), json!(missing_keys));
-    }
-    Ok(result)
+    Ok(ObserveResult {
+        session_id: ctx.session().session_id.clone(),
+        sim_step: ctx.session().sim_step,
+        world_rev: ctx.session().world_rev,
+        entities: rows,
+        missing_keys,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1379,7 +1391,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .example("spawn+move", json!({"ops":[{"op":"spawn","components":{"Transform":{}}},{"op":"set","entity":"$0","components":{"Transform":{"translation":[1,0,0]}}}]}))
         .handler(batch);
     registry
-        .capability::<ObserveParams, Value>("world.observe", "Read entities+components at the current world revision (supports PureEntityKey `keys` and expected_world_rev/session_id checks)")
+        .capability::<ObserveParams, ObserveResult>("world.observe", "Read entities+components at the current world revision (supports PureEntityKey `keys` and expected_world_rev/session_id checks)")
         .danger(Danger::ReadOnly)
         .handler(observe);
     registry

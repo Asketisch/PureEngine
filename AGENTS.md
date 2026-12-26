@@ -1,6 +1,6 @@
 # PureEngine — Agent 工作入口
 
-> **本文件常驻。** 工作前先按第 2–3 节读指定文档，再读相关代码，不要全仓漫游。 当前处于 **M0–M5 已落地并通过三平台 CI（run 49767038437，`82f4ed3`）；ADR-0008/0009 与 M7 Sprint 1–4（ADR-0010/0011/0012：主题化 `guide`/MCP 控制面/语义视口/图像差分、`app.step_until`+`verify.*`+`fuzz`/`shrink`、程序化像素画与 SFX+`spatial.*`+声明式玩法原语、Live Attach+`PureExtension`+版本字段+MCP 空闲唤醒+WASM 调研）已落地 [V0 非GPU]；M6a 已落，M6b 未启**阶段；规划见 `docs/roadmap.md`，当前证据见 `docs/status.md`（能力数量以 `pure caps` 输出为准）；规范在 `docs/`，代码在 `crates/`。
+> **本文件常驻。** 工作前先按第 2–3 节读指定文档，再读相关代码，不要全仓漫游。 当前处于 **M0–M5 已落地并通过三平台 CI（run 49767038437，`82f4ed3`）；ADR-0008/0009、M7 Sprint 1–4（ADR-0010/0011/0012）与 ADR-0013（无视觉 AI 友好与零 GPU Playwright 级无头开发测试体系：CPU Taffy 布局/语义树/视觉审计/ASCII 视口、严格可交互定位器、虚拟音频、`pure:test` Spec Runner、MCP 盲测捷径、双档零 GPU 渲染）已落地 [V0 非GPU]；M6a 已落，M6b 未启**阶段；规划见 `docs/roadmap.md`，当前证据见 `docs/status.md`（能力数量以 `pure caps` 输出为准）；规范在 `docs/`，代码在 `crates/`。
 > 把草稿行为写成“已完成”是错误的（反之亦然：勿把已验证代码仍写成未恢复草稿）。
 
 
@@ -14,7 +14,7 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 当前真实状态（详见 [docs/status.md](docs/status.md)）：
 
 - `pure_spec`：注册表/错误/RPC 类型与 `execution`/`accepted`/`behavior` 元数据，已验证（测试数以 `cargo test -p pure_spec` 的输出为准）；
-- `pureengine`：M0–M5 已落地并通过三平台 CI（run 49767038437）；ADR-0009 数据管理与回放及 M7 Sprint 1–4（ADR-0010/0011/0012）已在 V0 非 GPU 自动化测试全绿（待最新推送触发托管 CI 与 GPU V1 重跑；WASM 仅调研未实测）；
+- `pureengine`：M0–M5 已落地并通过三平台 CI（run 49767038437）；ADR-0009 数据管理与回放、M7 Sprint 1–4（ADR-0010/0011/0012）与 ADR-0013 无视觉/零 GPU Playwright 级无头测试体系已在 V0 非 GPU 自动化测试全绿（待最新推送触发托管 CI 与 GPU V1 重跑；WASM 仅调研未实测）；
   以 `docs/status.md` 与实测命令为准，不要把已知差距写成已完成。
 
 示例的操作入口分别为 [2D Lua](examples/hello_2d_lua/AGENTS.md)、[2D JS](examples/hello_2d_js/AGENTS.md)、[2D TS](examples/hello_2d_ts/AGENTS.md)、[3D Lua](examples/hello_3d_lua/AGENTS.md)、[3D JS](examples/hello_3d_js/AGENTS.md)、[3D TS](examples/hello_3d_ts/AGENTS.md) 和 [AB 实验示例](examples/ab_lab_2d_mixed/AGENTS.md)。
@@ -51,7 +51,7 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 - [docs/technical/protocols.md](docs/technical/protocols.md)：线协议、快照格式、错误 `details` 键表；
 - [docs/technical/implementation-plan.md](docs/technical/implementation-plan.md)：2026-12-15 恢复顺序与不一致清单（D-01…D-10）；
 - [docs/architecture-review-followup.md](docs/architecture-review-followup.md)：2026-12-16 架构自省后的代码对齐路线图（第零阶段原型加第一至第四阶段）与验收门槛；
-- [docs/adr/](docs/adr/README.md)：七项核心取舍的正式决策记录（ADR-0001…0007）；
+- [docs/adr/](docs/adr/README.md)：核心取舍的正式决策记录（ADR-0001…0013）；
 - 具体代码文件（按第 3 节定位到 crate 后再读单个文件）。
 
 > 原则：先设计文档、再代码、再测试。 代码中已有注释与规格冲突时，**以规格为准并记录差异**，不得反推“代码即规格”。
@@ -71,6 +71,7 @@ CLI、JSON-RPC、MCP 与脚本共用同一份注册表。
 | 输入注入 | `docs/technical/capability-spec.md` §11 | `caps/input.rs`、`events.rs` |
 | Pending 旁路 / `operation.*` | `docs/architecture.md` §9、`docs/technical/capability-spec.md` | `caps/operation.rs`、`rpc.rs`、`ctx.rs` |
 | 数据管理、检查点、现场恢复与回放 | `docs/data-and-replay.md`、`docs/adr/0009-game-data-management-and-deterministic-replay.md` | `crates/pure_spec/src/replay.rs`、`data_store.rs`、`state_manager.rs`、`replay.rs`、`caps/{data,state,replay}.rs`、`crates/pureengine_cli/src/replay_cmd.rs` |
+| 无视觉感知、CPU UI 布局、Playwright 测试与虚拟音频 | `docs/adr/0013-visionless-playwright-headless-testing.md`、`docs/testing.md` §11 | `crates/pureengine/src/headless/`、`caps/{interact,event,render,audio}.rs`、`crates/pureengine_js/src/spec_driver.rs`、`crates/pureengine_cli/src/spec_runner.rs` |
 
 定位到 crate 后优先查其 `src/lib.rs` 注释与模块设计对应小节，不要散读多 crate。
 

@@ -592,12 +592,23 @@ fn install_engine(
             if name == "pureengine" {
                 return Ok(LuaValue::Table(pure_clone.clone()));
             }
-            // Specifiers are stored exactly as written in the source; accept the usual
-            // Lua spellings (bare name, with extension, with a leading `./`).
-            let mut candidates = vec![name.clone(), format!("{name}.lua"), format!("./{name}"), format!("./{name}.lua")];
+            let clean = name.trim_start_matches("./").replace('.', "/");
+            let mut candidates = vec![
+                name.clone(),
+                format!("{name}.lua"),
+                format!("./{name}"),
+                format!("./{name}.lua"),
+                clean.clone(),
+                format!("{clean}.lua"),
+            ];
             let suffix = format!("/{name}.lua");
+            let clean_suffix = format!("/{clean}.lua");
+            let exact_suffix = format!("/{name}");
             for spec in module_map.keys() {
-                if spec.ends_with(&suffix) {
+                if spec.ends_with(&suffix)
+                    || spec.ends_with(&clean_suffix)
+                    || spec.ends_with(&exact_suffix)
+                {
                     candidates.push(spec.clone());
                 }
             }

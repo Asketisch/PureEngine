@@ -80,13 +80,13 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 | `pure check` | 校验清单、脚本文件、权限、TS 剥离、资产路径等 | 静态检查 |
 | `pure run` | 以 windowed/headless/no_render 运行项目 | 运行 |
 | `pure sim [DIR]` / `pure-simulator [DIR]` | Cocos 式本地自编译模拟器（热重载脚本/资产，`project.toml` 自动 Relaunch） | 控制面预览 |
-| `pure test [--record-on-fail] [--replay PATH] [--from-checkpoint PATH]` | 执行项目测试脚本、黄金回放回归或基于检查点基线的测试，失败时可选导出故障现场包（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)） | 运行 |
+| `pure test [--headless] [--software] [--filter STR] [--reporter text\|json\|junit] [--record-on-fail] [--replay PATH] [--from-checkpoint PATH]` | 执行 Playwright 式外部驱动 `tests/*.spec.{ts,js}`（`pure:test`、checkpoint 隔离、失败写 `.pure/traces/*.trace.json` Failure Trace Dossier）与向后兼容的世界内 `tests/*.{ts,js,lua}` 或黄金回放回归（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)、[ADR-0013](adr/0013-visionless-playwright-headless-testing.md)） | 运行 |
 | `pure call <capability> [--params JSON]` | 一次性调用能力并打印结果 | 运行 |
 | `pure eval <code> [--language lua\|js\|ts]` | 求值脚本片段 | 运行 |
-| `pure types [--out FILE]` | 生成 TS 声明和 Lua 注解（含实验目录时额外生成 `experiments.d.ts`） | 代码生成 |
+| `pure types [--out FILE]` | 生成 `api.json`、`llms.txt`、`pureengine.d.ts`、`pureengine.lua` 与 `pure-test.d.ts`（`pure:test` 声明；含实验目录时另生成 `experiments.d.ts`） | 代码生成 |
 | `pure exp <new\|check\|flow\|verify\|promote\|archive\|revive>` | 大规模 A/B 实验脚手架、静态/AST 校验、全链路解析（含离线 HTML）、Pairwise 校验与独立仓冷归档（[ADR-0008](adr/0008-scalable-ab-experiment-architecture.md)） | 项目控制面 |
 | `pure replay <inspect\|run\|diff\|restore\|pack\|unpack>` | 确定性回放包静态检验、重放校验、字段级差异定位、现场恢复与目录/单文件包互转（[ADR-0009](adr/0009-game-data-management-and-deterministic-replay.md)） | 项目控制面 |
-| `pure mcp` | 启动 MCP Server（含只读 `exp_flow_slice`/`diff`/`impact` 与离线 `replay_inspect`/`replay_diff`） | stdio 服务 |
+| `pure mcp` | 启动 MCP Server（含无视觉盲测捷径 `snapshot`/`act`/`assert`、只读 `exp_flow_*` 与离线 `replay_inspect`/`replay_diff`） | stdio 服务 |
 
 各命令均已注册，验证范围见 [status.md](status.md) 现行表；参数来源与输出模式的明细见第 8 节。
 
@@ -111,6 +111,7 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 | `--headless` | 无窗口 GPU 运行 |
 | `--windowed` | 显示窗口运行 |
 | `--no-render` | 不启动渲染器与文件资产服务器 |
+| `--software` | 在 `--headless` 下强制 `wgpu::WgpuSettings { force_fallback_adapter: true }`（Lavapipe/WARP 软件光栅 CI，[ADR-0013](adr/0013-visionless-playwright-headless-testing.md) Tier B） |
 | `--frames N` | 运行 N 帧后，在无 outstanding 请求时退出 |
 | `--fixed-dt SECONDS` | 全程固定 delta |
 | `--screenshot-at-exit PATH` | 退出前截图 |
@@ -169,9 +170,11 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 | `describe` | `system.describe` |
 | `call` | `system.call` |
 
-**常用专工具与控制面工具**
+**常用专工具、盲测组合工具与控制面工具**
 
-`screenshot`（额外支持 `inline_image: true` 返回原生 PNG base64 `image` 内容块）、`query`、`eval`（Data Plane 专工具）的 `inputSchema` 字节级复用对应 Capability 参数 Schema；`check`、`run`（`[MCP run ≠ CLI run]`）、`reset`（冷重建会话或指定 `checkpoint` 恢复）已实现并明确标注为 **Project Control Plane 工具**，不冒充世界能力。未知 JSON-RPC 方法返回标准 `-32601` 错误，不再静默回 `null`。
+- Data Plane 专工具：`screenshot`（支持 `mode: "auto"|"gpu"|"schematic"` 与 `inline_image: true` 原生 PNG base64 内容块）、`query`、`eval`，其 `inputSchema` 复用对应 Capability Schema；
+- 无视觉盲测组合工具（[ADR-0013](adr/0013-visionless-playwright-headless-testing.md)，内部严格编排单一注册表能力，不私增隐藏引擎语义）：`snapshot`（编排 `render.semantic_snapshot` + 可选 `render.text_view`）、`act`（基线快照 → `interact.{click,hover,drag}` / `input.{tap,type_text,sequence}` → 步进 → `render.semantic_diff` 返回 Action Delta）、`assert`（带 `within_frames` 自动等待的 `visible`/`hidden`/`actionable`/`text`/`no_issues`/`event`/`sound`/`data` 断言）；
+- Project Control Plane 工具：`check`、`run`（`[MCP run ≠ CLI run]`）、`reset`（冷重建会话或指定 `checkpoint` 恢复）。未知 JSON-RPC 方法返回标准 `-32601` 错误，不再静默回 `null`。
 
 ### 4.2 会话与生命周期
 
@@ -207,9 +210,10 @@ Engine Data Plane:   pure call / stdio JSON-RPC / MCP 数据工具 / 脚本 engi
 代码生成产物应视为可再生文件：
 
 - `api.json`：`system.schema` 的落盘形态；
-- `llms.txt`：面向文本模型的精简契约摘要；
+- `llms.txt`：面向文本模型的精简契约摘要（< 18 KB 预算门禁）；
 - `pureengine.d.ts`：TS `engine` 对象、Capability 参数和结果类型；
-- Lua 注解：按组生成的类/函数签名说明。
+- `pure-test.d.ts`：Playwright 式外部测试驱动 `declare module "pure:test"` 环境声明（独立环境声明文件，避免与 `pureengine.d.ts` 模块导出冲突）；
+- `pureengine.lua`：按组生成的 LuaLS 类/函数签名注解。
 
 生成规则：
 

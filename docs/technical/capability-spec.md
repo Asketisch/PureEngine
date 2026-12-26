@@ -341,30 +341,36 @@
 - **`state.*`（5 项）**：`state.hash`/`state.checkpoints`（ReadOnly，Phase 1 控制旁路）、`state.diff`（ReadOnly，字段路径级 Diff）、`state.checkpoint`（`ControlPlaneOnly`，写入内存 `CheckpointRing` 并可选落盘 `.pure/replays/` 或 `.pure/saves/`）、`state.restore`（`ControlPlaneOnly`，`Destructive`，两阶段零副作用预检 + 原子提交并投递 `restore`/`state_restored`）。
 - **`replay.*`（8 项）**：`replay.status`（ReadOnly，Phase 1 控制旁路）；`replay.start`/`replay.stop`/`replay.load`/`replay.play`（async `Pending::Replay`）/`replay.seek`（async `Pending::Replay`）/`replay.arm_recorder`/`replay.dump_incident` 均为 `ControlPlaneOnly`，支持分层目录包与单文件 `*.purereplay.json`、周期关键帧、任意步 Seek、崩溃截断容错与首分叉帧定位。
 
+## 13.3 无视觉感知、Playwright 交互与零 GPU 能力（ADR-0013）
+
+- **`render` 扩展**：`render.semantic_snapshot`（`format: "json"|"yaml"|"both"`、`include_hidden`、`include_lint`、`min_contrast`、`save_baseline`，ReadOnly 旁路）、`render.text_view`（`mode: "viewport"|"top_down"|"side_xy"`、`width`、`height`，ReadOnly 旁路）、`render.semantic_diff`（`baseline?`，ReadOnly 旁路）、`render.set_viewport`（`width`、`height`，权限 `engine.control`）；`render.viewport_summary` 改用纯 CPU `taffy 0.14` 布局与真实 3D 顶点 AABB；`render.set_ambient` 移除 `requires: render`，全模式可用。
+- **`interact.*`（5 项）**：`interact.locate`、`interact.hit_test`（均为 ReadOnly 旁路）；`interact.click`、`interact.hover`、`interact.drag`（权限 `input.inject`）。`interact.click` 与 `ui.click` 默认执行严格可交互性门禁（可见/视口内/未禁用/逆 Z 序中心点未遮挡），失败返回 `INVALID_STATE`（`details.reason` 与 `details.occluded_by`），`force: true` 显式绕过。
+- **`input` 扩展**：`input.tap`（`key`、`hold_frames`）、`input.type_text`（`text`、`frames_per_char`）、`input.sequence`（多帧确定性宏，权限 `input.inject`）；Phase 4 脚本内注入缓冲至下一帧 Phase 1 投递，消除同帧边沿丢失。
+- **`event.*`（2 项）**：`event.emit`（发射自定义玩法事件并立即可见于 `event.recent` 与 `step_until`）、`event.recent`（ReadOnly 旁路，256 条带 `sim_step`/`frame` 的事件历史）。
+- **`audio` 与 `asset` / `app.screenshot` 零 GPU 化**：`audio.*` 移除 `requires: audio`，在 `no_render` 下由 `VirtualAudioState` 确定性推进并新增 `audio.history`（ReadOnly 旁路）；`asset.load` 移除 `requires: assets`，在 `no_render` 同步解码 PNG/JPG/WebP/WAV 与校验文件存在，`asset.inspect` 返回图像宽高主色与 WAV 采样率/声道/位深/时长；`app.screenshot` 移除 `requires: render` 并新增 `mode: "auto"|"gpu"|"schematic"`（`no_render` 下 `auto`/`schematic` 输出纯 Rust CPU 示意 PNG，`mode: "gpu"` 返回 `UNSUPPORTED`）。
+
 ---
 
 ## 14. 速查附录：目标权限、前提门禁与危险等级（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) 与 [ADR-0007](../adr/0007-trust-boundaries-and-script-authorization.md) 对齐）
 
-> 注：权限细分与 `requires` 集中门禁已于第一阶段落地（见文末第一阶段附注）；逐能力矩阵的唯一推导源是 ADR-0007 §4，本表为人工转录。
+> 注：权限细分与 `requires` 集中门禁已于第一阶段落地，ADR-0013 解锁了 `no_render` 下的音频、资产、环境光与示意图截屏；逐能力矩阵的唯一推导源是代码注册表（`pure caps --json`）。
 
 | 类别 | 能力 |
 |---|---|
-| `ControlPlaneOnly`（禁止 `Origin::Script`） | `script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors`（取代原死标签 `script`）；`state.checkpoint`、`state.restore`、`replay.start`、`replay.stop`、`replay.load`、`replay.play`、`replay.seek`、`replay.arm_recorder`、`replay.dump_incident` |
-| 权限 `engine.control` | `app.pause`、`app.resume`、`app.step`、`app.quit`、`app.set_window`、`time.set_scale`、`time.set_max_delta`、`time.set_fixed_delta`、`render.set_msaa`、`render.set_clear_color`、`render.set_ambient`、`log.clear`、`operation.cancel`、`state.checkpoint`、`state.restore`、`replay.start`、`replay.stop`、`replay.play`、`replay.seek`、`replay.arm_recorder` |
+| `ControlPlaneOnly`（禁止 `Origin::Script`） | `script.load`、`script.unload`、`script.reload`、`script.eval`、`script.clear_errors`；`state.checkpoint`、`state.restore`、`replay.start`、`replay.stop`、`replay.load`、`replay.play`、`replay.seek`、`replay.arm_recorder`、`replay.dump_incident`、`experiment.override`、`experiment.attach_feature`、`experiment.detach_feature`、`experiment.trace` |
+| 权限 `engine.control` | `app.pause`、`app.resume`、`app.step`、`app.step_until`、`app.quit`、`app.set_window`、`time.set_*`、`render.set_msaa`、`render.set_clear_color`、`render.set_ambient`、`render.set_viewport`、`log.clear`、`operation.cancel`、`state.checkpoint`、`state.restore`、`replay.*`（除 `status`/`load`/`dump_incident`） |
 | 权限 `world.admin` | `world.clear`、`world.despawn`、`world.set_resource`、`scene.restore` |
-| 权限 `input.inject` | `input.key`、`input.mouse_move`、`input.mouse_button`、`input.mouse_wheel`、`input.release_all`、`ui.click` |
-| 权限 `fs.read` | `asset.files`、文件类 `asset.inspect`、`asset.load`、`scene.spawn`、`data.load`、`replay.load` |
+| 权限 `input.inject` | `input.key`、`input.mouse_*`、`input.release_all`、`input.tap`、`input.type_text`、`input.sequence`、`ui.click`、`interact.click`、`interact.hover`、`interact.drag` |
+| 权限 `fs.read` | `asset.files`、`asset.inspect`、`asset.load`、`scene.spawn`、`data.load`、`replay.load`、`app.screenshot_diff` |
 | 权限 `fs.write` | `app.screenshot`、`scene.save`、`data.save`、`replay.dump_incident`（均受输出域隔离保护） |
 | 权限 `audio.write` | `audio.play`、`audio.stop`、`audio.pause`、`audio.resume`、`audio.set_volume` |
-| B′ 免标签（目标收敛；归属限制待决策） | `world.spawn`、`world.set`、`world.remove`、`world.reparent`。现行条款限定它们只能操作脚本自己创建的实体，见 ADR-0007 复议记录 R1 |
+| B′ 免标签（目标收敛；归属限制待决策） | `world.spawn`、`world.set`、`world.remove`、`world.reparent`。现行条款见 ADR-0007 复议记录 R1 |
 | `requires: window` | `app.window`、`app.set_window` |
-| `requires: render`（集中补充） | `app.screenshot`、`render.set_ambient` |
-| `requires: assets`（集中补充） | `asset.load`、`scene.spawn`（`asset.files` 为文件系统枚举，免渲染可用；`asset.inspect` 文件类由 handler 路径检查兜底） |
-| `requires: audio`（集中补充） | `audio.play`、`audio.stop`、`audio.pause`、`audio.resume`、`audio.set_volume`、`audio.list` |
+| `requires: assets` | `scene.spawn`（`asset.load`/`asset.inspect`/`asset.status` 现已支持 `no_render` 同步解码/元数据读取） |
 | `positional` | `system.describe.name`、`registry.describe.name`、`asset.inspect.ref` |
 | `Destructive` | `app.quit`、`world.despawn`、`world.clear`、`state.restore` |
-| `ReadOnly` | 三组系统/注册表查询、world 读类（含规划 `world.observe`）、`time.info`、`log.tail`/`log.errors`、`render.info`、`asset.files`/`status`/`list`/`inspect`、`scene.snapshot`、`input.state`/`key_codes`、`audio.list`、`script.list`/`errors`/`events`、`collision.overlap_2d`、`operation.status`、`data.get`/`data.list`、`state.hash`/`state.checkpoints`/`state.diff`、`replay.status` |
+| `ReadOnly` | 系统/注册表查询、`world` 读类、`time.info`、`log.tail`/`errors`、`render.info`/`viewport_summary`/`semantic_snapshot`/`text_view`/`semantic_diff`/`project`/`unproject`、`asset.files`/`status`/`list`/`inspect`、`scene.snapshot`、`input.state`/`key_codes`、`interact.locate`/`hit_test`、`event.recent`、`audio.list`/`history`、`script.list`/`errors`/`events`、`collision.overlap_2d`、`spatial.*`、`operation.status`、`data.get`/`list`、`state.hash`/`checkpoints`/`diff`、`replay.status`、`verify.list`/`check` |
 
-其余未标注者：危险等级为注册默认 `Mutating`；按 ADR-0007 §4，它们属于免标签的 B 档项（`asset.create_*` 受 `[limits]` 配额约束，`ui.label`/`ui.button` 创建脚本自己的实体）或 A 档只读项。具体档位以 ADR-0007 §4 为准。
+其余未标注者：危险等级为注册默认 `Mutating`；按 ADR-0007 §4，它们属于免标签的 B 档项或 A 档只读项。具体档位以 ADR-0007 §4 为准。
 
-> 第一阶段代码落地（2026-12-16）：权限矩阵、`ControlPlaneOnly`、`path_guard` 输出域与黑名单、`[limits]` 配额与 `asset.release`、`INTERNAL_COMPONENTS`、List/Set 整体替换、禁止 `$asset` 输出、`requires` 集中门禁已实现并由 `cargo test --workspace` 验证（详见 [status.md](../status.md)）。`world.spawn/set/remove/reparent` 按 ADR-0007 R3 暂免标签。
+> 第一阶段代码落地（2026-12-16）与 ADR-0013 零 GPU 扩展（2026-12-26）：权限矩阵、`ControlPlaneOnly`、`path_guard`、`[limits]` 配额、`INTERNAL_COMPONENTS`、`requires` 门禁及 ADR-0013 无视觉/零 GPU 能力均已由 `cargo test --workspace` 验证（详见 [status.md](../status.md)）。

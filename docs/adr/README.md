@@ -16,6 +16,7 @@
 | [0010](0010-verification-invariants-and-fuzz-shrinking.md) | 条件推进（`app.step_until`）、持续不变量守卫与自动最小化复现 | 已接受并实现 [V0 非GPU]（2026-12-25，L1/L2） |
 | [0011](0011-procedural-assets-spatial-and-gameplay-primitives.md) | 程序化资产、空间查询与声明式玩法原语 | 已接受并实现 [V0 非GPU]（2026-12-25，L1） |
 | [0012](0012-live-attach-extensions-and-distribution.md) | 实时模拟器 Attach、Rust 扩展 SDK、版本兼容性与分发调研 | 已接受并实现核心项 [V0 非GPU]（2026-12-25，L1/L2；WASM 仅调研未实测） |
+| [0013](0013-visionless-playwright-headless-testing.md) | 无视觉 AI 友好与零 GPU Playwright 级无头开发测试体系 | 已接受并实现 [V0 非GPU]（2026-12-26，L1/L2；Phase 1–5 全部落地，含 CPU Taffy UI 布局、语义树/视觉 Lint/ASCII 视口、严格可操作性定位器、虚拟音频、QuickJS Spec Runner、MCP 盲测捷径与双档零 GPU 渲染） |
 
 ## 编写规范
 

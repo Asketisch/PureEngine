@@ -266,6 +266,11 @@ pub struct Session {
     pub replay: crate::replay::ReplayController,
     /// Continuous invariant guards and per-frame event observation (ADR-0010).
     pub verifier: crate::verify::VerifyState,
+    /// True while Phase 4 (`script_update`) is running so script-injected edge inputs can
+    /// be double-buffered into next-frame Phase 1 without being dropped by Bevy PreUpdate (`E-07`).
+    pub(crate) in_phase4_update: bool,
+    /// Script-injected input actions buffered during Phase 4 (and scheduled macros from `input.tap`/`sequence`).
+    pub(crate) scheduled_inputs: Vec<crate::caps::input::ScheduledInput>,
     /// Script errors, folded by (script, event, message).
     errors: Vec<ScriptError>,
     max_errors: usize,
@@ -328,6 +333,8 @@ impl Session {
             checkpoints: crate::state_manager::CheckpointRing::default(),
             replay: crate::replay::ReplayController::default(),
             verifier: crate::verify::VerifyState::default(),
+            in_phase4_update: false,
+            scheduled_inputs: Vec::new(),
             errors: Vec::new(),
             max_errors: 50,
         }

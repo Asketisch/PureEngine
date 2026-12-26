@@ -125,7 +125,14 @@ struct SetTextParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ClickParams {
-    entity: EntityRef,
+    #[serde(default)]
+    entity: Option<EntityRef>,
+    /// Optional Playwright-style semantic locator (alternative to `entity`).
+    #[serde(default)]
+    locator: Option<crate::caps::interact::LocatorParams>,
+    /// Bypass strict visibility/viewport/enabled/occlusion checks (default `false`).
+    #[serde(default)]
+    force: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -492,9 +499,43 @@ fn set_text(ctx: &mut EngineCtx, params: SetTextParams) -> Result<SetTextResult>
 }
 
 fn click(ctx: &mut EngineCtx, params: ClickParams) -> Result<super::OkResult> {
-    let entity = params.entity.resolve(ctx.world())?;
+    let entity = if let Some(eref) = &params.entity {
+        eref.resolve(ctx.world())?
+    } else if let Some(loc) = &params.locator {
+        let (e, _) = crate::caps::interact::resolve_unique_located(ctx, loc, None)?;
+        e
+    } else {
+        return Err(EngineError::invalid_params(
+            "provide either `entity` or `locator` to `ui.click`",
+        ));
+    };
     if ctx.world().get::<Button>(entity).is_none() {
         return Err(EngineError::invalid_params("entity is not a UI button"));
+    }
+    if !params.force {
+        let viewport = [ctx.session().width.max(1), ctx.session().height.max(1)];
+        let layout = crate::headless::ui_layout_cpu::solve_ui_layout(ctx.world(), viewport);
+        if let Err((reason, occluded_by, pt)) =
+            crate::caps::interact::check_ui_actionability(ctx.world(), &layout, entity)
+        {
+            let mut details = serde_json::Map::new();
+            details.insert("reason".to_string(), json!(reason));
+            details.insert("entity".to_string(), json!(entity_id::encode(entity)));
+            if let Some(occ) = occluded_by {
+                details.insert("occluded_by".to_string(), json!(occ));
+            }
+            if let Some(p) = pt {
+                details.insert("screen".to_string(), json!(p));
+            }
+            return Err(EngineError::invalid_state(format!(
+                "UI button `{}` is not actionable: {reason}",
+                entity_id::encode(entity)
+            ))
+            .with_details(Value::Object(details))
+            .with_hint(
+                "ensure the button is visible, on-screen, enabled, and not occluded (or pass `force: true`)",
+            ));
+        }
     }
     ctx.world().flush();
     ctx.world().trigger(Activate { entity });
@@ -544,7 +585,10 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .example("rename", json!({"entity":"1v0","text":"Score 10"}))
         .handler(set_text);
     registry
-        .capability::<ClickParams, super::OkResult>("ui.click", "Activate a UI button")
+        .capability::<ClickParams, super::OkResult>(
+            "ui.click",
+            "Activate a UI button (strict visibility/occlusion check; pass force:true to bypass)",
+        )
         .example("click", json!({"entity":"1v0"}))
         .permission(permission::INPUT_INJECT)
         .handler(click);

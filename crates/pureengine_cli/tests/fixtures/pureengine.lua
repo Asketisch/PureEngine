@@ -8,7 +8,7 @@
 ---@field pause fun(params?: table): table -- Freeze game time; rendering and RPC continue
 ---@field quit fun(params?: table): table -- Exit the process at the end of this frame
 ---@field resume fun(params?: table): table -- Resume game time after `app.pause` / `app.step`
----@field screenshot fun(params?: table): table -- Capture the frame to a PNG and get a text preview
+---@field screenshot fun(params?: table): table -- Capture the frame to a PNG (GPU or CPU schematic in `no_render`) with text preview
 ---@field screenshot_diff fun(params?: table): table -- Compare two PNG screenshots with tolerance, ignore rects, and optional heatmap output
 ---@field set_window fun(params?: table): table -- Change the window title, size or visibility
 ---@field stats fun(params?: table): table -- Frame rate, entity count, capability call counters and script health
@@ -25,13 +25,14 @@
 ---@field files fun(params?: table): table -- List asset files under the project's assets folder
 ---@field inspect fun(params?: table): table -- What a reference is: a file (and whether it exists) or a runtime asset
 ---@field list fun(params?: table): table -- Assets created at runtime with their `runtime:` keys
----@field load fun(params?: table): table -- Load a file asset and wait until it and its dependencies are ready
+---@field load fun(params?: table): table -- Load a file asset (async with renderer, sync decode/verify in `no_render`)
 ---@field release fun(params?: table): table -- Release a runtime asset and reclaim quota
 ---@field status fun(params?: table): table -- Load state of asset paths or `runtime:` keys
 ---@class PureEngineaudio
+---@field history fun(params?: table): table -- Inspect recent audio playback events (started/paused/resumed/stopped/finished)
 ---@field list fun(params?: table): table -- Sounds currently playing, paused or starting
 ---@field pause fun(params?: table): table -- Pause a playing sound
----@field play fun(params?: table): table -- Play a sound file on an entity
+---@field play fun(params?: table): table -- Play a sound file or runtime SFX on an entity
 ---@field resume fun(params?: table): table -- Resume a paused sound
 ---@field set_volume fun(params?: table): table -- Set the volume of a playing sound
 ---@field stop fun(params?: table): table -- Stop a sound and remove its player
@@ -46,6 +47,9 @@
 ---@field rng_seed fun(params?: table): table -- Seed or reset a named deterministic PRNG stream
 ---@field save fun(params?: table): table -- Atomically persist managed game data to `.pure/data/`
 ---@field set fun(params?: table): table -- Write a JSON value to the managed authoritative game data store
+---@class PureEngineevent
+---@field emit fun(params?: table): table -- Emit a named gameplay event with structured JSON payload
+---@field recent fun(params?: table): table -- Inspect recent engine, UI, audio, and custom gameplay events
 ---@class PureEngineexperiment
 ---@field assignment fun(params?: table): table -- Return the current frozen experiment assignment snapshot and attached scopes
 ---@field attach_feature fun(params?: table): table -- Attach an experiment feature scope at a stable boundary
@@ -61,7 +65,16 @@
 ---@field mouse_move fun(params?: table): table -- Move the cursor
 ---@field mouse_wheel fun(params?: table): table -- Scroll the mouse wheel
 ---@field release_all fun(params?: table): table -- Release every key and mouse button
+---@field sequence fun(params?: table): table -- Schedule a deterministic multi-frame input macro (keys, taps, pointer moves, releases)
 ---@field state fun(params?: table): table -- Keys and mouse buttons currently held
+---@field tap fun(params?: table): table -- Press a key and automatically release it after `hold_frames` frames
+---@field type_text fun(params?: table): table -- Type a text string character by character across deterministic frames
+---@class PureEngineinteract
+---@field click fun(params?: table): table -- Click a locator or screen point with strict actionability checks
+---@field drag fun(params?: table): table -- Interpolate pointer drag over N frames between points or locators
+---@field hit_test fun(params?: table): table -- CPU reverse-Z UI and 2D/3D picking at screen coordinates
+---@field hover fun(params?: table): table -- Move cursor over a located element or screen pixel
+---@field locate fun(params?: table): table -- Locate UI/world entities by role, key, text, tag, or visibility
 ---@class PureEnginelog
 ---@field clear fun(params?: table): table -- Empty the log buffer
 ---@field errors fun(params?: table): table -- Read only warnings and errors
@@ -77,11 +90,15 @@
 ---@class PureEnginerender
 ---@field info fun(params?: table): table -- GPU, backend, resolution, MSAA and camera count
 ---@field project fun(params?: table): table -- Project a 3D/2D world position to screen pixel coordinates and NDC
+---@field semantic_diff fun(params?: table): table -- Structured Action Delta since previous/named semantic snapshot
+---@field semantic_snapshot fun(params?: table): table -- Game ARIA tree, spatial semantics, and CPU Visual Lint (JSON/YAML)
 ---@field set_ambient fun(params?: table): table -- Adjust the ambient light
 ---@field set_clear_color fun(params?: table): table -- Set the background color
 ---@field set_msaa fun(params?: table): table -- Set anti-aliasing for every camera
+---@field set_viewport fun(params?: table): table -- Resize logical viewport at runtime for responsive UI/camera tests
+---@field text_view fun(params?: table): table -- CPU ASCII spatial canvas (viewport, top_down, side_xy) with legend
 ---@field unproject fun(params?: table): table -- Unproject a screen pixel coordinate to a world ray (and optional z_plane hit)
----@field viewport_summary fun(params?: table): table -- CPU semantic viewport snapshot: screen rects, visibility, 3x3 grid, and UI overlap checks
+---@field viewport_summary fun(params?: table): table -- CPU viewport snapshot: screen rects, 3x3 grid, Taffy UI checks
 ---@class PureEnginereplay
 ---@field arm_recorder fun(params?: table): table -- Enable or disable the bounded in-memory flight recorder
 ---@field dump_incident fun(params?: table): table -- Export a self-contained incident replay bundle with out-of-band diagnostics
@@ -132,7 +149,7 @@
 ---@field set_scale fun(params?: table): table -- Speed game time up or slow it down
 ---@class PureEngineui
 ---@field button fun(params?: table): table -- Create a clickable screen-space button
----@field click fun(params?: table): table -- Activate a UI button
+---@field click fun(params?: table): table -- Activate a UI button (strict visibility/occlusion check; pass force:true to bypass)
 ---@field label fun(params?: table): table -- Create a screen-space text label
 ---@field panel fun(params?: table): table -- Create a flex layout UI panel container
 ---@field progress_bar fun(params?: table): table -- Create a UI progress bar with background and inner fill node

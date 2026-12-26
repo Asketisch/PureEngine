@@ -398,6 +398,13 @@ pub fn is_bypass_method(method: &str) -> bool {
             | "render.viewport_summary"
             | "render.project"
             | "render.unproject"
+            | "render.semantic_snapshot"
+            | "render.text_view"
+            | "render.semantic_diff"
+            | "interact.locate"
+            | "interact.hit_test"
+            | "event.recent"
+            | "audio.history"
             | "verify.list"
             | "verify.check"
     )

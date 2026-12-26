@@ -55,19 +55,56 @@ pub fn eval_compare(actual: Option<&Value>, op: CompareOp, expected: Option<&Val
     }
 }
 
+fn json_subset_matches(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Object(a), Value::Object(e)) => e
+            .iter()
+            .all(|(k, ev)| a.get(k).is_some_and(|av| json_subset_matches(av, ev))),
+        (Value::Array(a), Value::Array(e)) => {
+            a.len() == e.len()
+                && a.iter()
+                    .zip(e.iter())
+                    .all(|(av, ev)| json_subset_matches(av, ev))
+        }
+        _ => actual == expected,
+    }
+}
+
+fn lookup_dot_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut cur = root;
+    for seg in path.split('.') {
+        if seg.is_empty() {
+            continue;
+        }
+        match cur {
+            Value::Object(map) => cur = map.get(seg)?,
+            Value::Array(arr) => {
+                let idx: usize = seg.parse().ok()?;
+                cur = arr.get(idx)?;
+            }
+            _ => return None,
+        }
+    }
+    Some(cur)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StepUntilCondition {
-    /// Stop when an event with this name is dispatched during the frame (e.g. `ui_click`, `key_down`).
-    Event { name: String },
-    /// Stop when a `data.*` key satisfies the comparison.
+    /// Stop when an event with this name is dispatched during the frame (with optional payload subset match).
+    Event {
+        name: String,
+        #[serde(default)]
+        payload_match: Option<Value>,
+    },
+    /// Stop when a `data.*` key satisfies the comparison (supports nested dot-paths like `game.summary.mode`).
     Data {
         key: String,
         op: CompareOp,
         #[serde(default)]
         value: Option<Value>,
     },
-    /// Stop when an entity (by `key` or `entity` id) satisfies existence or component field condition.
+    /// Stop when an entity (by `key` or `entity` id) satisfies existence or component field condition (dot-path supported).
     Entity {
         #[serde(default)]
         key: Option<String>,
@@ -84,6 +121,22 @@ pub enum StepUntilCondition {
         #[serde(default)]
         value: Option<Value>,
     },
+    /// Stop when a UI node matching `key`/`text`/`role` reaches `visible`, `hidden`, `actionable`, or `text_contains`.
+    Ui {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        role: Option<String>,
+        /// `visible` (default), `hidden`, `actionable`, or `text_contains`.
+        #[serde(default)]
+        state: Option<String>,
+        #[serde(default)]
+        contains: Option<String>,
+    },
+    /// Stop when a virtual/headless sound matching `path_contains` was triggered during the frame.
+    Audio { path_contains: String },
     /// Stop when a new script error is recorded compared to when `app.step_until` began.
     Error {},
     /// Stop when any registered `verify.*` invariant rule is violated.
@@ -107,8 +160,22 @@ pub enum InvariantKind {
     NoScriptErrors,
     /// Fail if agent entity count exceeds `max`.
     EntityCountMax { max: usize },
-    /// Fail if `render.viewport_summary` reports any non-parent-child UI overlap.
+    /// Fail if `render.viewport_summary` reports any visible non-parent-child UI overlap.
     UiNoOverlap,
+    /// Fail if any visible UI text overflows its container content box.
+    UiNoTextOverflow,
+    /// Fail if any visible UI text has WCAG 2.1 contrast below `min_ratio` (default `3.0`).
+    UiMinContrast {
+        #[serde(default = "default_contrast")]
+        min_ratio: f32,
+    },
+    /// Fail if CPU Visual Readability Lint reports issues (`errors_only: true` ignores warnings).
+    VisualLint {
+        #[serde(default)]
+        errors_only: bool,
+        #[serde(default = "default_contrast")]
+        min_contrast: f32,
+    },
     /// Fail if tracked entity (or all entities with `Transform`) leaves `[min, max]`.
     InBounds {
         min: [f32; 3],
@@ -125,6 +192,10 @@ pub enum InvariantKind {
         #[serde(default)]
         require_present: bool,
     },
+}
+
+fn default_contrast() -> f32 {
+    3.0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -155,7 +226,7 @@ pub struct VerifyState {
     pub invariants: Vec<InvariantRule>,
     pub auto_dump_incident: bool,
     pub violations: Vec<InvariantViolationReport>,
-    pub frame_events: Vec<String>,
+    pub frame_events: Vec<(String, Value)>,
     /// Tracks `(rule_id, sim_step)` to avoid spamming multiple dumps for the same rule on the same step.
     dumped_keys: std::collections::HashSet<(String, u64)>,
 }
@@ -164,7 +235,18 @@ impl VerifyState {
     pub fn record_events(&mut self, events: impl IntoIterator<Item = String>) {
         for name in events {
             if self.frame_events.len() < 256 {
-                self.frame_events.push(name);
+                self.frame_events.push((name, Value::Null));
+            }
+        }
+    }
+
+    pub fn record_events_with_payload(
+        &mut self,
+        events: impl IntoIterator<Item = (String, Value)>,
+    ) {
+        for item in events {
+            if self.frame_events.len() < 256 {
+                self.frame_events.push(item);
             }
         }
     }
@@ -216,14 +298,22 @@ fn read_data_key(
     key: &str,
 ) -> Option<Value> {
     let store = world.get_resource::<crate::data_store::GameDataStore>()?;
-    let (ns, k) = if let Some(ns) = namespace {
+    let (ns, rest) = if let Some(ns) = namespace {
         (ns, key)
-    } else if let Some((ns, k)) = key.split_once('.') {
-        (ns, k)
+    } else if let Some((ns, rest)) = key.split_once('.') {
+        (ns, rest)
     } else {
         ("game", key)
     };
-    store.get(ns, Some(k))
+    if let Some(direct) = store.get(ns, Some(rest)) {
+        return Some(direct);
+    }
+    // Support nested JSON dot-paths inside a key, e.g. `game.summary.mode`.
+    if let Some((top_key, sub_path)) = rest.split_once('.') {
+        let root = store.get(ns, Some(top_key))?;
+        return lookup_dot_path(&root, sub_path).cloned();
+    }
+    None
 }
 
 fn check_rule(ctx: &mut EngineCtx, rule: &InvariantRule) -> Option<(&'static str, String)> {
@@ -284,12 +374,55 @@ fn check_rule(ctx: &mut EngineCtx, rule: &InvariantRule) -> Option<(&'static str
             }
         }
         InvariantKind::UiNoOverlap => {
-            let snap = crate::caps::render::collect_viewport_snapshot(ctx, None, &[]).ok()?;
-            if let Some(overlap) = snap.ui_issues.iter().find(|i| i.kind == "overlap") {
-                Some(("ui_no_overlap", overlap.detail.clone()))
-            } else {
-                None
-            }
+            let viewport = [ctx.session().width.max(1), ctx.session().height.max(1)];
+            let layout = crate::headless::ui_layout_cpu::solve_ui_layout(ctx.world(), viewport);
+            let issues =
+                crate::headless::semantic::run_visual_lint(ctx.world(), &layout, viewport, 3.0);
+            issues
+                .into_iter()
+                .find(|i| i.kind == "ui_overlap")
+                .map(|i| ("ui_no_overlap", i.detail))
+        }
+        InvariantKind::UiNoTextOverflow => {
+            let viewport = [ctx.session().width.max(1), ctx.session().height.max(1)];
+            let layout = crate::headless::ui_layout_cpu::solve_ui_layout(ctx.world(), viewport);
+            let issues =
+                crate::headless::semantic::run_visual_lint(ctx.world(), &layout, viewport, 3.0);
+            issues
+                .into_iter()
+                .find(|i| i.kind == "text_overflow")
+                .map(|i| ("ui_no_text_overflow", i.detail))
+        }
+        InvariantKind::UiMinContrast { min_ratio } => {
+            let viewport = [ctx.session().width.max(1), ctx.session().height.max(1)];
+            let layout = crate::headless::ui_layout_cpu::solve_ui_layout(ctx.world(), viewport);
+            let issues = crate::headless::semantic::run_visual_lint(
+                ctx.world(),
+                &layout,
+                viewport,
+                *min_ratio,
+            );
+            issues
+                .into_iter()
+                .find(|i| i.kind == "low_contrast")
+                .map(|i| ("ui_min_contrast", i.detail))
+        }
+        InvariantKind::VisualLint {
+            errors_only,
+            min_contrast,
+        } => {
+            let viewport = [ctx.session().width.max(1), ctx.session().height.max(1)];
+            let layout = crate::headless::ui_layout_cpu::solve_ui_layout(ctx.world(), viewport);
+            let issues = crate::headless::semantic::run_visual_lint(
+                ctx.world(),
+                &layout,
+                viewport,
+                *min_contrast,
+            );
+            issues
+                .into_iter()
+                .find(|i| !*errors_only || i.severity == "error")
+                .map(|i| ("visual_lint", format!("[{}] {}", i.kind, i.detail)))
         }
         InvariantKind::InBounds { min, max, key } => {
             let targets = if let Some(k) = key {
@@ -398,6 +531,27 @@ pub(crate) fn phase6_check(ctx: &mut EngineCtx) -> Vec<InvariantViolationReport>
     found
 }
 
+fn find_ui_match<'a>(
+    nodes: &'a [crate::headless::semantic::UiSemanticNode],
+    key: Option<&str>,
+    text: Option<&str>,
+    role: Option<&str>,
+) -> Option<&'a crate::headless::semantic::UiSemanticNode> {
+    for n in nodes {
+        let key_ok = key.is_none_or(|k| n.key.as_deref() == Some(k));
+        let role_ok = role.is_none_or(|r| n.role == r);
+        let text_ok =
+            text.is_none_or(|t| n.text.as_deref() == Some(t) || n.label.as_deref() == Some(t));
+        if key_ok && role_ok && text_ok {
+            return Some(n);
+        }
+        if let Some(child_hit) = find_ui_match(&n.children, key, text, role) {
+            return Some(child_hit);
+        }
+    }
+    None
+}
+
 fn eval_single_condition(
     ctx: &mut EngineCtx,
     cond: &StepUntilCondition,
@@ -405,18 +559,23 @@ fn eval_single_condition(
     frame_violations: &[InvariantViolationReport],
 ) -> Option<Value> {
     match cond {
-        StepUntilCondition::Event { name } => {
-            if ctx
+        StepUntilCondition::Event {
+            name,
+            payload_match,
+        } => {
+            let matched = ctx
                 .session()
                 .verifier
                 .frame_events
                 .iter()
-                .any(|e| e == name)
-            {
-                Some(json!({ "kind": "event", "name": name }))
-            } else {
-                None
-            }
+                .find(|(ev_name, payload)| {
+                    ev_name == name
+                        && payload_match
+                            .as_ref()
+                            .is_none_or(|want| json_subset_matches(payload, want))
+                })
+                .cloned();
+            matched.map(|(_, payload)| json!({ "kind": "event", "name": name, "payload": payload }))
         }
         StepUntilCondition::Data { key, op, value } => {
             let actual = read_data_key(ctx.world(), None, key);
@@ -461,7 +620,7 @@ fn eval_single_condition(
                         .ok()?;
                 let comp_val = found.get(comp_name)?;
                 let target_val = if let Some(f) = field {
-                    comp_val.get(f)
+                    comp_val.get(f).or_else(|| lookup_dot_path(comp_val, f))
                 } else {
                     Some(comp_val)
                 };
@@ -485,6 +644,79 @@ fn eval_single_condition(
                     "exists": true,
                 }))
             }
+        }
+        StepUntilCondition::Ui {
+            key,
+            text,
+            role,
+            state,
+            contains,
+        } => {
+            let snap =
+                crate::headless::semantic::collect_semantic_snapshot(ctx, None, true, false, 3.0)
+                    .ok()?;
+            let found = find_ui_match(
+                &snap.ui_tree,
+                key.as_deref(),
+                text.as_deref(),
+                role.as_deref(),
+            );
+            let want = state.as_deref().unwrap_or("visible");
+            match want {
+                "hidden" => {
+                    if found.is_none_or(|n| !n.visible) {
+                        Some(json!({ "kind": "ui", "state": "hidden", "key": key, "text": text }))
+                    } else {
+                        None
+                    }
+                }
+                "actionable" => {
+                    let n = found?;
+                    if n.interactable {
+                        Some(
+                            json!({ "kind": "ui", "state": "actionable", "entity": n.entity, "key": n.key }),
+                        )
+                    } else {
+                        None
+                    }
+                }
+                "text_contains" => {
+                    let n = found?;
+                    let needle = contains.as_deref().or(text.as_deref()).unwrap_or("");
+                    if n.visible && n.text.as_deref().is_some_and(|t| t.contains(needle)) {
+                        Some(
+                            json!({ "kind": "ui", "state": "text_contains", "entity": n.entity, "text": n.text }),
+                        )
+                    } else {
+                        None
+                    }
+                }
+                _ => {
+                    let n = found?;
+                    if n.visible && !n.offscreen {
+                        Some(
+                            json!({ "kind": "ui", "state": "visible", "entity": n.entity, "key": n.key }),
+                        )
+                    } else {
+                        None
+                    }
+                }
+            }
+        }
+        StepUntilCondition::Audio { path_contains } => {
+            let sim_step = ctx.session().sim_step;
+            let va = ctx
+                .world()
+                .get_resource::<crate::headless::virtual_audio::VirtualAudioState>()?;
+            va.history
+                .iter()
+                .rev()
+                .find(|ev| {
+                    ev.sim_step == sim_step
+                        && ev.action == "started"
+                        && ev.path.contains(path_contains.as_str())
+                })
+                .map(|ev| json!({ "kind": "audio", "path": ev.path, "entity": ev.entity }))
         }
         StepUntilCondition::Error {} => {
             let count = ctx.session().script_errors().len();

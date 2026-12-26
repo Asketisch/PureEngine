@@ -921,6 +921,36 @@ pub fn restore_checkpoint(
     if let Some(mut eq) = ctx.world().get_resource_mut::<EventQueue>() {
         eq.0.clear();
     }
+    if let Some(mut hist) = ctx
+        .world()
+        .get_resource_mut::<crate::events::EventHistory>()
+    {
+        hist.entries.clear();
+        hist.next_seq = 0;
+    }
+    if let Some(mut sq) = ctx
+        .world()
+        .get_resource_mut::<crate::events::ScriptDeliveryQueue>()
+    {
+        sq.0.clear();
+    }
+    if let Some(mut va) = ctx
+        .world()
+        .get_resource_mut::<crate::headless::virtual_audio::VirtualAudioState>()
+    {
+        va.active.clear();
+        va.history.clear();
+        va.next_seq = 0;
+    }
+    if let Some(mut sb) = ctx
+        .world()
+        .get_resource_mut::<crate::headless::SemanticBaselineStore>()
+    {
+        sb.last_snapshot = None;
+        sb.named.clear();
+        sb.last_event_seq = 0;
+        sb.last_audio_seq = 0;
+    }
 
     // Restore authoritative data store & deterministic RNG.
     if let Some(mut store) = ctx.world().get_resource_mut::<GameDataStore>() {
@@ -940,6 +970,7 @@ pub fn restore_checkpoint(
         session.fixed_dt = checkpoint.clock.fixed_dt_override;
         session.actions.steps = 0;
         session.stepping = false;
+        session.scheduled_inputs.clear();
         session.experiments.diversion_ctx.overrides = checkpoint.experiments.overrides.clone();
     }
 

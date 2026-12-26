@@ -57,14 +57,14 @@ fn extension(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Everything that loads from a file goes through here: the renderer must be up (it owns
-/// the asset server) and the extension must be a known asset type. Returns the type name.
-pub(super) fn check_path(ctx: &mut EngineCtx, path: &str) -> Result<&'static str> {
-    if !ctx.session().mode.renders() {
-        return Err(EngineError::unsupported(
-            "file assets need a renderer: run with `--headless` or a window (assets from `asset.create_*` still work here)",
-        ));
-    }
+/// Tracks disk assets loaded synchronously in `Mode::NoRender` (ADR-0013).
+#[derive(bevy::ecs::resource::Resource, Default)]
+pub struct NoRenderAssetCache {
+    pub loaded: BTreeMap<String, Option<UntypedHandle>>,
+}
+
+/// Validate that `path` is a safe relative path under `assets/` with a known extension.
+pub(super) fn check_path_syntax(path: &str) -> Result<&'static str> {
     if path.trim().is_empty() {
         return Err(EngineError::param_error(
             "path",
@@ -80,13 +80,29 @@ pub(super) fn check_path(ctx: &mut EngineCtx, path: &str) -> Result<&'static str
         ));
     }
     let ext = extension(path);
-    crate::assets::asset_type_for_extension(&ext).map(|(_, name)| name).ok_or_else(|| {
-        EngineError::param_error(
-            "path",
-            format!("`{path}` is not a loadable asset (unknown extension `.{ext}`)"),
-            Some("loadable: png, jpg, webp, ktx2, glb, gltf, scn, ron, wav, mp3, flac, ogg, ttf, otf".into()),
-        )
-    })
+    crate::assets::asset_type_for_extension(&ext)
+        .map(|(_, name)| name)
+        .ok_or_else(|| {
+            EngineError::param_error(
+                "path",
+                format!("`{path}` is not a loadable asset (unknown extension `.{ext}`)"),
+                Some(
+                    "loadable: png, jpg, webp, ktx2, glb, gltf, scn, ron, wav, mp3, flac, ogg, ttf, otf"
+                        .into(),
+                ),
+            )
+        })
+}
+
+/// Everything that requires Bevy's `AssetServer` goes through here: the renderer must be up
+/// and the extension must be a known asset type. Returns the type name.
+pub(super) fn check_path(ctx: &mut EngineCtx, path: &str) -> Result<&'static str> {
+    if !ctx.session().mode.renders() {
+        return Err(EngineError::unsupported(
+            "this file asset capability needs a renderer: run with `--headless` or a window (assets from `asset.create_*`, `asset.inspect`, and `asset.load` still work in `no_render`)",
+        ));
+    }
+    check_path_syntax(path)
 }
 
 fn state_label(state: Option<LoadState>) -> &'static str {
@@ -251,7 +267,89 @@ pub struct LoadParams {
 
 /// `asset.load`: the response arrives once the asset (and everything it depends on) is
 /// loaded, so the next `world.spawn` that uses the path renders immediately.
+/// In `Mode::NoRender`, decodes PNG/JPG/WebP/WAV/audio files synchronously into Bevy `Assets<T>`
+/// and verifies other asset files exist on disk.
 fn load(ctx: &mut EngineCtx, params: LoadParams) -> Result<Value> {
+    if !ctx.session().mode.renders() {
+        let asset_type = check_path_syntax(&params.path)?;
+        let full = ctx.session().asset_root.join(&params.path);
+        let meta = std::fs::metadata(&full).map_err(|_| {
+            EngineError::not_found("asset", &params.path)
+                .with_hint("check the path with `asset.files`")
+        })?;
+        if !meta.is_file() {
+            return Err(EngineError::not_found("asset", &params.path)
+                .with_hint("check the path with `asset.files`"));
+        }
+        let ext = extension(&params.path);
+        let mut extra = serde_json::Map::new();
+        let handle: Option<UntypedHandle> = match ext.as_str() {
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => {
+                let dyn_img = image::open(&full).map_err(|e| {
+                    EngineError::io(full.display(), &std::io::Error::other(e.to_string()))
+                })?;
+                let rgba = dyn_img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                extra.insert("width".into(), json!(w));
+                extra.insert("height".into(), json!(h));
+                let img = Image::new(
+                    Extent3d {
+                        width: w.max(1),
+                        height: h.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    TextureDimension::D2,
+                    rgba.into_raw(),
+                    TextureFormat::Rgba8UnormSrgb,
+                    RenderAssetUsages::default(),
+                );
+                let h = ctx.world().resource_mut::<Assets<Image>>().add(img);
+                Some(h.untyped())
+            }
+            "wav" => {
+                let bytes =
+                    std::fs::read(&full).map_err(|e| EngineError::io(full.display(), &e))?;
+                if let Some(wav) = crate::headless::virtual_audio::parse_wav_metadata(&bytes) {
+                    extra.insert("channels".into(), json!(wav.channels));
+                    extra.insert("sample_rate".into(), json!(wav.sample_rate));
+                    extra.insert("bits_per_sample".into(), json!(wav.bits_per_sample));
+                    extra.insert("duration_secs".into(), json!(wav.duration_secs));
+                }
+                let h = ctx
+                    .world()
+                    .resource_mut::<Assets<bevy::audio::AudioSource>>()
+                    .add(bevy::audio::AudioSource {
+                        bytes: bytes.into(),
+                    });
+                Some(h.untyped())
+            }
+            "ogg" | "mp3" | "flac" => {
+                let bytes =
+                    std::fs::read(&full).map_err(|e| EngineError::io(full.display(), &e))?;
+                let h = ctx
+                    .world()
+                    .resource_mut::<Assets<bevy::audio::AudioSource>>()
+                    .add(bevy::audio::AudioSource {
+                        bytes: bytes.into(),
+                    });
+                Some(h.untyped())
+            }
+            _ => None,
+        };
+        ctx.world()
+            .get_resource_or_init::<NoRenderAssetCache>()
+            .loaded
+            .insert(params.path.clone(), handle);
+        let mut out = serde_json::Map::new();
+        out.insert("path".into(), json!(params.path));
+        out.insert("asset_type".into(), json!(asset_type));
+        out.insert("loaded".into(), json!(true));
+        out.insert("mode".into(), json!("no_render"));
+        out.insert("bytes".into(), json!(meta.len()));
+        out.extend(extra);
+        return Ok(Value::Object(out));
+    }
+
     let asset_type = check_path(ctx, &params.path)?;
     if let Some(pending) = &ctx.session().pending {
         return Err(EngineError::invalid_state(pending.busy_message()));
@@ -300,8 +398,9 @@ pub struct StatusResult {
 }
 
 fn state_of(ctx: &mut EngineCtx, reference: &str) -> Result<AssetState> {
-    let world = ctx.world();
+    let renders = ctx.session().mode.renders();
     if RuntimeAssets::looks_like_key(reference) {
+        let world = ctx.world();
         let runtime = world
             .get_resource::<RuntimeAssets>()
             .and_then(|assets| assets.get(reference));
@@ -313,31 +412,45 @@ fn state_of(ctx: &mut EngineCtx, reference: &str) -> Result<AssetState> {
             .get_resource::<RuntimeAssets>()
             .and_then(|assets| assets.type_name(reference))
             .map(str::to_string);
-        let state = world
-            .get_resource::<AssetServer>()
-            .and_then(|server| server.get_load_state(handle.id()));
+        let state = if renders {
+            state_label(
+                world
+                    .get_resource::<AssetServer>()
+                    .and_then(|server| server.get_load_state(handle.id())),
+            )
+        } else {
+            "loaded"
+        };
         return Ok(AssetState {
             reference: reference.to_string(),
-            state: state_label(state),
+            state,
             asset_type,
         });
     }
-    let asset_type = check_path(ctx, reference)?;
-    let state = {
+    let asset_type = check_path_syntax(reference)?;
+    let state = if renders {
         let world = ctx.world();
         let path_id = bevy::asset::AssetPath::from(reference.to_string());
-        world
+        let st = world
             .get_resource::<AssetServer>()
             .and_then(|server| server.get_path_id(path_id))
             .and_then(|id| {
                 world
                     .get_resource::<AssetServer>()
                     .and_then(|server| server.get_load_state(id))
-            })
-    };
-    let state = match state {
-        Some(state) => state_label(Some(state)),
-        None => "not_requested",
+            });
+        match st {
+            Some(state) => state_label(Some(state)),
+            None => "not_requested",
+        }
+    } else if ctx
+        .world()
+        .get_resource::<NoRenderAssetCache>()
+        .is_some_and(|c| c.loaded.contains_key(reference))
+    {
+        "loaded"
+    } else {
+        "not_requested"
     };
     Ok(AssetState {
         reference: reference.to_string(),
@@ -400,26 +513,80 @@ pub struct InspectParams {
 
 fn inspect(ctx: &mut EngineCtx, params: InspectParams) -> Result<Value> {
     if RuntimeAssets::looks_like_key(&params.reference) {
-        let kind = ctx
-            .world()
-            .get_resource::<RuntimeAssets>()
-            .and_then(|assets| assets.type_name(&params.reference));
-        return match kind {
-            Some(kind) => {
-                Ok(json!({ "ref": params.reference, "kind": "runtime", "asset_type": kind }))
+        let world = ctx.world();
+        let entry = world.get_resource::<RuntimeAssets>().and_then(|assets| {
+            let kind = assets.type_name(&params.reference)?.to_string();
+            let (handle, type_id) = assets.get(&params.reference)?;
+            Some((kind, handle.clone(), type_id))
+        });
+        return match entry {
+            Some((kind, handle, type_id)) => {
+                let mut out = serde_json::Map::new();
+                out.insert("ref".into(), json!(params.reference));
+                out.insert("kind".into(), json!("runtime"));
+                out.insert("asset_type".into(), json!(kind));
+                if type_id == std::any::TypeId::of::<Image>()
+                    && let Some(img) = world
+                        .get_resource::<Assets<Image>>()
+                        .and_then(|a| a.get(&handle.clone().typed::<Image>()))
+                {
+                    out.insert("width".into(), json!(img.width()));
+                    out.insert("height".into(), json!(img.height()));
+                } else if type_id == std::any::TypeId::of::<bevy::audio::AudioSource>()
+                    && let Some(src) = world
+                        .get_resource::<Assets<bevy::audio::AudioSource>>()
+                        .and_then(|a| a.get(&handle.clone().typed::<bevy::audio::AudioSource>()))
+                    && let Some(wav) =
+                        crate::headless::virtual_audio::parse_wav_metadata(&src.bytes)
+                {
+                    out.insert("channels".into(), json!(wav.channels));
+                    out.insert("sample_rate".into(), json!(wav.sample_rate));
+                    out.insert("bits_per_sample".into(), json!(wav.bits_per_sample));
+                    out.insert("duration_secs".into(), json!(wav.duration_secs));
+                }
+                Ok(Value::Object(out))
             }
             None => Err(EngineError::not_found("runtime asset", &params.reference)),
         };
     }
-    let asset_type = check_path(ctx, &params.reference)?;
+    let asset_type = check_path_syntax(&params.reference)?;
     let full = ctx.session().asset_root.join(&params.reference);
     let bytes = std::fs::metadata(&full)
         .ok()
         .filter(|m| m.is_file())
         .map(|m| m.len());
-    Ok(
-        json!({ "ref": params.reference, "kind": "file", "exists": bytes.is_some(), "bytes": bytes, "asset_type": asset_type }),
-    )
+    let mut out = serde_json::Map::new();
+    out.insert("ref".into(), json!(params.reference));
+    out.insert("kind".into(), json!("file"));
+    out.insert("exists".into(), json!(bytes.is_some()));
+    out.insert("bytes".into(), json!(bytes));
+    out.insert("asset_type".into(), json!(asset_type));
+    if bytes.is_some() {
+        let ext = extension(&params.reference);
+        match ext.as_str() {
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => {
+                if let Ok(dyn_img) = image::open(&full) {
+                    let rgba = dyn_img.to_rgba8();
+                    out.insert("width".into(), json!(rgba.width()));
+                    out.insert("height".into(), json!(rgba.height()));
+                    let colors = crate::screenshot::dominant_colors(&rgba);
+                    out.insert("colors".into(), json!(colors));
+                }
+            }
+            "wav" => {
+                if let Ok(raw) = std::fs::read(&full)
+                    && let Some(wav) = crate::headless::virtual_audio::parse_wav_metadata(&raw)
+                {
+                    out.insert("channels".into(), json!(wav.channels));
+                    out.insert("sample_rate".into(), json!(wav.sample_rate));
+                    out.insert("bits_per_sample".into(), json!(wav.bits_per_sample));
+                    out.insert("duration_secs".into(), json!(wav.duration_secs));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(Value::Object(out))
 }
 
 // ------------------------------------------------------------------ procedural assets
@@ -1218,14 +1385,31 @@ fn build_pixel_art_asset(params: &CreatePixelArtParams) -> Result<(Image, u32, u
     Ok((image, out_w, out_h))
 }
 
-fn create_pixel_art(ctx: &mut EngineCtx, params: CreatePixelArtParams) -> Result<Value> {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CreatedPixelArtResult {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+}
+
+fn create_pixel_art(
+    ctx: &mut EngineCtx,
+    params: CreatePixelArtParams,
+) -> Result<CreatedPixelArtResult> {
     let (image, width, height) = build_pixel_art_asset(&params)?;
     let bytes = image_bytes(width, height);
     let recipe = pure_spec::replay::AssetRecipe::PixelArt {
         params: serde_json::to_value(&params).unwrap_or(Value::Null),
     };
     let reference = register_asset(ctx, "texture", image, bytes, Some(recipe))?;
-    Ok(json!({ "ref": reference, "width": width, "height": height, "bytes": bytes }))
+    Ok(CreatedPixelArtResult {
+        reference,
+        width,
+        height,
+        bytes,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1256,6 +1440,17 @@ pub struct CreateSfxParams {
     pub sample_rate: Option<u32>,
     #[serde(default)]
     pub seed: Option<u64>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CreatedSfxResult {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub sample_rate: u32,
+    pub duration_secs: f32,
+    pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
 }
 
 fn build_sfx_wav(params: &CreateSfxParams) -> Result<(Vec<u8>, u32, f32)> {
@@ -1343,7 +1538,7 @@ fn build_sfx_wav(params: &CreateSfxParams) -> Result<(Vec<u8>, u32, f32)> {
     Ok((wav, sample_rate, dur))
 }
 
-fn create_sfx(ctx: &mut EngineCtx, params: CreateSfxParams) -> Result<Value> {
+fn create_sfx(ctx: &mut EngineCtx, params: CreateSfxParams) -> Result<CreatedSfxResult> {
     let (wav, sample_rate, dur) = build_sfx_wav(&params)?;
     let bytes = wav.len() as u64;
     let src = bevy::audio::AudioSource { bytes: wav.into() };
@@ -1351,13 +1546,13 @@ fn create_sfx(ctx: &mut EngineCtx, params: CreateSfxParams) -> Result<Value> {
         params: serde_json::to_value(&params).unwrap_or(Value::Null),
     };
     let reference = register_asset(ctx, "sfx", src, bytes, Some(recipe))?;
-    Ok(json!({
-        "ref": reference,
-        "sample_rate": sample_rate,
-        "duration_secs": dur,
-        "bytes": bytes,
-        "preset": params.preset,
-    }))
+    Ok(CreatedSfxResult {
+        reference,
+        sample_rate,
+        duration_secs: dur,
+        bytes,
+        preset: params.preset,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1415,11 +1610,10 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(inspect);
 
     registry
-        .capability::<LoadParams, Value>("asset.load", "Load a file asset and wait until it and its dependencies are ready")
-        .description("Returns `{ \"path\", \"loaded\": true, \"asset_type\" }` when done, or `NOT_FOUND` when the loader failed (the loader's message is in `log.errors`).")
+        .capability::<LoadParams, Value>("asset.load", "Load a file asset (async with renderer, sync decode/verify in `no_render`)")
+        .description("Returns `{ \"path\", \"loaded\": true, \"asset_type\" }` when done, or `NOT_FOUND` when missing/failed. In `no_render`, decodes images/audio synchronously and validates file existence.")
         .example("a sprite sheet", json!({ "path": "sprites/player.png" }))
         .permission(permission::FS_READ)
-        .requires("assets")
         .async_op(pure_spec::registry::accepted_envelope_schema())
         .handler(load);
 
@@ -1439,7 +1633,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(create_texture);
 
     registry
-        .capability::<CreatePixelArtParams, Value>(
+        .capability::<CreatePixelArtParams, CreatedPixelArtResult>(
             "asset.create_pixel_art",
             "Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)",
         )
@@ -1454,7 +1648,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(create_pixel_art);
 
     registry
-        .capability::<CreateSfxParams, Value>(
+        .capability::<CreateSfxParams, CreatedSfxResult>(
             "asset.create_sfx",
             "Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)",
         )

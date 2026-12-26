@@ -137,11 +137,8 @@ fn set_ambient(ctx: &mut EngineCtx, params: AmbientParams) -> Result<Value> {
         Some(color) => Some(color_from_json(color, "color")?),
         None => None,
     };
-    let Some(mut ambient) = ctx.world().get_resource_mut::<GlobalAmbientLight>() else {
-        return Err(EngineError::unsupported(
-            "`render.set_ambient` needs a renderer: run with `--headless` or a window",
-        ));
-    };
+    ctx.world().init_resource::<GlobalAmbientLight>();
+    let mut ambient = ctx.world().resource_mut::<GlobalAmbientLight>();
     if let Some((r, g, b, a)) = color {
         ambient.color = Color::srgba(r, g, b, a);
     }
@@ -153,7 +150,7 @@ fn set_ambient(ctx: &mut EngineCtx, params: AmbientParams) -> Result<Value> {
     Ok(json!({ "brightness": ambient.brightness as f64 }))
 }
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use bevy::{
     camera::Projection,
@@ -161,7 +158,7 @@ use bevy::{
     math::{Mat4, Vec2, Vec3, Vec4},
     prelude::{GlobalTransform, Mesh2d, Mesh3d, Sprite, Transform},
     transform::helper::TransformHelper,
-    ui::{ComputedNode, Node, PositionType, UiGlobalTransform, Val},
+    ui::Node,
     ui_widgets::Button,
 };
 
@@ -171,12 +168,12 @@ use crate::{
     entity_id,
 };
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize, JsonSchema)]
 pub struct CameraSummary {
     pub entity: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    pub projection: &'static str,
+    pub projection: String,
     pub viewport: [u32; 2],
     pub translation: [f32; 3],
     pub forward: [f32; 3],
@@ -287,15 +284,15 @@ pub struct UnprojectResult {
     pub viewport: [u32; 2],
 }
 
-struct CameraMatrices {
-    entity: Entity,
-    key: Option<String>,
-    projection_kind: &'static str,
-    viewport: [u32; 2],
-    translation: Vec3,
-    forward: Vec3,
-    view_proj: Mat4,
-    inv_view_proj: Mat4,
+pub(crate) struct CameraMatrices {
+    pub(crate) entity: Entity,
+    pub(crate) key: Option<String>,
+    pub(crate) projection_kind: String,
+    pub(crate) viewport: [u32; 2],
+    pub(crate) translation: Vec3,
+    pub(crate) forward: Vec3,
+    pub(crate) view_proj: Mat4,
+    pub(crate) inv_view_proj: Mat4,
 }
 
 fn round2(v: f32) -> f32 {
@@ -314,7 +311,7 @@ fn round3(v: f32) -> f32 {
     }
 }
 
-fn global_transform_matrix(world: &mut World, entity: Entity) -> Mat4 {
+pub(crate) fn global_transform_matrix(world: &mut World, entity: Entity) -> Mat4 {
     let computed = {
         let mut state = SystemState::<TransformHelper>::new(world);
         state
@@ -334,7 +331,7 @@ fn global_transform_matrix(world: &mut World, entity: Entity) -> Mat4 {
     Mat4::IDENTITY
 }
 
-fn resolve_camera(
+pub(crate) fn resolve_camera(
     world: &mut World,
     viewport: [u32; 2],
     camera_ref: Option<&EntityRef>,
@@ -391,11 +388,11 @@ fn resolve_camera(
             Projection::Perspective(_) => "perspective",
             Projection::Custom(_) => "custom",
         };
-        (kind, copy.get_clip_from_view())
+        (kind.to_string(), copy.get_clip_from_view())
     } else if let Some(cam) = world.get::<Camera>(cam_entity) {
-        ("custom", cam.clip_from_view())
+        ("custom".to_string(), cam.clip_from_view())
     } else {
-        ("custom", Mat4::IDENTITY)
+        ("custom".to_string(), Mat4::IDENTITY)
     };
     let cam_mat = global_transform_matrix(world, cam_entity);
     let (_, rot, translation) = cam_mat.to_scale_rotation_translation();
@@ -417,7 +414,7 @@ fn resolve_camera(
     })
 }
 
-fn project_point(cam: &CameraMatrices, world_pos: Vec3) -> (Vec2, Vec3, bool) {
+pub(crate) fn project_point(cam: &CameraMatrices, world_pos: Vec3) -> (Vec2, Vec3, bool) {
     let clip: Vec4 = cam.view_proj * world_pos.extend(1.0);
     let behind = clip.w <= 1e-6;
     if behind {
@@ -459,14 +456,14 @@ fn classify_rect(
     }
 }
 
-fn project_box(
+pub(crate) fn project_box(
     cam: &CameraMatrices,
     mat: Mat4,
     center_local: Vec3,
     half: Vec3,
 ) -> (Vec2, Vec3, [f32; 4], &'static str, f64) {
     let center_world = mat.transform_point3(center_local);
-    let (center_screen, center_ndc, center_behind) = project_point(cam, center_world);
+    let (center_screen, center_ndc, _center_behind) = project_point(cam, center_world);
     let mut min_x = f32::INFINITY;
     let mut min_y = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;
@@ -492,7 +489,7 @@ fn project_box(
             }
         }
     }
-    let all_behind = behind_count == 8 || center_behind && behind_count >= 4;
+    let all_behind = behind_count == 8;
     let rect = if all_behind || !min_x.is_finite() {
         [0.0, 0.0, 0.0, 0.0]
     } else {
@@ -515,6 +512,35 @@ fn project_box(
         ((area as f64) / ((vw * vh).max(1.0) as f64) * 10_000.0).round() / 10_000.0
     };
     (center_screen, center_ndc, rect, vis, coverage)
+}
+
+pub(crate) fn mesh_local_bounds(
+    world: &World,
+    handle: &bevy::asset::Handle<bevy::mesh::Mesh>,
+) -> Option<(Vec3, Vec3)> {
+    let mesh = world
+        .get_resource::<bevy::prelude::Assets<bevy::mesh::Mesh>>()?
+        .get(handle)?;
+    let pts = match mesh.attribute(bevy::mesh::Mesh::ATTRIBUTE_POSITION)? {
+        bevy::mesh::VertexAttributeValues::Float32x3(v) => v,
+        _ => return None,
+    };
+    if pts.is_empty() {
+        return None;
+    }
+    let mut mn = Vec3::splat(f32::INFINITY);
+    let mut mx = Vec3::splat(f32::NEG_INFINITY);
+    for &[x, y, z] in pts {
+        if x.is_finite() && y.is_finite() && z.is_finite() {
+            let p = Vec3::new(x, y, z);
+            mn = mn.min(p);
+            mx = mx.max(p);
+        }
+    }
+    if !mn.is_finite() || !mx.is_finite() {
+        return None;
+    }
+    Some(((mn + mx) * 0.5, (mx - mn) * 0.5))
 }
 
 fn grid_cell(screen: Vec2, viewport: [u32; 2]) -> &'static str {
@@ -547,46 +573,6 @@ fn grid_cell(screen: Vec2, viewport: [u32; 2]) -> &'static str {
     }
 }
 
-fn val_px(val: Val, full: f32) -> f32 {
-    match val {
-        Val::Px(v) => v,
-        Val::Percent(p) => full * p / 100.0,
-        Val::Vw(p) => full * p / 100.0,
-        Val::Vh(p) => full * p / 100.0,
-        _ => 0.0,
-    }
-}
-
-fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
-    let ax1 = a[0] + a[2];
-    let ay1 = a[1] + a[3];
-    let bx1 = b[0] + b[2];
-    let by1 = b[1] + b[3];
-    a[2] > 0.0
-        && a[3] > 0.0
-        && b[2] > 0.0
-        && b[3] > 0.0
-        && a[0] < bx1
-        && ax1 > b[0]
-        && a[1] < by1
-        && ay1 > b[1]
-}
-
-fn is_ancestor(world: &World, ancestor: Entity, mut candidate: Entity) -> bool {
-    let mut guard = 0usize;
-    while let Some(parent) = world.get::<ChildOf>(candidate).map(ChildOf::parent) {
-        if parent == ancestor {
-            return true;
-        }
-        candidate = parent;
-        guard += 1;
-        if guard > 128 {
-            break;
-        }
-    }
-    false
-}
-
 /// Compute a CPU-only semantic viewport snapshot (works in `no_render`, `headless`, and `windowed`).
 pub(crate) fn collect_viewport_snapshot(
     ctx: &mut EngineCtx,
@@ -615,12 +601,12 @@ pub(crate) fn collect_viewport_snapshot(
         out
     };
 
+    let ui_layout = crate::headless::ui_layout_cpu::solve_ui_layout(world, viewport);
+
     let mut entities = Vec::new();
     let mut grid_3x3: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut ui = Vec::new();
-    let mut ui_entity_ids = Vec::new();
-    let vw = viewport[0] as f32;
-    let vh = viewport[1] as f32;
+    let mut target_ui_ids = std::collections::HashSet::new();
 
     for e in targets {
         if e == cam.entity {
@@ -630,71 +616,17 @@ pub(crate) fn collect_viewport_snapshot(
         let name = world.get::<Name>(e).map(|n| n.as_str().to_string());
         let parent = world.get::<ChildOf>(e).map(ChildOf::parent);
 
-        if let Some(node) = world.get::<Node>(e).cloned() {
+        if world.get::<Node>(e).is_some() {
             let text = world.get::<bevy::prelude::Text>(e).map(|t| t.0.clone());
             let is_button = world.get::<Button>(e).is_some();
-            let rect = if let (Some(computed), Some(ugt)) = (
-                world.get::<ComputedNode>(e),
-                world.get::<UiGlobalTransform>(e),
-            ) && computed.size.x > 0.0
-                && computed.size.y > 0.0
-            {
-                let inv = if computed.inverse_scale_factor > 0.0 {
-                    computed.inverse_scale_factor
-                } else {
-                    1.0
-                };
-                let size = computed.size * inv;
-                let center = ugt.affine().translation * inv;
-                [
-                    round2(center.x - size.x * 0.5),
-                    round2(center.y - size.y * 0.5),
-                    round2(size.x),
-                    round2(size.y),
-                ]
-            } else {
-                // Fallback for `no_render` mode or frame-0 before UI layout runs.
-                let x = if node.position_type == PositionType::Absolute {
-                    val_px(node.left, vw)
-                } else {
-                    0.0
-                };
-                let y = if node.position_type == PositionType::Absolute {
-                    val_px(node.top, vh)
-                } else {
-                    0.0
-                };
-                let mut w = val_px(node.width, vw);
-                let mut h = val_px(node.height, vh);
-                if w <= 0.0
-                    && let Some(t) = &text
-                {
-                    let fs = world
-                        .get::<bevy::text::TextFont>(e)
-                        .map(|f| match f.font_size {
-                            bevy::text::FontSize::Px(px) => px,
-                            _ => 20.0,
-                        })
-                        .unwrap_or(20.0);
-                    w = (t.chars().count().max(1) as f32) * fs * 0.55;
-                    if h <= 0.0 {
-                        h = fs * 1.25;
-                    }
-                }
-                [round2(x), round2(y), round2(w.max(0.0)), round2(h.max(0.0))]
+            let (rect, offscreen, clipped) = match ui_layout.by_entity.get(&e) {
+                Some(b) => (b.rect, b.offscreen, b.clipped),
+                None => ([0.0, 0.0, 0.0, 0.0], false, false),
             };
-            let offscreen = rect[0] + rect[2] <= 0.0
-                || rect[1] + rect[3] <= 0.0
-                || rect[0] >= vw
-                || rect[1] >= vh;
-            let clipped = !offscreen
-                && (rect[0] < 0.0
-                    || rect[1] < 0.0
-                    || rect[0] + rect[2] > vw
-                    || rect[1] + rect[3] > vh);
-            ui_entity_ids.push(e);
+            let eid = entity_id::encode(e);
+            target_ui_ids.insert(eid.clone());
             ui.push(UiViewportRow {
-                entity: entity_id::encode(e),
+                entity: eid,
                 key,
                 parent: parent.map(entity_id::encode),
                 text,
@@ -729,17 +661,32 @@ pub(crate) fn collect_viewport_snapshot(
         let world_pos = mat.transform_point3(Vec3::ZERO);
 
         let (center_local, half) = if let Some(sprite) = world.get::<Sprite>(e) {
-            let size = sprite.custom_size.unwrap_or(Vec2::splat(32.0));
-            (Vec3::ZERO, Vec3::new(size.x * 0.5, size.y * 0.5, 0.0))
+            let size = sprite
+                .custom_size
+                .or_else(|| {
+                    world
+                        .get_resource::<bevy::prelude::Assets<bevy::image::Image>>()
+                        .and_then(|imgs| imgs.get(&sprite.image))
+                        .map(|img| Vec2::new(img.width() as f32, img.height() as f32))
+                })
+                .unwrap_or(Vec2::splat(32.0));
+            let anchor_offset = world
+                .get::<bevy::sprite::Anchor>(e)
+                .map(|a| -a.as_vec() * size)
+                .unwrap_or(Vec2::ZERO);
+            (
+                Vec3::new(anchor_offset.x, anchor_offset.y, 0.0),
+                Vec3::new(size.x * 0.5, size.y * 0.5, 0.0),
+            )
         } else if let Some(col) = &collider {
             (
                 Vec3::new(col.offset[0], col.offset[1], 0.0),
                 Vec3::new(col.size[0] * 0.5, col.size[1] * 0.5, 0.0),
             )
-        } else if has_mesh3d {
-            (Vec3::ZERO, Vec3::splat(0.5))
-        } else if has_mesh2d {
-            (Vec3::ZERO, Vec3::new(16.0, 16.0, 0.0))
+        } else if let Some(mesh3d) = world.get::<Mesh3d>(e) {
+            mesh_local_bounds(world, &mesh3d.0).unwrap_or((Vec3::ZERO, Vec3::splat(0.5)))
+        } else if let Some(mesh2d) = world.get::<Mesh2d>(e) {
+            mesh_local_bounds(world, &mesh2d.0).unwrap_or((Vec3::ZERO, Vec3::new(16.0, 16.0, 0.0)))
         } else {
             (Vec3::ZERO, Vec3::ZERO)
         };
@@ -783,43 +730,29 @@ pub(crate) fn collect_viewport_snapshot(
         });
     }
 
-    let mut ui_issues = Vec::new();
-    let mut reported_pairs = HashSet::new();
-    for (i, row) in ui.iter().enumerate() {
-        if row.offscreen {
-            ui_issues.push(UiIssue {
-                kind: "out_of_bounds",
-                entities: vec![row.entity.clone()],
-                detail: format!(
-                    "UI rect {:?} is completely outside viewport {}x{}",
-                    row.rect, viewport[0], viewport[1]
-                ),
-            });
-        } else if row.clipped {
-            ui_issues.push(UiIssue {
-                kind: "clipped",
-                entities: vec![row.entity.clone()],
-                detail: format!(
-                    "UI rect {:?} extends past viewport {}x{}",
-                    row.rect, viewport[0], viewport[1]
-                ),
-            });
-        }
-        for (j, other) in ui.iter().enumerate().skip(i + 1) {
-            let ea = ui_entity_ids[i];
-            let eb = ui_entity_ids[j];
-            if is_ancestor(world, ea, eb) || is_ancestor(world, eb, ea) {
-                continue;
-            }
-            if rects_overlap(row.rect, other.rect) && reported_pairs.insert((i, j)) {
-                ui_issues.push(UiIssue {
-                    kind: "overlap",
-                    entities: vec![row.entity.clone(), other.entity.clone()],
-                    detail: format!("UI rects {:?} and {:?} overlap", row.rect, other.rect),
-                });
-            }
-        }
-    }
+    // Use visibility-aware, Taffy-solved visual lint for UI issues (fixes E-06 false positives).
+    let filter_by_targets = !entity_refs.is_empty();
+    let ui_issues: Vec<UiIssue> =
+        crate::headless::semantic::run_visual_lint(world, &ui_layout, viewport, 3.0)
+            .into_iter()
+            .filter_map(|issue| {
+                let kind = match issue.kind.as_str() {
+                    "ui_out_of_bounds" => "out_of_bounds",
+                    "ui_clipped" => "clipped",
+                    "ui_overlap" => "overlap",
+                    _ => return None,
+                };
+                if filter_by_targets && !issue.entities.iter().any(|id| target_ui_ids.contains(id))
+                {
+                    return None;
+                }
+                Some(UiIssue {
+                    kind,
+                    entities: issue.entities,
+                    detail: issue.detail,
+                })
+            })
+            .collect();
 
     Ok(ViewportSummary {
         camera: CameraSummary {
@@ -928,6 +861,331 @@ fn unproject(ctx: &mut EngineCtx, params: UnprojectParams) -> Result<UnprojectRe
     })
 }
 
+fn default_semantic_format() -> String {
+    "json".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_min_contrast() -> f32 {
+    3.0
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticSnapshotParams {
+    /// Output format: `"json"` (default), `"yaml"` (ultra-compact Playwright tree), or `"both"`.
+    #[serde(default = "default_semantic_format")]
+    pub format: String,
+    /// Include hidden (`Display::None` / `Visibility::Hidden`) entities in the tree.
+    #[serde(default)]
+    pub include_hidden: bool,
+    /// Run pure-CPU Visual Readability Lint (WCAG contrast, text overflow, unlit 3D, Z-fighting, UI overlap).
+    #[serde(default = "default_true")]
+    pub include_lint: bool,
+    /// Minimum WCAG 2.1 contrast ratio before reporting `low_contrast` (default 3.0).
+    #[serde(default = "default_min_contrast")]
+    pub min_contrast: f32,
+    /// Optional named slot to store this snapshot as a baseline for `render.semantic_diff`.
+    #[serde(default)]
+    pub save_baseline: Option<String>,
+    /// Optional camera override.
+    #[serde(default)]
+    pub camera: Option<EntityRef>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SemanticSnapshotResult {
+    pub format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaml: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<crate::headless::semantic::SemanticSnapshot>,
+    pub viewport: [u32; 2],
+    pub visual_lint_count: usize,
+    pub sim_step: u64,
+    pub world_rev: u64,
+}
+
+fn semantic_snapshot(
+    ctx: &mut EngineCtx,
+    params: SemanticSnapshotParams,
+) -> Result<SemanticSnapshotResult> {
+    let fmt = params.format.to_ascii_lowercase();
+    if !matches!(fmt.as_str(), "json" | "yaml" | "both") {
+        return Err(EngineError::param_error(
+            "format",
+            "must be `json`, `yaml`, or `both`",
+            None,
+        ));
+    }
+    let min_contrast = if params.min_contrast.is_finite() {
+        params.min_contrast.clamp(1.0, 21.0)
+    } else {
+        3.0
+    };
+    let snap = crate::headless::semantic::collect_semantic_snapshot(
+        ctx,
+        params.camera.as_ref(),
+        params.include_hidden,
+        params.include_lint,
+        min_contrast,
+    )?;
+    ctx.world()
+        .init_resource::<crate::headless::SemanticBaselineStore>();
+    let has_last = ctx
+        .world()
+        .resource::<crate::headless::SemanticBaselineStore>()
+        .last_snapshot
+        .is_some();
+    if params.save_baseline.is_some() || !has_last {
+        crate::headless::semantic::record_semantic_baseline(
+            ctx,
+            params.save_baseline.as_deref(),
+            snap.clone(),
+        );
+    }
+    let viewport = snap.viewport;
+    let visual_lint_count = snap.visual_lint.len();
+    let sim_step = snap.sim_step;
+    let world_rev = snap.world_rev;
+    let yaml = if fmt == "yaml" || fmt == "both" {
+        Some(crate::headless::semantic::format_semantic_yaml(&snap))
+    } else {
+        None
+    };
+    let snapshot = if fmt == "json" || fmt == "both" {
+        Some(snap)
+    } else {
+        None
+    };
+    Ok(SemanticSnapshotResult {
+        format: fmt,
+        yaml,
+        snapshot,
+        viewport,
+        visual_lint_count,
+        sim_step,
+        world_rev,
+    })
+}
+
+fn default_text_mode() -> String {
+    "viewport".to_string()
+}
+
+fn default_text_width() -> usize {
+    64
+}
+
+fn default_text_height() -> usize {
+    24
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextViewParams {
+    /// Projection mode: `"viewport"` (default), `"top_down"`, or `"side_xy"`.
+    #[serde(default = "default_text_mode")]
+    pub mode: String,
+    /// Columns (`24..=140`, default 64).
+    #[serde(default = "default_text_width")]
+    pub width: usize,
+    /// Rows (`10..=60`, default 24).
+    #[serde(default = "default_text_height")]
+    pub height: usize,
+    /// Optional layer filter (`["ui", "entities", "tilemap"]`). Empty renders all layers.
+    #[serde(default)]
+    pub layers: Vec<String>,
+    #[serde(default)]
+    pub camera: Option<EntityRef>,
+}
+
+fn text_view(
+    ctx: &mut EngineCtx,
+    params: TextViewParams,
+) -> Result<crate::headless::text_canvas::TextViewResult> {
+    let mode = params.mode.to_ascii_lowercase();
+    if !matches!(mode.as_str(), "viewport" | "top_down" | "side_xy") {
+        return Err(EngineError::param_error(
+            "mode",
+            "must be `viewport`, `top_down`, or `side_xy`",
+            None,
+        ));
+    }
+    crate::headless::text_canvas::render_text_view(
+        ctx,
+        params.camera.as_ref(),
+        &mode,
+        params.width,
+        params.height,
+        &params.layers,
+    )
+}
+
+fn default_move_threshold() -> f32 {
+    0.05
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticDiffParams {
+    /// Named baseline saved via `render.semantic_snapshot`, or omit to compare against the previous snapshot.
+    #[serde(default)]
+    pub baseline: Option<String>,
+    /// Minimum world movement distance to report in `moved` (default 0.05).
+    #[serde(default = "default_move_threshold")]
+    pub move_threshold: f32,
+    /// Advance the stored baseline to the new snapshot after computing the diff (default true).
+    #[serde(default = "default_true")]
+    pub update_baseline: bool,
+    #[serde(default)]
+    pub camera: Option<EntityRef>,
+}
+
+fn semantic_diff(
+    ctx: &mut EngineCtx,
+    params: SemanticDiffParams,
+) -> Result<crate::headless::semantic::SemanticDiff> {
+    let current = crate::headless::semantic::collect_semantic_snapshot(
+        ctx,
+        params.camera.as_ref(),
+        false,
+        true,
+        3.0,
+    )?;
+    ctx.world()
+        .init_resource::<crate::headless::SemanticBaselineStore>();
+    let (before, last_event_seq, last_audio_seq) = {
+        let store = ctx
+            .world()
+            .resource::<crate::headless::SemanticBaselineStore>();
+        let snap = if let Some(slot) = &params.baseline {
+            match store.named.get(slot) {
+                Some(s) => s.clone(),
+                None => {
+                    return Err(EngineError::not_found("semantic baseline", slot).with_hint(
+                        "save a baseline via `render.semantic_snapshot` with `save_baseline`",
+                    ));
+                }
+            }
+        } else {
+            store
+                .last_snapshot
+                .clone()
+                .unwrap_or_else(|| current.clone())
+        };
+        (snap, store.last_event_seq, store.last_audio_seq)
+    };
+    let events: Vec<Value> = ctx
+        .world()
+        .get_resource::<crate::events::EventHistory>()
+        .map(|h| {
+            h.since(last_event_seq)
+                .into_iter()
+                .map(|r| {
+                    json!({
+                        "seq": r.seq,
+                        "frame": r.frame,
+                        "name": r.name,
+                        "payload": r.payload,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let audio_events = ctx
+        .world()
+        .get_resource::<crate::headless::virtual_audio::VirtualAudioState>()
+        .map(|a| a.since(last_audio_seq))
+        .unwrap_or_default();
+    let threshold = if params.move_threshold.is_finite() {
+        params.move_threshold.max(0.0)
+    } else {
+        0.05
+    };
+    let diff = crate::headless::semantic::diff_semantic_snapshots(
+        &before,
+        &current,
+        threshold,
+        events,
+        audio_events,
+    );
+    if params.update_baseline {
+        crate::headless::semantic::record_semantic_baseline(
+            ctx,
+            params.baseline.as_deref(),
+            current,
+        );
+    }
+    Ok(diff)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetViewportParams {
+    /// Viewport width in logical pixels (`1..=8192`).
+    pub width: u32,
+    /// Viewport height in logical pixels (`1..=8192`).
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SetViewportResult {
+    pub width: u32,
+    pub height: u32,
+    pub mode: &'static str,
+}
+
+fn set_viewport(ctx: &mut EngineCtx, params: SetViewportParams) -> Result<SetViewportResult> {
+    if params.width == 0 || params.width > 8192 {
+        return Err(EngineError::param_error(
+            "width",
+            "must be within 1..=8192",
+            None,
+        ));
+    }
+    if params.height == 0 || params.height > 8192 {
+        return Err(EngineError::param_error(
+            "height",
+            "must be within 1..=8192",
+            None,
+        ));
+    }
+    let mode = {
+        let s = ctx.session();
+        s.width = params.width;
+        s.height = params.height;
+        s.pending_world_rev_bump = true;
+        s.mode
+    };
+    if let Some(target_handle) = ctx
+        .world()
+        .get_resource::<crate::engine::HeadlessTarget>()
+        .map(|t| t.0.clone())
+        && let Some(mut images) = ctx
+            .world()
+            .get_resource_mut::<bevy::prelude::Assets<bevy::image::Image>>()
+        && let Some(mut img) = images.get_mut(&target_handle)
+    {
+        *img = crate::screenshot::make_target(params.width, params.height);
+    }
+    if mode == crate::engine::Mode::Windowed {
+        let mut q = ctx.world().query::<&mut bevy::window::Window>();
+        for mut win in q.iter_mut(ctx.world()) {
+            win.resolution
+                .set(params.width as f32, params.height as f32);
+        }
+    }
+    Ok(SetViewportResult {
+        width: params.width,
+        height: params.height,
+        mode: mode.as_str(),
+    })
+}
+
 pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry
         .capability::<(), RenderInfo>(
@@ -950,21 +1208,61 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
 
     registry
         .capability::<AmbientParams, Value>("render.set_ambient", "Adjust the ambient light")
-        .description("With no ambient light, surfaces facing away from every light are black. 3D scenes usually want a brightness of a few hundred.")
+        .description("With no ambient light, surfaces facing away from every light are black. 3D scenes usually want a brightness of a few hundred. Works in all modes including `no_render`.")
         .example("soft daylight", json!({ "color": "#ffffff", "brightness": 300.0 }))
         .permission(permission::ENGINE_CONTROL)
-        .requires("render")
         .handler(set_ambient);
 
     registry
         .capability::<ViewportSummaryParams, ViewportSummary>(
             "render.viewport_summary",
-            "CPU semantic viewport snapshot: screen rects, visibility, 3x3 grid, and UI overlap checks",
+            "CPU viewport snapshot: screen rects, 3x3 grid, Taffy UI checks",
         )
-        .description("Works in all modes including `no_render`. Gives low-token spatial awareness of camera framing and UI layout issues.")
+        .description("Works in all modes including `no_render`. Uses pure-CPU Taffy layout so UI checks have zero false positives.")
         .danger(Danger::ReadOnly)
         .example("full viewport snapshot", json!({}))
         .handler(viewport_summary);
+
+    registry
+        .capability::<SemanticSnapshotParams, SemanticSnapshotResult>(
+            "render.semantic_snapshot",
+            "Game ARIA tree, spatial semantics, and CPU Visual Lint (JSON/YAML)",
+        )
+        .description("Zero-GPU semantic perception for vision-less AI models: nested UI roles/occlusion/progress, camera-relative world bearings/LOS occlusion, and WCAG/overflow/unlit/Z-fighting lint.")
+        .danger(Danger::ReadOnly)
+        .example("compact yaml tree", json!({ "format": "yaml" }))
+        .example("json with baseline", json!({ "format": "json", "save_baseline": "start" }))
+        .handler(semantic_snapshot);
+
+    registry
+        .capability::<TextViewParams, crate::headless::text_canvas::TextViewResult>(
+            "render.text_view",
+            "CPU ASCII spatial canvas (viewport, top_down, side_xy) with legend",
+        )
+        .description("Zero-GPU spatial map for vision-less AI models to verify layout, level geometry, and relative placement.")
+        .danger(Danger::ReadOnly)
+        .example("viewport canvas", json!({ "mode": "viewport", "width": 64, "height": 20 }))
+        .example("top-down map", json!({ "mode": "top_down", "width": 48, "height": 18 }))
+        .handler(text_view);
+
+    registry
+        .capability::<SemanticDiffParams, crate::headless::semantic::SemanticDiff>(
+            "render.semantic_diff",
+            "Structured Action Delta since previous/named semantic snapshot",
+        )
+        .description("Reports spawned/despawned/moved entities, UI text/visibility changes, new/resolved lint issues, events, and audio cues since the baseline.")
+        .danger(Danger::ReadOnly)
+        .example("diff from last snapshot", json!({}))
+        .handler(semantic_diff);
+
+    registry
+        .capability::<SetViewportParams, SetViewportResult>(
+            "render.set_viewport",
+            "Resize logical viewport at runtime for responsive UI/camera tests",
+        )
+        .example("mobile portrait", json!({ "width": 390, "height": 844 }))
+        .permission(permission::ENGINE_CONTROL)
+        .handler(set_viewport);
 
     registry
         .capability::<ProjectParams, ProjectResult>(

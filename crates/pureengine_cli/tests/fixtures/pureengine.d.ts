@@ -13,8 +13,10 @@ interface Engine {
   audio: EngineGroup_audio;
   collision: EngineGroup_collision;
   data: EngineGroup_data;
+  event: EngineGroup_event;
   experiment: EngineGroup_experiment;
   input: EngineGroup_input;
+  interact: EngineGroup_interact;
   operation: EngineGroup_operation;
   registry: EngineGroup_registry;
   render: EngineGroup_render;
@@ -35,13 +37,13 @@ interface RendererInfo { adapter: string; backend: string; device_type: string; 
 interface AppInfo { engine: string; bevy: string; mode: string; frame: number; uptime_secs: number; paused: boolean; stepping: number; project?: ProjectInfo | null; languages: string[]; scripts: number; capabilities: number; window?: WindowInfo | null; renderer?: RendererInfo | null; world_tainted: boolean; }
 interface Paused { paused: boolean; stepping: number; }
 interface QuitParams { code?: number; }
-interface ScreenshotParams { path?: string | null; ascii?: boolean; annotate?: string[]; }
+interface ScreenshotParams { path?: string | null; ascii?: boolean; annotate?: string[]; mode?: string | null; }
 interface ScreenshotDiffParams { baseline: string; current: string; tolerance?: number; max_diff_ratio?: number; ignore_rects?: number[][]; diff_out?: string | null; }
 interface ScreenshotDiffResult { matched: boolean; size_mismatch: boolean; width: number; height: number; baseline_size: number[]; current_size: number[]; total_pixels: number; ignored_pixels: number; diff_pixels: number; diff_ratio: number; mae: number; rmse: number; max_channel_diff: number; diff_path?: string | null; }
 interface SetWindowParams { title?: string | null; width?: number | null; height?: number | null; visible?: boolean | null; }
 interface Stats { frame: number; fps: number; delta_secs: number; paused: boolean; entities: number; capability_calls: number; capability_errors: number; scripts: number; script_errors: number; runtime_assets: number; log_entries: number; pending_wait_ms_total: number; pending_by_capability: Record<string, unknown>; world_rev: number; sim_step: number; session_id: string; }
 interface StepParams { frames?: number; dt?: number | null; }
-type StepUntilCondition = { kind: "event"; name: string; } | { kind: "data"; key: string; op: CompareOp; value?: unknown; } | { kind: "entity"; key?: string | null; entity?: string | null; exists?: boolean | null; component?: string | null; field?: string | null; op?: CompareOp | null; value?: unknown; } | { kind: "error"; } | { kind: "invariant_violation"; };
+type StepUntilCondition = { kind: "event"; name: string; payload_match?: unknown; } | { kind: "data"; key: string; op: CompareOp; value?: unknown; } | { kind: "entity"; key?: string | null; entity?: string | null; exists?: boolean | null; component?: string | null; field?: string | null; op?: CompareOp | null; value?: unknown; } | { kind: "ui"; key?: string | null; text?: string | null; role?: string | null; state?: string | null; contains?: string | null; } | { kind: "audio"; path_contains: string; } | { kind: "error"; } | { kind: "invariant_violation"; };
 type CompareOp = "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "exists";
 type MatchMode = "any" | "all";
 interface StepUntilParams { max_frames: number; dt?: number | null; until: StepUntilCondition[]; match_mode?: MatchMode; }
@@ -51,7 +53,9 @@ type CreateMaterial3dParams = Record<string, unknown>;
 interface CreateMeshParams { shape: string; size?: number | null; radius?: number | null; half_width?: number | null; half_height?: number | null; height?: number | null; tube_radius?: number | null; sides?: number; positions?: number[][] | null; normals?: number[][] | null; uvs?: number[][] | null; indices?: number[] | null; heights?: number[][] | null; cell_size?: number | null; height_scale?: number | null; }
 interface CreatedMesh { ref: string; shape: string; vertices: number; indices: number; }
 interface CreatePixelArtParams { palette?: Record<string, unknown>; rows?: string[]; scale?: number; pattern?: string | null; width?: number | null; height?: number | null; color?: string | [number, number, number] | [number, number, number, number]; color_b?: unknown; cell_size?: number | null; seed?: number | null; }
+interface CreatedPixelArtResult { ref: string; width: number; height: number; bytes: number; }
 interface CreateSfxParams { preset?: string | null; waveform?: string | null; freq_start?: number | null; freq_end?: number | null; duration_secs?: number | null; attack_secs?: number | null; decay_secs?: number | null; volume?: number | null; sample_rate?: number | null; seed?: number | null; }
+interface CreatedSfxResult { ref: string; sample_rate: number; duration_secs: number; bytes: number; preset?: string | null; }
 interface CreateTextureParams { width: number; height: number; color?: string | [number, number, number] | [number, number, number, number]; }
 interface FilesParams { extension?: string | null; search?: string | null; limit?: number; offset?: number; }
 interface FilesResult { root: string; count: number; files: string[]; }
@@ -63,7 +67,10 @@ interface ReleaseParams { ref: string; force?: boolean; }
 interface AssetState { ref: string; state: string; asset_type?: string | null; }
 interface StatusParams { assets?: string[]; }
 interface StatusResult { ready: boolean; assets: AssetState[]; }
-interface Playing { entity: string; name?: string | null; state: string; volume?: number | null; speed?: number | null; }
+interface AudioHistoryEvent { seq: number; action: string; entity: string; path: string; name?: string | null; sim_step: number; frame: number; volume: number; }
+interface HistoryParams { limit?: number; since_seq?: number | null; action?: string | null; }
+interface HistoryResult { events: AudioHistoryEvent[]; count: number; latest_seq: number; }
+interface Playing { entity: string; name?: string | null; path?: string | null; state: string; volume?: number | null; speed?: number | null; elapsed_secs?: number | null; duration_secs?: number | null; }
 interface AudioListResultListResult { playing: Playing[]; count: number; }
 type EntityRef = string | number;
 interface EntityParams { entity: EntityRef; }
@@ -72,12 +79,24 @@ interface SetVolumeParams { entity: EntityRef; volume: number; }
 interface OverlapParams { entity: EntityRef; with?: string[]; without?: string[]; offset?: number; limit?: number; }
 interface OverlapResult { count: number; entities: string[]; }
 interface DataDeleteParams { namespace?: string; key?: string | null; }
+interface DataDeleteResult { namespace: string; key?: string | null; deleted: boolean; bytes_used: number; rev: number; }
+interface DataGetResult { namespace: string; key?: string | null; exists: boolean; value: unknown; rev: number; }
 interface DataListParams { namespace?: string | null; }
 interface DataLoadParams { path: string; merge?: boolean; }
+interface DataLoadResult { path: string; bytes_used: number; sha256: string; }
 interface RngNextParams { stream?: string; kind?: string; min?: number | null; max?: number | null; }
+interface RngNextResult { stream: string; kind: string; value: unknown; draws: number; }
 interface RngSeedParams { stream?: string; seed: number; }
+interface RngSeedResult { stream: string; seed: number; draws: number; }
 interface DataSaveParams { path: string; namespace?: string | null; }
+interface DataSaveResult { path: string; bytes: number; sha256: string; }
 interface DataSetParams { namespace?: string; key: string; value: unknown; }
+interface DataSetResult { namespace: string; key: string; bytes_used: number; rev: number; }
+interface EmitParams { name: string; payload?: unknown; }
+interface EmitResult { ok: boolean; seq: number; name: string; sim_step: number; frame: number; }
+interface EventRecord { seq: number; sim_step: number; frame: number; name: string; payload: unknown; }
+interface RecentParams { limit?: number; name?: string | null; since_seq?: number | null; }
+interface RecentResult { events: EventRecord[]; count: number; latest_seq: number; }
 interface AttachedFeatureScope { exp_id: string; variant_id: string; layer_id: string; slot?: string | null; script_ids: string[]; attached_at_rev: number; }
 type EmptyParams = Record<string, unknown>;
 interface AssignmentResult { diversion_id: string; snapshot_hash: string; overridden: boolean; active_layers: unknown; attached_scopes: AttachedFeatureScope[]; }
@@ -98,7 +117,27 @@ interface MouseButtonParams { button: string; down?: boolean; }
 interface MouseMoveParams { x: number; y: number; delta?: number[] | null; }
 interface MouseWheelParams { x?: number; y?: number; unit?: string; }
 interface OkResult { ok: boolean; }
+interface SequenceStep { at_frame: number; key?: string | null; down?: boolean | null; tap?: number | null; mouse_move?: number[] | null; mouse_button?: string | null; release_all?: boolean; }
+interface SequenceParams { steps: SequenceStep[]; }
+interface SequenceResult { scheduled: number; max_frame: number; }
 interface InputState { keys: string[]; just_pressed_keys: string[]; just_released_keys: string[]; mouse_buttons: string[]; just_pressed_mouse: string[]; just_released_mouse: string[]; mouse_motion: number[]; mouse_scroll: number[]; }
+interface TapParams { key: string; hold_frames?: number; text?: string | null; }
+interface TapResult { key: string; hold_frames: number; scheduled_release: boolean; }
+interface TypeTextParams { text: string; interval_frames?: number; }
+interface TypeTextResult { chars_scheduled: number; total_frames: number; }
+interface LocatorParams { entity?: EntityRef | null; key?: string | null; role?: string | null; text?: string | null; text_contains?: string | null; tag?: string | null; visible?: boolean | null; nth?: number | null; }
+interface InteractClickParams { locator?: LocatorParams | null; screen?: number[] | null; entity?: EntityRef | null; key?: string | null; role?: string | null; text?: string | null; text_contains?: string | null; tag?: string | null; visible?: boolean | null; nth?: number | null; button?: string; force?: boolean; camera?: EntityRef | null; }
+interface InteractClickResult { ok: boolean; hit_kind: string; entity?: string | null; key?: string | null; role?: string | null; text?: string | null; screen: number[]; button: string; triggered_ui_click: boolean; forced: boolean; }
+interface DragParams { from?: number[] | null; from_locator?: LocatorParams | null; to?: number[] | null; to_locator?: LocatorParams | null; frames?: number; button?: string; force?: boolean; camera?: EntityRef | null; }
+interface DragResult { ok: boolean; from: number[]; to: number[]; frames: number; button: string; }
+interface HitEntry { kind: string; entity: string; key?: string | null; role: string; text?: string | null; is_button: boolean; distance?: number | null; }
+interface HitTestParams { screen: number[]; camera?: EntityRef | null; }
+interface HitTestResult { screen: number[]; hit_kind: string; hit?: HitEntry | null; stack: HitEntry[]; world_point?: number[] | null; }
+interface HoverParams { locator?: LocatorParams | null; screen?: number[] | null; force?: boolean; camera?: EntityRef | null; }
+interface HoverResult { ok: boolean; screen: number[]; hit?: HitEntry | null; }
+interface LocatedEntity { entity: string; key?: string | null; domain: string; role: string; label?: string | null; text?: string | null; visible: boolean; in_viewport: boolean; disabled: boolean; actionable: boolean; reason?: string | null; occluded_by?: string | null; rect?: number[] | null; screen_point?: number[] | null; world_pos?: number[] | null; }
+interface LocateParams { entity?: EntityRef | null; key?: string | null; role?: string | null; text?: string | null; text_contains?: string | null; tag?: string | null; visible?: boolean | null; nth?: number | null; camera?: EntityRef | null; }
+interface LocateResult { count: number; matches: LocatedEntity[]; }
 interface Cleared { removed: number; }
 interface LogEntry { t_ms: number; level: string; target: string; message: string; origin?: string | null; }
 interface Tail { entries: LogEntry[]; dropped: number; }
@@ -116,13 +155,29 @@ interface ResourcesResult { resources: TypeSummary[]; }
 interface RenderInfo { mode: string; backend?: string | null; adapter?: string | null; device_type?: string | null; width: number; height: number; msaa: string; cameras: number; }
 interface ProjectParams { position: number[]; camera?: EntityRef | null; }
 interface ProjectResult { screen: number[]; ndc: number[]; visibility: string; in_view: boolean; behind_camera: boolean; viewport: number[]; }
+interface EntityMoveDelta { id: string; from: number[]; to: number[]; distance: number; }
+interface UiTextDelta { id: string; from?: string | null; to?: string | null; }
+interface UiVisibilityDelta { id: string; from_visible: boolean; to_visible: boolean; }
+interface VisualLintIssue { kind: string; severity: string; entities: string[]; detail: string; }
+interface SemanticDiffParams { baseline?: string | null; move_threshold?: number; update_baseline?: boolean; camera?: EntityRef | null; }
+interface SemanticDiff { from_step: number; to_step: number; from_world_rev: number; to_world_rev: number; changed: boolean; spawned: string[]; despawned: string[]; moved: EntityMoveDelta[]; ui_added: string[]; ui_removed: string[]; ui_text_changed: UiTextDelta[]; ui_visibility_changed: UiVisibilityDelta[]; new_lint_issues: VisualLintIssue[]; resolved_lint_issues: VisualLintIssue[]; events: unknown[]; audio_events: AudioHistoryEvent[]; summary: string; }
+interface SemanticSnapshot { camera?: CameraSummary | null; viewport: number[]; ui_tree: UiSemanticNode[]; world_entities: WorldSemanticRow[]; visual_lint: VisualLintIssue[]; session_id: string; sim_step: number; world_rev: number; }
+interface CameraSummary { entity: string; key?: string | null; projection: string; viewport: number[]; translation: number[]; forward: number[]; }
+interface UiSemanticNode { entity: string; key?: string | null; role: string; label?: string | null; text?: string | null; state?: string | null; tags?: string[]; rect: number[]; z_order: number[]; visible: boolean; offscreen: boolean; clipped: boolean; disabled: boolean; interactable: boolean; occluded_by?: string | null; progress_value?: number | null; children?: UiSemanticNode[]; }
+interface WorldSemanticRow { entity: string; key?: string | null; name?: string | null; role: string; label?: string | null; state?: string | null; tags?: string[]; kind: string; visible: boolean; world_pos: number[]; screen_pos: number[]; screen_rect: number[]; visibility: string; coverage: number; distance_from_camera: number; bearing: string; occluded_by?: string | null; }
+interface SemanticSnapshotParams { format?: string; include_hidden?: boolean; include_lint?: boolean; min_contrast?: number; save_baseline?: string | null; camera?: EntityRef | null; }
+interface SemanticSnapshotResult { format: string; yaml?: string | null; snapshot?: SemanticSnapshot | null; viewport: number[]; visual_lint_count: number; sim_step: number; world_rev: number; }
 interface AmbientParams { color?: string | [number, number, number] | [number, number, number, number]; brightness?: number | null; }
 interface ColorParams { color: string | [number, number, number] | [number, number, number, number]; }
 type MsaaSetting = "off" | "sample2" | "sample4" | "sample8";
 interface MsaaParams { msaa: MsaaSetting; }
+interface SetViewportParams { width: number; height: number; }
+interface SetViewportResult { width: number; height: number; mode: string; }
+interface CanvasLegendRow { symbol: string; entity: string; key?: string | null; role: string; label?: string | null; pos: number[]; }
+interface TextViewParams { mode?: string; width?: number; height?: number; layers?: string[]; camera?: EntityRef | null; }
+interface TextViewResult { mode: string; width: number; height: number; viewport: number[]; canvas: string; legend: CanvasLegendRow[]; sim_step: number; world_rev: number; }
 interface UnprojectParams { screen: number[]; camera?: EntityRef | null; z_plane?: number | null; }
 interface UnprojectResult { ray_origin: number[]; ray_dir: number[]; plane_hit?: number[] | null; viewport: number[]; }
-interface CameraSummary { entity: string; key?: string | null; projection: string; viewport: number[]; translation: number[]; forward: number[]; }
 interface EntityViewportRow { entity: string; key?: string | null; name?: string | null; kind: string; world_pos: number[]; ndc: number[]; screen_pos: number[]; screen_rect: number[]; collider_rect?: number[] | null; visibility: string; coverage: number; }
 interface UiViewportRow { entity: string; key?: string | null; parent?: string | null; text?: string | null; is_button: boolean; rect: number[]; offscreen: boolean; clipped: boolean; }
 interface UiIssue { kind: string; entities: string[]; detail: string; }
@@ -153,16 +208,23 @@ interface ScriptLoadResultScriptInfo { id: string; language: Language; status: S
 interface Reloaded { reloaded: number; unchanged: number; }
 interface UnloadParams { id: string; }
 interface FindPath2dParams { tilemap: EntityRef; start: number[]; goal: number[]; allow_diagonal?: boolean; max_nodes?: number; }
+interface FindPath2dResult { found: boolean; path: number[][]; cost: number; expanded: number; reason?: string | null; }
+interface NearestEntityRow { entity: string; key?: string | null; distance: number; position: number[]; }
 interface NearestParams { origin: number[]; max_distance?: number | null; with?: string[]; limit?: number; }
+interface NearestResult { count: number; entities: NearestEntityRow[]; }
 interface OverlapCircleParams { center: number[]; radius: number; }
 interface OverlapSphereParams { center: number[]; radius: number; }
 interface Raycast2dParams { origin: number[]; direction: number[]; max_distance?: number; ignore?: EntityRef[]; }
+interface Raycast2dResult { hit: boolean; entity?: string | null; key?: string | null; distance?: number | null; point?: number[] | null; normal?: number[] | null; tile?: number[] | null; }
 interface Raycast3dParams { origin: number[]; direction: number[]; max_distance?: number; ignore?: EntityRef[]; }
+interface Raycast3dResult { hit: boolean; entity?: string | null; key?: string | null; distance?: number | null; point?: number[] | null; normal?: number[] | null; }
 interface CheckpointParams { label?: string | null; pinned?: boolean; path?: string | null; inline?: boolean; include_scripts?: boolean; }
 interface FieldDiff { domain: string; path: string; kind: string; expected?: unknown; actual?: unknown; }
 interface StateDiffParams { expected_slot_id?: string | null; expected_path?: string | null; expected_checkpoint?: unknown; actual_slot_id?: string | null; actual_path?: string | null; actual_checkpoint?: unknown; max_changes?: number; }
 interface StateDiff { equal: boolean; expected_step: number; actual_step: number; expected_hash: string; actual_hash: string; diverged_domains?: string[]; changes?: FieldDiff[]; truncated: boolean; }
+interface StateHashBreakdown { combined: string; ecs: string; resources: string; runtime_assets: string; data_store: string; rng: string; input: string; clock: string; scripts: string; }
 interface HashParams { include_scripts?: boolean; }
+interface StateHashResult { session_id: string; sim_step: number; frame: number; world_rev: number; state_hash: string; hashes: StateHashBreakdown; }
 interface StateRestoreParams { slot_id?: string | null; path?: string | null; checkpoint?: unknown; strict?: boolean; }
 interface RestoreReport { restored_entities: number; restored_runtime_assets: number; restored_resources: number; sim_step: number; world_rev: number; state_hash: string; entity_map: Record<string, unknown>; unmanaged_scripts?: string[]; warnings?: string[]; }
 interface CallParams { capability: string; params?: unknown; }
@@ -189,6 +251,7 @@ interface ScaleParams { scale: number; }
 interface Scale { time_scale: number; }
 interface ButtonParams { text: string; position: number[]; size: number[]; font_size?: number; color?: string | [number, number, number] | [number, number, number, number]; background?: unknown; parent?: EntityRef | null; camera?: EntityRef | null; }
 interface ButtonResult { entity: string; text_entity: string; }
+interface ClickParams { entity?: EntityRef | null; locator?: LocatorParams | null; force?: boolean; }
 interface LabelParams { text: string; position: number[]; font_size?: number; color?: string | [number, number, number] | [number, number, number, number]; parent?: EntityRef | null; camera?: EntityRef | null; }
 interface LabelResult { entity: string; }
 interface PanelParams { direction?: string; position?: number[] | null; size?: number[] | null; gap?: number; padding?: number; align_items?: string | null; justify_content?: string | null; background?: unknown; parent?: EntityRef | null; camera?: EntityRef | null; }
@@ -196,7 +259,7 @@ interface ProgressBarParams { position?: number[] | null; size: number[]; value:
 interface ProgressBarResult { entity: string; fill_entity: string; }
 interface SetTextParams { entity: EntityRef; text: string; }
 interface SetTextResult { entity: string; text_entity: string; text: string; }
-type InvariantKind = { kind: "no_nan_transform"; } | { kind: "no_script_errors"; } | { kind: "entity_count_max"; max: number; } | { kind: "ui_no_overlap"; } | { kind: "in_bounds"; min: number[]; max: number[]; key?: string | null; } | { kind: "data_rule"; key: string; op: CompareOp; value?: unknown; require_present?: boolean; };
+type InvariantKind = { kind: "no_nan_transform"; } | { kind: "no_script_errors"; } | { kind: "entity_count_max"; max: number; } | { kind: "ui_no_overlap"; } | { kind: "ui_no_text_overflow"; } | { kind: "ui_min_contrast"; min_ratio?: number; } | { kind: "visual_lint"; errors_only?: boolean; min_contrast?: number; } | { kind: "in_bounds"; min: number[]; max: number[]; key?: string | null; } | { kind: "data_rule"; key: string; op: CompareOp; value?: unknown; require_present?: boolean; };
 interface AddParams { id: string; enabled?: boolean; rule: InvariantKind; }
 interface InvariantViolationReport { id: string; kind: string; sim_step: number; frame: number; detail: string; incident_path?: string | null; }
 interface CheckResult { ok: boolean; checked: number; violations: InvariantViolationReport[]; }
@@ -216,7 +279,9 @@ interface GetParams { entity: EntityRef; components?: string[]; all?: boolean; }
 interface EntityData { entity: string; components: Components; missing?: string[]; }
 interface ResourceData { name: string; value: unknown; }
 interface LookAtParams { entity: EntityRef; target: number[]; up?: number[]; }
+interface ObserveEntityRow { entity: string; key?: string | null; components: Components; missing: string[]; }
 interface ObserveParams { entities?: EntityRef[]; keys?: string[]; components?: string[]; expected_world_rev?: number | null; expected_session_id?: string | null; }
+interface ObserveResult { session_id: string; sim_step: number; world_rev: number; entities: ObserveEntityRow[]; missing_keys?: string[]; }
 interface QueryRow { entity: string; name?: string | null; components: Components; }
 interface QueryParams { with?: string[]; without?: string[]; components?: string[]; name?: string | null; limit?: number; offset?: number; }
 interface QueryResult { count: number; matches: QueryRow[]; }
@@ -352,6 +417,7 @@ interface Components {
   "PureCollider2d"?: PureCollider2d;
   "PureCollider3d"?: PureCollider3d;
   "PureEntityKey"?: PureEntityKey;
+  "PureSemantic"?: PureSemantic;
   "PureSpriteAnim"?: PureSpriteAnim;
   "PureTilemap2d"?: PureTilemap2d;
   "PureTimer"?: PureTimer;
@@ -877,6 +943,14 @@ interface PureCollider3d {
   offset?: unknown;
 }
 type PureEntityKey = string;
+interface PureSemantic {
+  role?: string;
+  label?: string;
+  state?: string;
+  tags?: string[];
+  disabled?: boolean;
+  description?: string;
+}
 interface PureSpriteAnim {
   frames?: number;
   fps?: number;
@@ -1206,7 +1280,7 @@ interface EngineGroup_app {
   pause(params?: Record<string, never>): Paused; // Freeze game time; rendering and RPC continue
   quit(params?: QuitParams): unknown; // Exit the process at the end of this frame
   resume(params?: Record<string, never>): Paused; // Resume game time after `app.pause` / `app.step`
-  screenshot(params?: ScreenshotParams): unknown; // Capture the frame to a PNG and get a text preview
+  screenshot(params?: ScreenshotParams): unknown; // Capture the frame to a PNG (GPU or CPU schematic in `no_render`) with text preview
   screenshot_diff(params: ScreenshotDiffParams): ScreenshotDiffResult; // Compare two PNG screenshots with tolerance, ignore rects, and optional heatmap output
   set_window(params?: SetWindowParams): WindowInfo; // Change the window title, size or visibility
   stats(params?: Record<string, never>): Stats; // Frame rate, entity count, capability call counters and script health
@@ -1218,20 +1292,21 @@ interface EngineGroup_asset {
   create_material_2d(params?: CreateMaterial2dParams): CreatedMaterial; // Make a 2D material (color, optional texture)
   create_material_3d(params?: CreateMaterial3dParams): CreatedMaterial; // Make a PBR material from `StandardMaterial` fields
   create_mesh(params: CreateMeshParams): CreatedMesh; // Make a primitive, custom, or heightmap mesh and get its `runtime:` key
-  create_pixel_art(params?: CreatePixelArtParams): unknown; // Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)
-  create_sfx(params?: CreateSfxParams): unknown; // Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)
+  create_pixel_art(params?: CreatePixelArtParams): CreatedPixelArtResult; // Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)
+  create_sfx(params?: CreateSfxParams): CreatedSfxResult; // Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)
   create_texture(params: CreateTextureParams): unknown; // Make a solid-color texture and get its `runtime:` key
   files(params?: FilesParams): FilesResult; // List asset files under the project's assets folder
   inspect(params: InspectParams): unknown; // What a reference is: a file (and whether it exists) or a runtime asset
   list(params?: Record<string, never>): ListResult; // Assets created at runtime with their `runtime:` keys
-  load(params: LoadParams): unknown; // Load a file asset and wait until it and its dependencies are ready
+  load(params: LoadParams): unknown; // Load a file asset (async with renderer, sync decode/verify in `no_render`)
   release(params: ReleaseParams): unknown; // Release a runtime asset and reclaim quota
   status(params?: StatusParams): StatusResult; // Load state of asset paths or `runtime:` keys
 }
 interface EngineGroup_audio {
+  history(params?: HistoryParams): HistoryResult; // Inspect recent audio playback events (started/paused/resumed/stopped/finished)
   list(params?: Record<string, never>): AudioListResultListResult; // Sounds currently playing, paused or starting
   pause(params: EntityParams): unknown; // Pause a playing sound
-  play(params: PlayParams): unknown; // Play a sound file on an entity
+  play(params: PlayParams): unknown; // Play a sound file or runtime SFX on an entity
   resume(params: EntityParams): unknown; // Resume a paused sound
   set_volume(params: SetVolumeParams): unknown; // Set the volume of a playing sound
   stop(params: EntityParams): unknown; // Stop a sound and remove its player
@@ -1240,14 +1315,18 @@ interface EngineGroup_collision {
   overlap_2d(params: OverlapParams): OverlapResult; // Find overlapping 2D collider rectangles
 }
 interface EngineGroup_data {
-  delete(params?: DataDeleteParams): unknown; // Delete a key or namespace from the managed game data store
-  get(params?: DataDeleteParams): unknown; // Read a key or namespace from the managed authoritative game data store
+  delete(params?: DataDeleteParams): DataDeleteResult; // Delete a key or namespace from the managed game data store
+  get(params?: DataDeleteParams): DataGetResult; // Read a key or namespace from the managed authoritative game data store
   list(params?: DataListParams): unknown; // List namespaces, keys, and memory usage of the managed game data store
-  load(params: DataLoadParams): unknown; // Load persisted game data from `.pure/data/`
-  rng_next(params?: RngNextParams): unknown; // Draw the next deterministic random value from a named stream
-  rng_seed(params: RngSeedParams): unknown; // Seed or reset a named deterministic PRNG stream
-  save(params: DataSaveParams): unknown; // Atomically persist managed game data to `.pure/data/`
-  set(params: DataSetParams): unknown; // Write a JSON value to the managed authoritative game data store
+  load(params: DataLoadParams): DataLoadResult; // Load persisted game data from `.pure/data/`
+  rng_next(params?: RngNextParams): RngNextResult; // Draw the next deterministic random value from a named stream
+  rng_seed(params: RngSeedParams): RngSeedResult; // Seed or reset a named deterministic PRNG stream
+  save(params: DataSaveParams): DataSaveResult; // Atomically persist managed game data to `.pure/data/`
+  set(params: DataSetParams): DataSetResult; // Write a JSON value to the managed authoritative game data store
+}
+interface EngineGroup_event {
+  emit(params: EmitParams): EmitResult; // Emit a named gameplay event with structured JSON payload
+  recent(params?: RecentParams): RecentResult; // Inspect recent engine, UI, audio, and custom gameplay events
 }
 interface EngineGroup_experiment {
   assignment(params?: EmptyParams): AssignmentResult; // Return the current frozen experiment assignment snapshot and attached scopes
@@ -1265,7 +1344,17 @@ interface EngineGroup_input {
   mouse_move(params: MouseMoveParams): unknown; // Move the cursor
   mouse_wheel(params?: MouseWheelParams): unknown; // Scroll the mouse wheel
   release_all(params?: Record<string, never>): OkResult; // Release every key and mouse button
+  sequence(params: SequenceParams): SequenceResult; // Schedule a deterministic multi-frame input macro (keys, taps, pointer moves, releases)
   state(params?: Record<string, never>): InputState; // Keys and mouse buttons currently held
+  tap(params: TapParams): TapResult; // Press a key and automatically release it after `hold_frames` frames
+  type_text(params: TypeTextParams): TypeTextResult; // Type a text string character by character across deterministic frames
+}
+interface EngineGroup_interact {
+  click(params?: InteractClickParams): InteractClickResult; // Click a locator or screen point with strict actionability checks
+  drag(params?: DragParams): DragResult; // Interpolate pointer drag over N frames between points or locators
+  hit_test(params: HitTestParams): HitTestResult; // CPU reverse-Z UI and 2D/3D picking at screen coordinates
+  hover(params?: HoverParams): HoverResult; // Move cursor over a located element or screen pixel
+  locate(params?: LocateParams): LocateResult; // Locate UI/world entities by role, key, text, tag, or visibility
 }
 interface EngineGroup_log {
   clear(params?: Record<string, never>): Cleared; // Empty the log buffer
@@ -1285,11 +1374,15 @@ interface EngineGroup_registry {
 interface EngineGroup_render {
   info(params?: Record<string, never>): RenderInfo; // GPU, backend, resolution, MSAA and camera count
   project(params: ProjectParams): ProjectResult; // Project a 3D/2D world position to screen pixel coordinates and NDC
+  semantic_diff(params?: SemanticDiffParams): SemanticDiff; // Structured Action Delta since previous/named semantic snapshot
+  semantic_snapshot(params?: SemanticSnapshotParams): SemanticSnapshotResult; // Game ARIA tree, spatial semantics, and CPU Visual Lint (JSON/YAML)
   set_ambient(params?: AmbientParams): unknown; // Adjust the ambient light
   set_clear_color(params: ColorParams): unknown; // Set the background color
   set_msaa(params: MsaaParams): unknown; // Set anti-aliasing for every camera
+  set_viewport(params: SetViewportParams): SetViewportResult; // Resize logical viewport at runtime for responsive UI/camera tests
+  text_view(params?: TextViewParams): TextViewResult; // CPU ASCII spatial canvas (viewport, top_down, side_xy) with legend
   unproject(params: UnprojectParams): UnprojectResult; // Unproject a screen pixel coordinate to a world ray (and optional z_plane hit)
-  viewport_summary(params?: ViewportSummaryParams): ViewportSummary; // CPU semantic viewport snapshot: screen rects, visibility, 3x3 grid, and UI overlap checks
+  viewport_summary(params?: ViewportSummaryParams): ViewportSummary; // CPU viewport snapshot: screen rects, 3x3 grid, Taffy UI checks
 }
 interface EngineGroup_replay {
   arm_recorder(params?: ArmRecorderParams): unknown; // Enable or disable the bounded in-memory flight recorder
@@ -1318,18 +1411,18 @@ interface EngineGroup_script {
   unload(params: UnloadParams): ScriptLoadResultScriptInfo; // Unload a script; returns what was removed
 }
 interface EngineGroup_spatial {
-  find_path_2d(params: FindPath2dParams): unknown; // Deterministic A* grid pathfinding over a PureTilemap2d entity
-  nearest(params: NearestParams): unknown; // Find closest entities to a world point sorted by distance
-  overlap_circle(params: OverlapCircleParams): unknown; // Find PureCollider2d entities overlapping a 2D circle
-  overlap_sphere(params: OverlapSphereParams): unknown; // Find PureCollider3d entities overlapping a 3D sphere
-  raycast_2d(params: Raycast2dParams): unknown; // Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles
-  raycast_3d(params: Raycast3dParams): unknown; // Cast a 3D ray against PureCollider3d volumes
+  find_path_2d(params: FindPath2dParams): FindPath2dResult; // Deterministic A* grid pathfinding over a PureTilemap2d entity
+  nearest(params: NearestParams): NearestResult; // Find closest entities to a world point sorted by distance
+  overlap_circle(params: OverlapCircleParams): OverlapResult; // Find PureCollider2d entities overlapping a 2D circle
+  overlap_sphere(params: OverlapSphereParams): OverlapResult; // Find PureCollider3d entities overlapping a 3D sphere
+  raycast_2d(params: Raycast2dParams): Raycast2dResult; // Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles
+  raycast_3d(params: Raycast3dParams): Raycast3dResult; // Cast a 3D ray against PureCollider3d volumes
 }
 interface EngineGroup_state {
   checkpoint(params?: CheckpointParams): unknown; // Capture a lossless authoritative checkpoint into memory and optionally persist it
   checkpoints(params?: Record<string, never>): unknown; // List in-memory checkpoint ring slots and memory quota usage (control bypass)
   diff(params?: StateDiffParams): StateDiff; // Compare two checkpoints (or live world vs a checkpoint) at field-path granularity
-  hash(params?: HashParams): unknown; // Compute canonical SHA-256 hashes of authoritative simulation state (control bypass)
+  hash(params?: HashParams): StateHashResult; // Compute canonical SHA-256 hashes of authoritative simulation state (control bypass)
   restore(params?: StateRestoreParams): RestoreReport; // Atomically restore the full game scene and authoritative state from a checkpoint
 }
 interface EngineGroup_system {
@@ -1348,7 +1441,7 @@ interface EngineGroup_time {
 }
 interface EngineGroup_ui {
   button(params: ButtonParams): ButtonResult; // Create a clickable screen-space button
-  click(params: EntityParams): OkResult; // Activate a UI button
+  click(params?: ClickParams): OkResult; // Activate a UI button (strict visibility/occlusion check; pass force:true to bypass)
   label(params: LabelParams): LabelResult; // Create a screen-space text label
   panel(params?: PanelParams): LabelResult; // Create a flex layout UI panel container
   progress_bar(params: ProgressBarParams): ProgressBarResult; // Create a UI progress bar with background and inner fill node
@@ -1370,7 +1463,7 @@ interface EngineGroup_world {
   get(params: GetParams): EntityData; // Read components of one entity as JSON
   get_resource(params: DescribeTypeParams): ResourceData; // Read a global resource as JSON
   look_at(params: LookAtParams): unknown; // Rotate an entity's Transform to face a world target point
-  observe(params?: ObserveParams): unknown; // Read entities+components at the current world revision (supports PureEntityKey `keys` and expected_world_rev/session_id checks)
+  observe(params?: ObserveParams): ObserveResult; // Read entities+components at the current world revision (supports PureEntityKey `keys` and expected_world_rev/session_id checks)
   query(params?: QueryParams): QueryResult; // Find entities by the components they have
   remove(params: RemoveParams): Removed; // Remove components from an entity
   reparent(params: ReparentParams): EntityRow; // Attach an entity to another parent, or detach it

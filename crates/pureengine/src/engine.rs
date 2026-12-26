@@ -131,6 +131,8 @@ pub struct EngineConfig {
     pub auto_relaunch_on_manifest_change: bool,
     /// Optional initial window size override (`--size WxH`).
     pub window_size_override: Option<(u32, u32)>,
+    /// Force wgpu software fallback adapter (e.g. Mesa Lavapipe / Windows WARP) in headless CI (ADR-0013 Tier B).
+    pub software_render: bool,
 }
 
 impl Default for EngineConfig {
@@ -158,6 +160,7 @@ impl Default for EngineConfig {
             watch_override: None,
             auto_relaunch_on_manifest_change: true,
             window_size_override: None,
+            software_render: false,
         }
     }
 }
@@ -375,9 +378,11 @@ impl Engine {
         let summary = RunSummaryResource::default();
         app.insert_resource(summary.clone());
 
-        // One log buffer, shared by the tracing layer and the session.
+        // One log buffer, shared by the tracing layer and the session (`E-08`).
         let log = LogBuffer::new(crate::log_buffer::DEFAULT_CAPACITY);
+        crate::log_buffer::set_active_buffer(log.clone());
         app.insert_resource(LogBufferRes(log.clone()));
+        let install_log_plugin = crate::log_buffer::claim_log_plugin_install();
 
         let (win_w, win_h) = config
             .window_size_override
@@ -390,18 +395,20 @@ impl Engine {
 
         match config.mode {
             Mode::NoRender => {
-                // MinimalPlugins has no LogPlugin; add it separately (shared buffer layer).
+                // MinimalPlugins has no LogPlugin; add it once per process (shared dynamic buffer layer).
                 app.add_plugins(
                     MinimalPlugins
                         .set(ScheduleRunnerPlugin::default())
                         .disable::<ScheduleRunnerPlugin>(),
                 );
-                app.add_plugins((
-                    LogPlugin {
+                if install_log_plugin {
+                    app.add_plugins(LogPlugin {
                         level: config.log_level.to_bevy_level(),
                         custom_layer: crate::log_buffer::layer,
                         ..default()
-                    },
+                    });
+                }
+                app.add_plugins((
                     bevy::transform::TransformPlugin,
                     bevy::input::InputPlugin,
                     WindowPlugin {
@@ -415,17 +422,21 @@ impl Engine {
             }
             Mode::Windowed | Mode::Headless => {
                 let mut plugins = DefaultPlugins
-                    .set(LogPlugin {
-                        level: config.log_level.to_bevy_level(),
-                        custom_layer: crate::log_buffer::layer,
-                        ..default()
-                    })
                     .set(AssetPlugin {
                         file_path: config.asset_root().to_string_lossy().into_owned(),
                         watch_for_changes_override: config.simulator.then_some(true),
                         ..default()
                     })
                     .set(ImagePlugin::default_nearest());
+                plugins = if install_log_plugin {
+                    plugins.set(LogPlugin {
+                        level: config.log_level.to_bevy_level(),
+                        custom_layer: crate::log_buffer::layer,
+                        ..default()
+                    })
+                } else {
+                    plugins.disable::<LogPlugin>()
+                };
                 plugins = match config.mode {
                     Mode::Windowed => plugins.set(WindowPlugin {
                         primary_window: Some(Window {
@@ -456,6 +467,7 @@ impl Engine {
                             render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
                                 power_preference: config.power(),
                                 backends: Some(Backends::all()),
+                                force_fallback_adapter: config.software_render,
                                 ..default()
                             })),
                             ..default()
@@ -533,6 +545,10 @@ impl Engine {
         app.init_resource::<TypeIndexRes>();
         app.init_resource::<crate::screenshot::PendingCaptures>();
         app.init_resource::<crate::events::EventQueue>();
+        app.init_resource::<crate::events::EventHistory>();
+        app.init_resource::<crate::events::ScriptDeliveryQueue>();
+        app.init_resource::<crate::headless::SemanticBaselineStore>();
+        app.init_resource::<crate::headless::virtual_audio::VirtualAudioState>();
         app.insert_non_send(hub);
         if config.simulator {
             app.insert_resource(crate::simulator::SimulatorState::new(&config));
@@ -898,6 +914,7 @@ pub fn engine_stage(world: &mut World) {
         }
         hub.emit_init(ctx);
         sync_subscribed_events(ctx, hub);
+        crate::caps::input::flush_scheduled_inputs(ctx);
         rpc::pump(ctx);
         sync_subscribed_events(ctx, hub);
     });
@@ -978,8 +995,11 @@ fn script_update(world: &mut World) {
         ctx.session().update_frames += 1;
         rpc::mark_step_inflight(ctx);
         crate::gameplay::tick_gameplay(ctx, dt as f32);
+        crate::headless::virtual_audio::tick_virtual_audio(ctx, dt);
         let payload = update_payload(dt, elapsed, ctx.frame());
+        ctx.session().in_phase4_update = true;
         let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, crate::script::EVENT_UPDATE, payload));
+        ctx.session().in_phase4_update = false;
     });
 }
 
@@ -1191,6 +1211,7 @@ fn register_world_components(app: &mut App) {
         crate::gameplay::PureTween,
         crate::gameplay::PureTimer,
         crate::gameplay::PureSpriteAnim,
+        crate::headless::PureSemantic,
         PureEntityKey,
     );
 }
@@ -1253,6 +1274,7 @@ pub fn register_types(app: &mut App) {
         crate::gameplay::PureTween,
         crate::gameplay::PureTimer,
         crate::gameplay::PureSpriteAnim,
+        crate::headless::PureSemantic,
         PureEntityKey,
     );
     register_world_components(app);
@@ -1303,6 +1325,7 @@ pub(crate) fn register_defaults(app: &mut App) {
         Handle<StandardMaterial>,
         Handle<ColorMaterial>,
         Handle<bevy::audio::AudioSource>,
+        crate::headless::PureSemantic,
         PureEntityKey,
     );
 }

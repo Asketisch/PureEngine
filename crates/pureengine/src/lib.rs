@@ -27,6 +27,7 @@ pub mod entity_id;
 pub mod events;
 pub mod experiments;
 pub mod gameplay;
+pub mod headless;
 pub mod log_buffer;
 pub mod path_guard;
 pub mod project;

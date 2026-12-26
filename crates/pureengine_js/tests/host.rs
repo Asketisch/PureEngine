@@ -589,3 +589,69 @@ fn js_on_snapshot_and_restore_round_trips_closure_state() {
     })
     .unwrap();
 }
+
+#[test]
+fn ts_extensionless_and_nested_same_basename_imports_e01_e02() {
+    let tmp = std::env::temp_dir().join(format!("pure-js-e01-e02-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(tmp.join("scripts/sub_a")).unwrap();
+    std::fs::create_dir_all(tmp.join("scripts/sub_b")).unwrap();
+    std::fs::create_dir_all(tmp.join("scripts/shared")).unwrap();
+
+    std::fs::write(
+        tmp.join("scripts/shared/const.ts"),
+        "export const BASE: number = 100;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.join("scripts/sub_a/helper.ts"),
+        "import { BASE } from '../shared/const';\nexport const aVal: number = BASE + 10;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.join("scripts/sub_b/helper.ts"),
+        "import { BASE } from '../shared/const';\nexport const bVal: number = BASE + 20;\n",
+    )
+    .unwrap();
+    let main_src = r#"
+        import { aVal } from "./sub_a/helper";
+        import { bVal } from "./sub_b/helper";
+        engine.on("init", () => {
+            engine.data.set({ namespace: "e01", key: "a", value: aVal });
+            engine.data.set({ namespace: "e01", key: "b", value: bVal });
+        });
+    "#;
+    std::fs::write(tmp.join("scripts/main.ts"), main_src).unwrap();
+
+    let mut ctx = TestCtx::new();
+    ctx.with(|ctx, hub| {
+        ctx.session().project = Some(pureengine::project::LoadedProject {
+            config: pureengine::project::Project::parse(
+                "[project]\nname=\"e01\"\nentry=\"scripts/main.ts\"\ndimension=\"2d\"\n",
+            )
+            .unwrap(),
+            root: tmp.clone(),
+        });
+        hub.add_host(js_host(&pureengine::project::ScriptsConfig::default()));
+        let _guard = pureengine::bridge::activate(ctx);
+        ctx.with_vm(|ctx, hub| hub.load(ctx, "scripts/main.ts", main_src))
+            .expect("load nested extensionless TS modules");
+        ctx.in_vm(|ctx, hub| {
+            hub.emit(ctx, "init", json!({ "late": false }));
+        })
+        .unwrap();
+        assert_eq!(
+            ctx.call("data.get", json!({ "namespace": "e01", "key": "a" }))
+                .unwrap()["value"],
+            json!(110)
+        );
+        assert_eq!(
+            ctx.call("data.get", json!({ "namespace": "e01", "key": "b" }))
+                .unwrap()["value"],
+            json!(120)
+        );
+    })
+    .unwrap();
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

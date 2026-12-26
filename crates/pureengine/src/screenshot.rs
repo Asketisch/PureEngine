@@ -49,6 +49,9 @@ pub struct ScreenshotParams {
     /// Optional semantic overlays burned into the PNG: `entity_ids`, `screen_rects`, `colliders`, `ui_bounds`, `grid`.
     #[serde(default)]
     pub annotate: Vec<String>,
+    /// Capture backend: `"auto"` (default: GPU when rendering, CPU schematic PNG in `no_render`), `"gpu"` (require GPU), or `"schematic"` (pure-Rust CPU wireframe/UI PNG).
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -70,6 +73,9 @@ pub struct ScreenshotInfo {
     pub width: u32,
     pub height: u32,
     pub bytes: u64,
+    /// `"gpu"` or `"schematic"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_mode: Option<&'static str>,
     /// Luminance preview, one character per sampled cell (newlines included).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ascii: Option<String>,
@@ -553,7 +559,289 @@ pub fn complete_rev(
         width,
         height,
         bytes,
+        render_mode: Some("gpu"),
         ascii,
+        colors,
+        annotations_drawn,
+        session_id,
+        world_rev,
+    };
+    serde_json::to_value(info)
+        .map_err(|err| EngineError::internal(format!("encode screenshot info: {err}")))
+}
+
+fn color_to_rgba8(color: bevy::color::Color) -> [u8; 4] {
+    let s = color.to_srgba();
+    [
+        (s.red.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (s.green.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (s.blue.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (s.alpha.clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+fn blend_px(img: &mut image::RgbaImage, x: i32, y: i32, src: [u8; 4]) {
+    if x < 0 || y < 0 || (x as u32) >= img.width() || (y as u32) >= img.height() {
+        return;
+    }
+    let a = src[3] as u32;
+    if a == 0 {
+        return;
+    }
+    if a == 255 {
+        img.put_pixel(x as u32, y as u32, image::Rgba(src));
+        return;
+    }
+    let dst = img.get_pixel(x as u32, y as u32).0;
+    let inv = 255 - a;
+    let out = [
+        ((src[0] as u32 * a + dst[0] as u32 * inv) / 255) as u8,
+        ((src[1] as u32 * a + dst[1] as u32 * inv) / 255) as u8,
+        ((src[2] as u32 * a + dst[2] as u32 * inv) / 255) as u8,
+        255,
+    ];
+    img.put_pixel(x as u32, y as u32, image::Rgba(out));
+}
+
+fn draw_filled_rect(img: &mut image::RgbaImage, rect: [f32; 4], color: [u8; 4]) {
+    let x0 = (rect[0].floor() as i32).max(0);
+    let y0 = (rect[1].floor() as i32).max(0);
+    let x1 = ((rect[0] + rect[2]).ceil() as i32).min(img.width() as i32);
+    let y1 = ((rect[1] + rect[3]).ceil() as i32).min(img.height() as i32);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            blend_px(img, x, y, color);
+        }
+    }
+}
+
+fn deterministic_entity_color(label: &str) -> [u8; 4] {
+    const PALETTE: [[u8; 4]; 6] = [
+        [56, 189, 248, 220],  // cyan
+        [248, 113, 113, 220], // coral
+        [74, 222, 128, 220],  // emerald
+        [250, 204, 21, 220],  // amber
+        [192, 132, 252, 220], // violet
+        [251, 146, 60, 220],  // orange
+    ];
+    let mut h = 2166136261u32;
+    for b in label.as_bytes() {
+        h ^= *b as u32;
+        h = h.wrapping_mul(16777619);
+    }
+    PALETTE[(h as usize) % PALETTE.len()]
+}
+
+fn lookup_entity_schematic_color(
+    world: &bevy::ecs::world::World,
+    entity_ref: &str,
+    fallback_label: &str,
+) -> [u8; 4] {
+    let Ok(ent) = crate::entity_id::resolve(world, &json!(entity_ref)) else {
+        return deterministic_entity_color(fallback_label);
+    };
+    let Ok(eref) = world.get_entity(ent) else {
+        return deterministic_entity_color(fallback_label);
+    };
+    if let Some(sprite) = eref.get::<bevy::sprite::Sprite>() {
+        return color_to_rgba8(sprite.color);
+    }
+    if let Some(mat2) =
+        eref.get::<bevy::sprite_render::MeshMaterial2d<bevy::sprite_render::ColorMaterial>>()
+        && let Some(assets) =
+            world.get_resource::<bevy::asset::Assets<bevy::sprite_render::ColorMaterial>>()
+        && let Some(m) = assets.get(&mat2.0)
+    {
+        return color_to_rgba8(m.color);
+    }
+    if let Some(mat3) = eref.get::<bevy::pbr::MeshMaterial3d<bevy::pbr::StandardMaterial>>()
+        && let Some(assets) =
+            world.get_resource::<bevy::asset::Assets<bevy::pbr::StandardMaterial>>()
+        && let Some(m) = assets.get(&mat3.0)
+    {
+        return color_to_rgba8(m.base_color);
+    }
+    deterministic_entity_color(fallback_label)
+}
+
+/// Pure-Rust CPU schematic PNG renderer for `Mode::NoRender` and `mode: "schematic"` (ADR-0013 Tier A).
+///
+/// Renders camera background, projected 2D/3D entity boxes + colliders, and Taffy-solved UI
+/// boxes with crisp 3×5 labels without requiring any GPU adapter.
+pub fn render_schematic(
+    ctx: &mut EngineCtx,
+    path: Option<String>,
+    ascii: bool,
+    annotate: &[String],
+    for_exit: bool,
+) -> Result<Value, EngineError> {
+    let overlay = build_overlay(ctx, annotate)?;
+    let frame = ctx.frame();
+    let path = match path.map(PathBuf::from) {
+        Some(p) if for_exit => {
+            let root = crate::path_guard::project_root(ctx);
+            crate::path_guard::assert_not_blacklisted(&root, &p)?;
+            p
+        }
+        Some(p) => {
+            let root = crate::path_guard::project_root(ctx);
+            crate::path_guard::resolve_screenshot(&root, &p)?
+        }
+        None => default_path(ctx, frame),
+    };
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|err| EngineError::io(path.display(), &err))?;
+    }
+
+    let (w, h, session_id, world_rev) = {
+        let s = ctx.session();
+        (
+            s.width.max(1),
+            s.height.max(1),
+            s.session_id.clone(),
+            s.world_rev,
+        )
+    };
+    let bg = ctx
+        .world()
+        .get_resource::<bevy::camera::ClearColor>()
+        .map(|c| color_to_rgba8(c.0))
+        .unwrap_or([17, 24, 39, 255]);
+    let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba(bg));
+
+    // Faint reference grid every 128 px for spatial readability.
+    let grid_color = [
+        bg[0].saturating_add(16),
+        bg[1].saturating_add(18),
+        bg[2].saturating_add(24),
+        255,
+    ];
+    for gx in (128..w).step_by(128) {
+        for gy in (0..h).step_by(4) {
+            put_px(&mut img, gx as i32, gy as i32, grid_color);
+        }
+    }
+    for gy in (128..h).step_by(128) {
+        for gx in (0..w).step_by(4) {
+            put_px(&mut img, gx as i32, gy as i32, grid_color);
+        }
+    }
+
+    // 1. Projected 2D/3D entities (gracefully skipped on pure-UI / pre-camera frames).
+    if let Ok(snap) = crate::caps::render::collect_viewport_snapshot(ctx, None, &[]) {
+        for ent in &snap.entities {
+            if !matches!(ent.visibility, "in_view" | "partial") {
+                continue;
+            }
+            let label = ent
+                .key
+                .clone()
+                .or_else(|| ent.name.clone())
+                .unwrap_or_else(|| ent.entity.clone());
+            let fill = lookup_entity_schematic_color(ctx.world(), &ent.entity, &label);
+            let rect = [
+                ent.screen_rect[0],
+                ent.screen_rect[1],
+                ent.screen_rect[2].max(4.0),
+                ent.screen_rect[3].max(4.0),
+            ];
+            draw_filled_rect(
+                &mut img,
+                rect,
+                [fill[0], fill[1], fill[2], fill[3].max(160)],
+            );
+            draw_rect_outline(&mut img, rect, [241, 245, 249, 255]);
+            if let Some(cr) = ent.collider_rect {
+                draw_rect_outline(&mut img, cr, [250, 204, 21, 220]);
+            }
+            draw_label(
+                &mut img,
+                rect[0] as i32 + 2,
+                rect[1] as i32 + 2,
+                &label,
+                [255, 255, 255, 255],
+            );
+        }
+    }
+
+    // 2. Taffy-solved CPU UI layers in paint order.
+    let ui_layout = crate::headless::ui_layout_cpu::solve_ui_layout(ctx.world(), [w, h]);
+    for &ent in &ui_layout.draw_order {
+        let Some(rect_info) = ui_layout.by_entity.get(&ent) else {
+            continue;
+        };
+        if !rect_info.effective_visible || rect_info.rect[2] <= 0.5 || rect_info.rect[3] <= 0.5 {
+            continue;
+        }
+        let Ok(eref) = ctx.world().get_entity(ent) else {
+            continue;
+        };
+        if let Some(bg_comp) = eref.get::<bevy::ui::prelude::BackgroundColor>() {
+            let rgba = color_to_rgba8(bg_comp.0);
+            if rgba[3] > 0 {
+                draw_filled_rect(&mut img, rect_info.rect, rgba);
+            }
+        }
+        let border_rgba = eref
+            .get::<bevy::ui::prelude::BorderColor>()
+            .map(|b| color_to_rgba8(b.top))
+            .filter(|c| c[3] > 0)
+            .or_else(|| {
+                let is_interactive = eref.contains::<bevy::ui_widgets::Button>()
+                    || eref
+                        .get::<crate::headless::PureSemantic>()
+                        .is_some_and(|s| matches!(s.role.as_str(), "button" | "dialog" | "input"));
+                is_interactive.then_some([148, 163, 184, 255])
+            });
+        if let Some(bc) = border_rgba {
+            draw_rect_outline(&mut img, rect_info.rect, bc);
+        }
+        let text_label = eref
+            .get::<bevy::ui::prelude::Text>()
+            .map(|t| t.0.clone())
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| {
+                eref.get::<crate::headless::PureSemantic>()
+                    .map(|s| s.label.clone())
+                    .filter(|t| !t.trim().is_empty())
+            });
+        if let Some(txt) = text_label {
+            let fg = eref
+                .get::<bevy::text::TextColor>()
+                .map(|c| color_to_rgba8(c.0))
+                .unwrap_or([241, 245, 249, 255]);
+            draw_label(
+                &mut img,
+                rect_info.rect[0] as i32 + 4,
+                rect_info.rect[1] as i32 + 4,
+                &txt,
+                fg,
+            );
+        }
+    }
+
+    let annotations_drawn = overlay.as_ref().map(|ov| draw_annotations(&mut img, ov));
+    img.save(&path).map_err(|err: image::ImageError| {
+        EngineError::io(path.display(), &std::io::Error::other(err.to_string()))
+    })?;
+    let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let (ascii_out, colors) = if ascii {
+        (Some(ascii_preview(&img)), Some(dominant_colors(&img)))
+    } else {
+        (None, None)
+    };
+    let info = ScreenshotInfo {
+        path: path.to_string_lossy().into_owned(),
+        width: w,
+        height: h,
+        bytes,
+        render_mode: Some("schematic"),
+        ascii: ascii_out,
         colors,
         annotations_drawn,
         session_id,
@@ -745,7 +1033,7 @@ fn average_luminance(rgba: &image::RgbaImage, x: usize, y: usize, w: usize, h: u
     if count == 0 { 0.0 } else { sum / count as f64 }
 }
 
-fn dominant_colors(rgba: &image::RgbaImage) -> Vec<ColorShare> {
+pub(crate) fn dominant_colors(rgba: &image::RgbaImage) -> Vec<ColorShare> {
     use std::collections::HashMap;
     let mut buckets: HashMap<u16, u64> = HashMap::new();
     for pixel in rgba.pixels() {

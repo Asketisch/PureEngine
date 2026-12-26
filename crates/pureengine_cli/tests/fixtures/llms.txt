@@ -2,39 +2,41 @@
 
 # Driving PureEngine
 
-PureEngine is a Bevy-based game engine (2D + 3D). Every operation is a *capability* with a JSON Schema, shared across CLI (`pure`), JSON-RPC, MCP, and Lua/JS/TS scripts.
+Bevy-based 2D/3D engine built for vision-less AI models and zero-GPU headless testing. Every operation is a JSON-Schema *capability* shared by CLI (`pure`), JSON-RPC, MCP, and Lua/JS/TS scripts.
 
 ## Core Loop
-1. `system.capabilities { "preset": "core" }` (or `group`/`search`) — discover capabilities without blowing context.
-2. `system.describe { "name": "world.spawn" }` — params/result schema, examples, and expected errors.
-3. Call directly over RPC/MCP/CLI, or via `system.call { "capability", "params" }`.
-4. Observe cheaply first: `render.viewport_summary` (2D/3D screen rects + UI overlap/bounds checks in all modes including `no_render`), `world.observe`, `log.errors`. Use `app.screenshot` (+ optional `annotate` / `app.screenshot_diff`) when pixels matter.
-5. Control & verify: `app.pause` + `app.step { "frames": 10 }` for deterministic frames; `pure check` for static validation; `pure test` for automated game tests.
+1. `system.capabilities { "preset": "core" }` (or `"perception"`, `group`/`search`) — discover cheaply.
+2. `system.describe { "name": "world.spawn" }` — params/result schema, examples, errors.
+3. Observe (zero-GPU): `render.semantic_snapshot` (ARIA YAML + visual lint), `render.viewport_summary`, `render.text_view`, `render.semantic_diff`, `world.observe`, `event.recent`, `audio.history`.
+4. Act: `interact.locate`, `interact.hit_test`, `interact.click` (strict actionability), `input.tap`/`type_text`/`sequence`, `app.step_until`.
+5. Verify: `pure check`; `pure test` (`tests/*.spec.{ts,js}` Playwright specs + legacy); `app.screenshot { "mode": "schematic" }`.
 
 ## Essentials
-- **Entity ids**: `"4v0"` (`index v generation`). Despawned ids return `STALE_ENTITY`. Attach `"PureEntityKey": "player:hero"` for stable logical lookup across checkpoint restores and replays.
-- **Components**: Rust types (`Transform`, `Sprite`, `Camera2d`, `Mesh3d`, `PureCollider2d`, `PointLight`, `Name`...) or plain-JSON script components (`Velocity: {x:1}`). Missing fields keep defaults (patch semantics); lists/sets replace wholesale.
-- **Batching**: Prefer `world.batch` (`$0` placeholders reference earlier spawns) to cut round-trips.
-- **Assets**: Disk path under `assets/` or `runtime:` keys from `asset.create_*` (deterministic recipes, restorable from checkpoints).
-- **Scripts**: Lua/JS/TS run in isolated per-file VMs with global `engine`, `engine.on(event, fn)`, and `engine.on_snapshot` / `restore`. Hot-reload rolls back on error.
-- **Async & bypass**: `app.step`, `app.screenshot`, `asset.load`, `scene.spawn`, `replay.play/seek` return an `accepted` envelope (`op_id`). Read-only diagnostics (`ping`, `app.info`, `app.stats`, `log.tail`, `log.errors`, `operation.*`, `state.hash`, `replay.status`, `render.viewport_summary`) bypass Pending.
-- **Errors**: `{ "code", "message", "hint", "details" }`. Always follow `hint`.
+- **Entities**: `"4v0"` (`index v generation`). Attach `PureEntityKey` + `PureSemantic` for stable locators across restores/replays.
+- **Components**: Rust types (`Transform`, `Sprite`, `Camera2d`, `Mesh3d`, `PureCollider2d/3d`, `PureSemantic`, `Name`...) or JSON script components. Missing fields keep defaults; lists/sets replace wholesale.
+- **Batching**: Prefer `world.batch` (`$0` placeholders).
+- **Assets & Audio**: `assets/` paths or `runtime:` keys (`asset.create_*`); `audio.*` runs virtually in `no_render`.
+- **Scripts**: Isolated Lua/JS/TS VMs (`engine.on`, `engine.on_snapshot` / `restore`).
+- **Async & bypass**: `app.step`/`step_until`, GPU `app.screenshot`, `asset.load`, `scene.spawn`, `replay.play/seek` return `accepted` (`op_id`). Read-only diagnostics (`ping`, `app.info/stats`, `log.*`, `operation.*`, `render.semantic_*`, `render.text_view`, `interact.locate/hit_test`, `event.recent`, `audio.history`) bypass Pending.
+- **Errors**: `{ "code", "message", "hint", "details" }` — follow `hint`.
 
-## Deeper Topics
-Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, `testing`.
+## Topics
+`system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, `testing`.
 
 ## Groups
 - `app` (11): app.info, app.pause, app.quit, app.resume, app.screenshot, app.screenshot_diff, app.set_window, app.stats, app.step, app.step_until, app.window
 - `asset` (12): asset.create_material_2d, asset.create_material_3d, asset.create_mesh, asset.create_pixel_art, asset.create_sfx, asset.create_texture, asset.files, asset.inspect, asset.list, asset.load, asset.release, asset.status
-- `audio` (6): audio.list, audio.pause, audio.play, audio.resume, audio.set_volume, audio.stop
+- `audio` (7): audio.history, audio.list, audio.pause, audio.play, audio.resume, audio.set_volume, audio.stop
 - `collision` (1): collision.overlap_2d
 - `data` (8): data.delete, data.get, data.list, data.load, data.rng_next, data.rng_seed, data.save, data.set
+- `event` (2): event.emit, event.recent
 - `experiment` (7): experiment.assignment, experiment.attach_feature, experiment.detach_feature, experiment.exposures, experiment.override, experiment.param, experiment.trace
-- `input` (7): input.key, input.key_codes, input.mouse_button, input.mouse_move, input.mouse_wheel, input.release_all, input.state
+- `input` (10): input.key, input.key_codes, input.mouse_button, input.mouse_move, input.mouse_wheel, input.release_all, input.sequence, input.state, input.tap, input.type_text
+- `interact` (5): interact.click, interact.drag, interact.hit_test, interact.hover, interact.locate
 - `log` (4): log.clear, log.errors, log.tail, log.write
 - `operation` (2): operation.cancel, operation.status
 - `registry` (3): registry.components, registry.describe, registry.resources
-- `render` (7): render.info, render.project, render.set_ambient, render.set_clear_color, render.set_msaa, render.unproject, render.viewport_summary
+- `render` (11): render.info, render.project, render.semantic_diff, render.semantic_snapshot, render.set_ambient, render.set_clear_color, render.set_msaa, render.set_viewport, render.text_view, render.unproject, render.viewport_summary
 - `replay` (8): replay.arm_recorder, replay.dump_incident, replay.load, replay.play, replay.seek, replay.start, replay.status, replay.stop
 - `scene` (4): scene.restore, scene.save, scene.snapshot, scene.spawn
 - `script` (8): script.clear_errors, script.errors, script.eval, script.events, script.list, script.load, script.reload, script.unload
@@ -51,7 +53,7 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `app.pause` — Freeze game time; rendering and RPC continue [perm:engine.control]
 - `app.quit` — Exit the process at the end of this frame [perm:engine.control]
 - `app.resume` — Resume game time after `app.pause` / `app.step` [perm:engine.control]
-- `app.screenshot` — Capture the frame to a PNG and get a text preview [perm:fs.write]
+- `app.screenshot` — Capture the frame to a PNG (GPU or CPU schematic in `no_render`) with text preview [perm:fs.write]
 - `app.screenshot_diff` — Compare two PNG screenshots with tolerance, ignore rects, and optional heatmap output [perm:fs.read]
 - `app.set_window` — Change the window title, size or visibility [perm:engine.control]
 - `app.stats` — Frame rate, entity count, capability call counters and script health
@@ -67,12 +69,13 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `asset.files` — List asset files under the project's assets folder [perm:fs.read]
 - `asset.inspect` — What a reference is: a file (and whether it exists) or a runtime asset [perm:fs.read]
 - `asset.list` — Assets created at runtime with their `runtime:` keys
-- `asset.load` — Load a file asset and wait until it and its dependencies are ready [perm:fs.read]
+- `asset.load` — Load a file asset (async with renderer, sync decode/verify in `no_render`) [perm:fs.read]
 - `asset.release` — Release a runtime asset and reclaim quota
 - `asset.status` — Load state of asset paths or `runtime:` keys
+- `audio.history` — Inspect recent audio playback events (started/paused/resumed/stopped/finished)
 - `audio.list` — Sounds currently playing, paused or starting
 - `audio.pause` — Pause a playing sound [perm:audio.write]
-- `audio.play` — Play a sound file on an entity [perm:audio.write]
+- `audio.play` — Play a sound file or runtime SFX on an entity [perm:audio.write]
 - `audio.resume` — Resume a paused sound [perm:audio.write]
 - `audio.set_volume` — Set the volume of a playing sound [perm:audio.write]
 - `audio.stop` — Stop a sound and remove its player [perm:audio.write]
@@ -85,6 +88,8 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `data.rng_seed` — Seed or reset a named deterministic PRNG stream
 - `data.save` — Atomically persist managed game data to `.pure/data/` [perm:fs.write]
 - `data.set` — Write a JSON value to the managed authoritative game data store
+- `event.emit` — Emit a named gameplay event with structured JSON payload
+- `event.recent` — Inspect recent engine, UI, audio, and custom gameplay events
 - `experiment.assignment` — Return the current frozen experiment assignment snapshot and attached scopes
 - `experiment.attach_feature` — Attach an experiment feature scope at a stable boundary
 - `experiment.detach_feature` — Detach an experiment feature scope and reclaim ScopeOwned entities/assets/VMs
@@ -98,7 +103,15 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `input.mouse_move` — Move the cursor [perm:input.inject]
 - `input.mouse_wheel` — Scroll the mouse wheel [perm:input.inject]
 - `input.release_all` — Release every key and mouse button [perm:input.inject]
+- `input.sequence` — Schedule a deterministic multi-frame input macro (keys, taps, pointer moves, releases) [perm:input.inject]
 - `input.state` — Keys and mouse buttons currently held
+- `input.tap` — Press a key and automatically release it after `hold_frames` frames [perm:input.inject]
+- `input.type_text` — Type a text string character by character across deterministic frames [perm:input.inject]
+- `interact.click` — Click a locator or screen point with strict actionability checks [perm:input.inject]
+- `interact.drag` — Interpolate pointer drag over N frames between points or locators [perm:input.inject]
+- `interact.hit_test` — CPU reverse-Z UI and 2D/3D picking at screen coordinates
+- `interact.hover` — Move cursor over a located element or screen pixel [perm:input.inject]
+- `interact.locate` — Locate UI/world entities by role, key, text, tag, or visibility
 - `log.clear` — Empty the log buffer [perm:engine.control]
 - `log.errors` — Read only warnings and errors
 - `log.tail` — Read recent engine and script log entries
@@ -110,11 +123,15 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `registry.resources` — List resource types readable with `world.get_resource`
 - `render.info` — GPU, backend, resolution, MSAA and camera count
 - `render.project` — Project a 3D/2D world position to screen pixel coordinates and NDC
+- `render.semantic_diff` — Structured Action Delta since previous/named semantic snapshot
+- `render.semantic_snapshot` — Game ARIA tree, spatial semantics, and CPU Visual Lint (JSON/YAML)
 - `render.set_ambient` — Adjust the ambient light [perm:engine.control]
 - `render.set_clear_color` — Set the background color [perm:engine.control]
 - `render.set_msaa` — Set anti-aliasing for every camera [perm:engine.control]
+- `render.set_viewport` — Resize logical viewport at runtime for responsive UI/camera tests [perm:engine.control]
+- `render.text_view` — CPU ASCII spatial canvas (viewport, top_down, side_xy) with legend
 - `render.unproject` — Unproject a screen pixel coordinate to a world ray (and optional z_plane hit)
-- `render.viewport_summary` — CPU semantic viewport snapshot: screen rects, visibility, 3x3 grid, and UI overlap checks
+- `render.viewport_summary` — CPU viewport snapshot: screen rects, 3x3 grid, Taffy UI checks
 - `replay.arm_recorder` — Enable or disable the bounded in-memory flight recorder [perm:engine.control]
 - `replay.dump_incident` — Export a self-contained incident replay bundle with out-of-band diagnostics [perm:fs.write]
 - `replay.load` — Load a replay directory or `*.purereplay.json` bundle and check integrity/fingerprint [perm:fs.read]
@@ -157,7 +174,7 @@ Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, 
 - `time.set_max_delta` — Cap the delta a single frame may report [perm:engine.control]
 - `time.set_scale` — Speed game time up or slow it down [perm:engine.control]
 - `ui.button` — Create a clickable screen-space button
-- `ui.click` — Activate a UI button [perm:input.inject]
+- `ui.click` — Activate a UI button (strict visibility/occlusion check; pass force:true to bypass) [perm:input.inject]
 - `ui.label` — Create a screen-space text label
 - `ui.panel` — Create a flex layout UI panel container
 - `ui.progress_bar` — Create a UI progress bar with background and inner fill node

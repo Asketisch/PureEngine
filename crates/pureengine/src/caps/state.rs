@@ -37,16 +37,26 @@ pub struct HashParams {
     pub include_scripts: bool,
 }
 
-fn hash(ctx: &mut EngineCtx, params: HashParams) -> Result<Value> {
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct StateHashResult {
+    pub session_id: String,
+    pub sim_step: u64,
+    pub frame: u64,
+    pub world_rev: u64,
+    pub state_hash: String,
+    pub hashes: pure_spec::replay::StateHashBreakdown,
+}
+
+fn hash(ctx: &mut EngineCtx, params: HashParams) -> Result<StateHashResult> {
     let cp = state_manager::capture_checkpoint(ctx, params.include_scripts)?;
-    Ok(json!({
-        "session_id": ctx.session().session_id.clone(),
-        "sim_step": cp.sim_step,
-        "frame": cp.frame,
-        "world_rev": cp.world_rev,
-        "state_hash": cp.hashes.combined,
-        "hashes": cp.hashes,
-    }))
+    Ok(StateHashResult {
+        session_id: ctx.session().session_id.clone(),
+        sim_step: cp.sim_step,
+        frame: cp.frame,
+        world_rev: cp.world_rev,
+        state_hash: cp.hashes.combined.clone(),
+        hashes: cp.hashes,
+    })
 }
 
 // ------------------------------------------------------------------ state.checkpoints
@@ -275,7 +285,7 @@ fn diff(ctx: &mut EngineCtx, params: StateDiffParams) -> Result<StateDiff> {
 
 pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry
-        .capability::<HashParams, Value>(
+        .capability::<HashParams, StateHashResult>(
             "state.hash",
             "Compute canonical SHA-256 hashes of authoritative simulation state (control bypass)",
         )

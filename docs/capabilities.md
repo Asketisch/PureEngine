@@ -290,6 +290,14 @@ EngineCtx::call_as(origin, name, params)
 - **声明式玩法组件（`gameplay.rs`）**：`PureCollider3d`、`PureTilemap2d`、`PureBody2d`、`PureTween`、`PureTimer`、`PureSpriteAnim`，于 Phase 4 确定性推进并支持检查点无损恢复。
 - **`ui` 与 `input` 扩展**：`ui.panel`、`ui.progress_bar`、`ui.set_text`（`ui.label`/`ui.button` 支持可选 `parent`）；`input.state` 新增 `just_pressed_*` / `just_released_*` 边沿状态。
 
+### 6.15 无视觉感知、Playwright 交互与零 GPU 全能力（[ADR-0013](adr/0013-visionless-playwright-headless-testing.md)）
+
+- **语义眼睛与 CPU 布局（`render.*` + `PureSemantic`）**：`render.semantic_snapshot`（Game ARIA 树，JSON/Playwright YAML，含 CPU Taffy 0.14 布局、遮挡判定与 WCAG/溢出/重叠/无光照/Z 冲突视觉审计）、`render.text_view`（纯 CPU ASCII 空间画布：`viewport`/`top_down`/`side_xy`）、`render.semantic_diff`（结构化动作帧差 Action Delta）、`render.set_viewport`（运行时动态视口尺寸）；`render.set_ambient` 在 `no_render` 可用；上述只读查询与 `interact.locate`/`hit_test`、`event.recent`、`audio.history` 均纳入 Phase 1 控制旁路。
+- **语义定位器与严格可交互性（`interact.*` + `ui.click`）**：`interact.locate`、`interact.hit_test`（逆 Z 序 UI + 2D/3D 射线拾取）、`interact.click`、`interact.hover`、`interact.drag`；`interact.click` 与 `ui.click` 默认执行严格可交互性校验（可见、在视口内、未禁用、中心点未被遮挡），失败返回 `INVALID_STATE` + `reason`/`occluded_by`，保留 `force: true` 显式逃生口。
+- **复合输入与事件总线（`input.*` + `event.*`）**：`input.tap`、`input.type_text`、`input.sequence`（确定性多帧宏，Phase 4 注入缓冲至下一帧 Phase 1 生效）；`event.emit` 与 `event.recent`（256 条环形历史）。
+- **零 GPU 虚拟音频、资产与双档截图**：`audio.*` 在 `no_render` 经 `VirtualAudioState` 确定性推进并新增 `audio.history`（发射 `audio_started`/`audio_finished`）；`asset.inspect`/`asset.load`/`asset.status` 在 `no_render` 支持 PNG/JPG/WebP 宽高主色与 WAV 采样率/声道/时长解析；`app.screenshot` 新增 `mode: "auto" | "gpu" | "schematic"`，在 `no_render` 默认生成纯 Rust CPU 示意 PNG（显式 `mode: "gpu"` 仍回 `UNSUPPORTED`）。
+- **验证增强**：`app.step_until` 新增 `event.payload_match`、实体点路径、`ui` 定位器与 `audio` 条件；`verify.*` 新增 `visual_lint`、`ui_no_text_overflow`、`ui_min_contrast`。
+
 ## 7. 统计与可观测性
 
 每次 Capability 调用应更新：

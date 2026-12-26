@@ -124,6 +124,7 @@ impl SubscribedEvents {
 
 pub fn register(app: &mut App) {
     app.init_resource::<SubscribedEvents>();
+    app.init_resource::<EventHistory>();
     macro_rules! add {
         ($(($ty:ty, $name:literal)),* $(,)?) => {
             $(app.add_systems(First, tap::<$ty>.in_set(EventTaps));)*
@@ -162,18 +163,111 @@ fn tap<E: Message + Reflect + bevy::reflect::TypePath>(
     queue.0.append(&mut converted);
 }
 
+use std::collections::VecDeque;
+
+const MAX_EVENT_HISTORY: usize = 256;
+
+/// One recorded event in the session's bounded history ring (`event.recent` / `render.semantic_diff`).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct EventRecord {
+    pub seq: u64,
+    pub sim_step: u64,
+    pub frame: u64,
+    pub name: String,
+    pub payload: Value,
+}
+
+/// Bounded ring buffer of recently dispatched engine, input, UI, audio, and custom gameplay events.
+#[derive(Resource, Default, Debug)]
+pub struct EventHistory {
+    pub entries: VecDeque<EventRecord>,
+    pub next_seq: u64,
+}
+
+impl EventHistory {
+    pub fn push(&mut self, sim_step: u64, frame: u64, name: String, payload: Value) {
+        self.next_seq += 1;
+        if self.entries.len() >= MAX_EVENT_HISTORY {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(EventRecord {
+            seq: self.next_seq,
+            sim_step,
+            frame,
+            name,
+            payload,
+        });
+    }
+
+    pub fn since(&self, seq_exclusive: u64) -> Vec<EventRecord> {
+        self.entries
+            .iter()
+            .filter(|e| e.seq > seq_exclusive)
+            .cloned()
+            .collect()
+    }
+}
+
+/// Events already recorded in `EventHistory` & `verifier` (via `emit_custom`), awaiting Phase-3 script dispatch.
+#[derive(Resource, Default)]
+pub struct ScriptDeliveryQueue(pub Vec<(String, Value)>);
+
+/// Record a domain/audio event immediately into `EventHistory` and `verifier` (so same-frame
+/// `event.recent` and Phase-6 `app.step_until` observe it right away) and enqueue script delivery
+/// for Phase 3 without double-recording.
+pub fn emit_custom(ctx: &mut EngineCtx, name: String, payload: Value) -> u64 {
+    let (sim_step, frame) = {
+        let s = ctx.session();
+        (s.sim_step, s.frame)
+    };
+    ctx.session()
+        .verifier
+        .record_events_with_payload(std::iter::once((name.clone(), payload.clone())));
+    ctx.world().init_resource::<EventHistory>();
+    let seq = {
+        let mut hist = ctx.world().resource_mut::<EventHistory>();
+        hist.push(sim_step, frame, name.clone(), payload.clone());
+        hist.next_seq
+    };
+    ctx.world().init_resource::<ScriptDeliveryQueue>();
+    ctx.world()
+        .resource_mut::<ScriptDeliveryQueue>()
+        .0
+        .push((name, payload));
+    seq
+}
+
 /// Deliver everything captured since the last frame to the scripts.
 pub fn dispatch(ctx: &mut EngineCtx) {
+    let custom = ctx
+        .world()
+        .get_resource_mut::<ScriptDeliveryQueue>()
+        .map(|mut q| std::mem::take(&mut q.0))
+        .unwrap_or_default();
+    for (kind, payload) in custom {
+        let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, &kind, payload));
+    }
     let events = match ctx.world().get_resource_mut::<EventQueue>() {
         Some(mut queue) => std::mem::take(&mut queue.0),
         None => return,
     };
+    let (sim_step, frame) = {
+        let s = ctx.session();
+        (s.sim_step, s.frame)
+    };
     crate::replay::observe_events(ctx, &events);
     for (kind, payload) in events {
         let derived = derive(&kind, &payload);
-        ctx.session().verifier.record_events(
-            std::iter::once(kind.clone()).chain(derived.iter().map(|(n, _)| (*n).to_string())),
+        ctx.session().verifier.record_events_with_payload(
+            std::iter::once((kind.clone(), payload.clone()))
+                .chain(derived.iter().map(|(n, d)| ((*n).to_string(), d.clone()))),
         );
+        if let Some(mut hist) = ctx.world().get_resource_mut::<EventHistory>() {
+            hist.push(sim_step, frame, kind.clone(), payload.clone());
+            for (name, data) in &derived {
+                hist.push(sim_step, frame, (*name).to_string(), data.clone());
+            }
+        }
         let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, &kind, payload.clone()));
         for (name, data) in derived {
             let _ = ctx.in_vm(|ctx, hub| hub.emit(ctx, name, data));

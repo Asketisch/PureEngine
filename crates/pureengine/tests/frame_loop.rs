@@ -66,10 +66,16 @@ fn no_render_pause_step_screenshot_and_query_round_trip() {
         "world.query",
         json!({ "with": ["Name"], "components": ["Name"] }),
     ));
+    let shot_name = format!("frame-loop-schematic-{}.png", std::process::id());
     engine.push_request(request(
         5,
         "app.screenshot",
-        json!({ "path": "should-fail.png" }),
+        json!({ "path": shot_name, "mode": "schematic" }),
+    ));
+    engine.push_request(request(
+        6,
+        "app.screenshot",
+        json!({ "path": "should-fail-gpu.png", "mode": "gpu" }),
     ));
 
     let code = engine.run();
@@ -86,14 +92,26 @@ fn no_render_pause_step_screenshot_and_query_round_trip() {
         "step response present: {output:?}"
     );
     assert!(
-        output.iter().any(|l| l.contains("\"id\":5")),
-        "step response present: {output:?}"
+        output
+            .iter()
+            .any(|l| l.contains("\"id\":5") && l.contains("\"render_mode\":\"schematic\"")),
+        "schematic screenshot response present: {output:?}"
     );
     assert!(
         output
             .iter()
-            .any(|l| l.contains("UNSUPPORTED") || l.contains("hero")),
-        "spawn/query or screenshot-unsupported evidence present: {output:?}"
+            .any(|l| l.contains("\"id\":6") && l.contains("UNSUPPORTED")),
+        "gpu screenshot must fail with UNSUPPORTED in no_render: {output:?}"
+    );
+    assert!(
+        output.iter().any(|l| l.contains("hero")),
+        "spawn/query evidence present: {output:?}"
+    );
+    let _ = std::fs::remove_file(
+        std::env::temp_dir()
+            .join(".pure")
+            .join("screenshots")
+            .join(shot_name),
     );
 }
 

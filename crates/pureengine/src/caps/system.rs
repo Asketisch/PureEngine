@@ -107,8 +107,16 @@ fn matches_preset(name: &str, group: &str, preset: &str) -> bool {
             name,
             "render.info"
                 | "render.viewport_summary"
+                | "render.semantic_snapshot"
+                | "render.text_view"
+                | "render.semantic_diff"
                 | "render.project"
                 | "render.unproject"
+                | "interact.locate"
+                | "interact.hit_test"
+                | "event.recent"
+                | "audio.list"
+                | "audio.history"
                 | "app.screenshot"
                 | "app.screenshot_diff"
                 | "world.observe"
@@ -302,26 +310,26 @@ fn call(ctx: &mut EngineCtx, params: CallParams) -> Result<Value> {
 /// discoverable through the registry; this is the fastest low-token route.
 pub const GUIDE: &str = r##"# Driving PureEngine
 
-PureEngine is a Bevy-based game engine (2D + 3D). Every operation is a *capability* with a JSON Schema, shared across CLI (`pure`), JSON-RPC, MCP, and Lua/JS/TS scripts.
+Bevy-based 2D/3D engine built for vision-less AI models and zero-GPU headless testing. Every operation is a JSON-Schema *capability* shared by CLI (`pure`), JSON-RPC, MCP, and Lua/JS/TS scripts.
 
 ## Core Loop
-1. `system.capabilities { "preset": "core" }` (or `group`/`search`) — discover capabilities without blowing context.
-2. `system.describe { "name": "world.spawn" }` — params/result schema, examples, and expected errors.
-3. Call directly over RPC/MCP/CLI, or via `system.call { "capability", "params" }`.
-4. Observe cheaply first: `render.viewport_summary` (2D/3D screen rects + UI overlap/bounds checks in all modes including `no_render`), `world.observe`, `log.errors`. Use `app.screenshot` (+ optional `annotate` / `app.screenshot_diff`) when pixels matter.
-5. Control & verify: `app.pause` + `app.step { "frames": 10 }` for deterministic frames; `pure check` for static validation; `pure test` for automated game tests.
+1. `system.capabilities { "preset": "core" }` (or `"perception"`, `group`/`search`) — discover cheaply.
+2. `system.describe { "name": "world.spawn" }` — params/result schema, examples, errors.
+3. Observe (zero-GPU): `render.semantic_snapshot` (ARIA YAML + visual lint), `render.viewport_summary`, `render.text_view`, `render.semantic_diff`, `world.observe`, `event.recent`, `audio.history`.
+4. Act: `interact.locate`, `interact.hit_test`, `interact.click` (strict actionability), `input.tap`/`type_text`/`sequence`, `app.step_until`.
+5. Verify: `pure check`; `pure test` (`tests/*.spec.{ts,js}` Playwright specs + legacy); `app.screenshot { "mode": "schematic" }`.
 
 ## Essentials
-- **Entity ids**: `"4v0"` (`index v generation`). Despawned ids return `STALE_ENTITY`. Attach `"PureEntityKey": "player:hero"` for stable logical lookup across checkpoint restores and replays.
-- **Components**: Rust types (`Transform`, `Sprite`, `Camera2d`, `Mesh3d`, `PureCollider2d`, `PointLight`, `Name`...) or plain-JSON script components (`Velocity: {x:1}`). Missing fields keep defaults (patch semantics); lists/sets replace wholesale.
-- **Batching**: Prefer `world.batch` (`$0` placeholders reference earlier spawns) to cut round-trips.
-- **Assets**: Disk path under `assets/` or `runtime:` keys from `asset.create_*` (deterministic recipes, restorable from checkpoints).
-- **Scripts**: Lua/JS/TS run in isolated per-file VMs with global `engine`, `engine.on(event, fn)`, and `engine.on_snapshot` / `restore`. Hot-reload rolls back on error.
-- **Async & bypass**: `app.step`, `app.screenshot`, `asset.load`, `scene.spawn`, `replay.play/seek` return an `accepted` envelope (`op_id`). Read-only diagnostics (`ping`, `app.info`, `app.stats`, `log.tail`, `log.errors`, `operation.*`, `state.hash`, `replay.status`, `render.viewport_summary`) bypass Pending.
-- **Errors**: `{ "code", "message", "hint", "details" }`. Always follow `hint`.
+- **Entities**: `"4v0"` (`index v generation`). Attach `PureEntityKey` + `PureSemantic` for stable locators across restores/replays.
+- **Components**: Rust types (`Transform`, `Sprite`, `Camera2d`, `Mesh3d`, `PureCollider2d/3d`, `PureSemantic`, `Name`...) or JSON script components. Missing fields keep defaults; lists/sets replace wholesale.
+- **Batching**: Prefer `world.batch` (`$0` placeholders).
+- **Assets & Audio**: `assets/` paths or `runtime:` keys (`asset.create_*`); `audio.*` runs virtually in `no_render`.
+- **Scripts**: Isolated Lua/JS/TS VMs (`engine.on`, `engine.on_snapshot` / `restore`).
+- **Async & bypass**: `app.step`/`step_until`, GPU `app.screenshot`, `asset.load`, `scene.spawn`, `replay.play/seek` return `accepted` (`op_id`). Read-only diagnostics (`ping`, `app.info/stats`, `log.*`, `operation.*`, `render.semantic_*`, `render.text_view`, `interact.locate/hit_test`, `event.recent`, `audio.history`) bypass Pending.
+- **Errors**: `{ "code", "message", "hint", "details" }` — follow `hint`.
 
-## Deeper Topics
-Call `system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, `testing`.
+## Topics
+`system.guide { "topic": "<name>" }`: `quickstart`, `world`, `perception`, `2d`, `3d`, `data_replay`, `experiments`, `testing`.
 "##;
 
 const GUIDE_TOPICS: &[&str] = &[
@@ -342,7 +350,7 @@ fn guide_topic(topic: &str) -> Option<&'static str> {
             r##"# Topic: world, batching & entity keys
 
 - **Patch vs replace**: `world.spawn` starts from defaults; `world.set` patches only supplied fields on structs/maps; arrays/sets replace wholesale.
-- **Stable keys**: Put `"PureEntityKey": "player:hero"` on key entities. Pass `keys: ["player:hero"]` to `world.observe` to bind directly without querying ephemeral ids.
+- **Stable keys & semantics**: Put `"PureEntityKey": "player:hero"` and `"PureSemantic": { "role": "player", "label": "Hero" }` on key entities so `world.observe`, `interact.locate`, and `render.semantic_snapshot` bind reliably.
 - **Batching**: `world.batch { "ops": [{ "op": "spawn", ... }, { "op": "set", "entity": "$0", ... }] }` executes sequentially with `ops[i]` error paths (max 1000 ops).
 - **Optimistic revision checks**: `world.observe` accepts `expected_world_rev` and `expected_session_id` to catch stale observations.
 - **3D orientation**: Use `world.look_at` (`{ "entity", "target", "up"? }`) or `Quat` `{ "euler_deg": [x,y,z] }`. Check component fields with `registry.describe`.
@@ -350,29 +358,31 @@ fn guide_topic(topic: &str) -> Option<&'static str> {
 "##,
         ),
         "perception" => Some(
-            r##"# Topic: visual & spatial perception
+            r##"# Topic: vision-less & zero-GPU perception (ADR-0013)
 
-- **`render.viewport_summary`**: Works in `no_render`, `headless`, and `windowed`. Projects entities to screen rects, NDC, and visibility (`in_view`/`partial`/`offscreen`/`behind_camera`), builds a 3×3 occupancy grid, and flags UI `overlaps` / `out_of_bounds`.
-- **`render.project` / `render.unproject`**: World-to-screen projection and screen-to-ray (with optional `z_plane` hit) so agents never hand-compute camera matrices.
-- **`app.screenshot`**: Accepts optional `annotate: ["entity_ids", "screen_rects", "colliders", "ui_bounds", "grid"]` to burn crisp bounding boxes and ids onto the PNG. Over MCP, pass `inline_image: true` to receive a native image block.
-- **`app.screenshot_diff`**: Compares `baseline` vs `current` PNGs with `tolerance`, `max_diff_ratio`, `ignore_rects`, and optional `diff_out` heatmap.
+- **`render.semantic_snapshot`**: Zero-GPU Game ARIA accessibility tree (`format: "yaml"|"json"|"both"`) with Taffy-solved UI rects, occlusion (`occluded_by`), camera-relative bearings, and CPU Visual Readability Lint (`low_contrast`, `text_overflow`, `ui_overlap`, `unlit_3d_scene`, `z_fighting_2d`).
+- **`render.text_view`**: Pure-CPU ASCII spatial canvas (`viewport`, `top_down`, `side_xy`) with entity legend.
+- **`render.semantic_diff`**: Structured Action Delta (spawned/despawned/moved, UI changes, events, audio cues, lint changes) since the previous or named baseline.
+- **`render.viewport_summary` / `project` / `unproject` / `set_viewport`**: Exact CPU projection, Taffy UI rects, and runtime responsive viewport resizing.
+- **`interact.locate` / `interact.hit_test` / `interact.click`**: Semantic locators, reverse-Z CPU picking, and strict actionability checks (`force: true` to bypass).
+- **`app.screenshot`**: Supports `mode: "auto"|"gpu"|"schematic"` (pure-Rust CPU schematic PNG in `no_render`) + `annotate` + `app.screenshot_diff`.
 "##,
         ),
         "2d" => Some(
             r##"# Topic: 2D scenes, collision & UI
 
 - Spawn a `Camera2d`, `Sprite` (`color`, `custom_size`, optional `image`), and `Transform`.
-- Add `PureCollider2d: { size: [w, h], offset: [0, 0] }` and call `collision.overlap_2d` for AABB overlap queries.
-- Use `ui.label` and `ui.button` (emits global `ui_click` events with `{ entity }` that survive checkpoint restores).
-- Validate layout overlap/clipping cheaply via `render.viewport_summary` even under `--no-render`.
+- Add `PureCollider2d: { size: [w, h], offset: [0, 0] }` and call `collision.overlap_2d` or `spatial.*` for queries.
+- Use `ui.panel` / `ui.label` / `ui.button` / `ui.progress_bar` / `ui.set_text`; Taffy solves UI layout on CPU even in `no_render`.
+- Interact via `interact.click` or `ui.click` (strict visibility/occlusion checks enabled by default).
 "##,
         ),
         "3d" => Some(
             r##"# Topic: 3D scenes & PBR
 
-- Create meshes with `asset.create_mesh` (`cube`, `sphere`, `plane`, `cylinder`, `cone`, `torus`, `capsule`, ...) and materials with `asset.create_material_3d` (pass `StandardMaterial` fields flat, e.g. `{ "base_color": "#ff3344", "perceptual_roughness": 0.6 }`).
-- Remember lighting: add `PointLight` / `DirectionalLight` or call `render.set_ambient { "brightness": 300 }`.
-- Attach `Mesh3d` and `MeshMaterial3d<StandardMaterial>` using the returned `runtime:` keys; verify camera framing with `render.viewport_summary` and `render.project`.
+- Create meshes with `asset.create_mesh` (`cube`, `sphere`, `plane`, `cylinder`, `cone`, `torus`, `capsule`, `custom`, `heightmap`) and materials with `asset.create_material_3d`.
+- Remember lighting: add `PointLight` / `DirectionalLight` or call `render.set_ambient { "brightness": 300 }` (works in `no_render`; note `engine.control` permission for scripts).
+- Attach `Mesh3d` and `MeshMaterial3d<StandardMaterial>` using returned `runtime:` keys; check framing and lighting via `render.semantic_snapshot` and `render.text_view { "mode": "top_down" }`.
 "##,
         ),
         "data_replay" => Some(
@@ -382,7 +392,7 @@ fn guide_topic(topic: &str) -> Option<&'static str> {
 - **`state.*`**: `state.hash` (deterministic world digest), `state.checkpoint` / `state.checkpoints` / `state.restore` / `state.diff` (lossless atomic restore with `PureEntityKey` preservation and `AssetRecipe` rebuild).
 - **`replay.*`**: `replay.record_start/stop`, `replay.dump_incident` (flight recorder black-box), `replay.inspect`, `replay.play`, `replay.seek`, `replay.status`.
 - **Scripts**: Register `engine.on_snapshot(() => state)` and `engine.on("restore", (state) => ...)` so VM-local state restores cleanly.
-- **Offline CLI/MCP**: `pure replay inspect|diff|verify|export`, `pure test --record-on-fail --replay <path> --from-checkpoint <path>`, MCP `replay_inspect` / `replay_diff`.
+- **Offline CLI/MCP**: `pure replay inspect|diff|verify|export|shrink`, `pure test --record-on-fail --replay <path> --from-checkpoint <path>`, MCP `replay_inspect` / `replay_diff`.
 "##,
         ),
         "experiments" => Some(
@@ -393,12 +403,12 @@ fn guide_topic(topic: &str) -> Option<&'static str> {
 "##,
         ),
         "testing" => Some(
-            r##"# Topic: automated testing & debugging
+            r##"# Topic: Playwright-grade zero-GPU testing & debugging (ADR-0013)
 
-- Run `pure check` (or MCP `check`) for zero-GPU static validation of `project.toml`, scripts (Lua/JS/TS), and experiments.
-- Run `pure test` (supports `--headless`, `--record-on-fail`, `--replay`, `--from-checkpoint`). Inside tests, pause + `app.step { "frames": N }` for deterministic fixed-delta simulation.
-- Combine `render.viewport_summary` (geometry/UI assertions) + `world.observe` (`expected_world_rev`) + `app.screenshot_diff` (visual golden regression).
-- On failure, inspect the captured incident bundle with `pure replay inspect` / `replay_diff` or MCP `diagnose_replay_incident` prompt.
+- Write `tests/*.spec.{ts,js}` importing `{ describe, test, expect, game } from "pure:test"` (auto-waiting `expect(locator).toBeVisible/toBeActionable/toHaveText`, `expect(game).toHaveNoIssues/toHaveEvent/toContainSound`).
+- Run `pure test [--filter PATTERN] [--reporter text|json|junit] [--record-on-fail]`. Each `test()` resets to a clean post-init checkpoint in milliseconds and writes `.pure/traces/<case>.trace.json` (ARIA YAML, ASCII canvas, action deltas, events, audio) on failure.
+- Legacy in-world `tests/*.{ts,js,lua}` and `--replay` / `--from-checkpoint` remain fully supported.
+- Over MCP, vision-less agents can use `snapshot`, `act`, and `assert` shortcuts directly.
 "##,
         ),
         _ => None,

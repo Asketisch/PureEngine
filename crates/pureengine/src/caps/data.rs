@@ -46,20 +46,30 @@ pub struct DataGetParams {
     pub key: Option<String>,
 }
 
-fn get(ctx: &mut EngineCtx, params: DataGetParams) -> Result<Value> {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DataGetResult {
+    pub namespace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub exists: bool,
+    pub value: Value,
+    pub rev: u64,
+}
+
+fn get(ctx: &mut EngineCtx, params: DataGetParams) -> Result<DataGetResult> {
     GameDataStore::validate_name("namespace", &params.namespace)?;
     if let Some(k) = &params.key {
         GameDataStore::validate_name("key", k)?;
     }
     let store = ctx.world().resource::<GameDataStore>();
     let value = store.get(&params.namespace, params.key.as_deref());
-    Ok(json!({
-        "namespace": params.namespace,
-        "key": params.key,
-        "exists": value.is_some(),
-        "value": value.unwrap_or(Value::Null),
-        "rev": store.rev(),
-    }))
+    Ok(DataGetResult {
+        namespace: params.namespace,
+        key: params.key,
+        exists: value.is_some(),
+        value: value.unwrap_or(Value::Null),
+        rev: store.rev(),
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -72,7 +82,15 @@ pub struct DataSetParams {
     pub value: Value,
 }
 
-fn set(ctx: &mut EngineCtx, params: DataSetParams) -> Result<Value> {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DataSetResult {
+    pub namespace: String,
+    pub key: String,
+    pub bytes_used: u64,
+    pub rev: u64,
+}
+
+fn set(ctx: &mut EngineCtx, params: DataSetParams) -> Result<DataSetResult> {
     let max_bytes = ctx.session().limits.max_data_store_bytes;
     let bytes_used = ctx.world().resource_mut::<GameDataStore>().set(
         &params.namespace,
@@ -82,12 +100,12 @@ fn set(ctx: &mut EngineCtx, params: DataSetParams) -> Result<Value> {
     )?;
     let rev = ctx.world().resource::<GameDataStore>().rev();
     ctx.session().pending_world_rev_bump = true;
-    Ok(json!({
-        "namespace": params.namespace,
-        "key": params.key,
-        "bytes_used": bytes_used,
-        "rev": rev,
-    }))
+    Ok(DataSetResult {
+        namespace: params.namespace,
+        key: params.key,
+        bytes_used,
+        rev,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -101,7 +119,17 @@ pub struct DataDeleteParams {
     pub key: Option<String>,
 }
 
-fn delete(ctx: &mut EngineCtx, params: DataDeleteParams) -> Result<Value> {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DataDeleteResult {
+    pub namespace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub deleted: bool,
+    pub bytes_used: u64,
+    pub rev: u64,
+}
+
+fn delete(ctx: &mut EngineCtx, params: DataDeleteParams) -> Result<DataDeleteResult> {
     GameDataStore::validate_name("namespace", &params.namespace)?;
     if let Some(k) = &params.key {
         GameDataStore::validate_name("key", k)?;
@@ -114,13 +142,13 @@ fn delete(ctx: &mut EngineCtx, params: DataDeleteParams) -> Result<Value> {
         ctx.session().pending_world_rev_bump = true;
     }
     let store = ctx.world().resource::<GameDataStore>();
-    Ok(json!({
-        "namespace": params.namespace,
-        "key": params.key,
-        "deleted": removed,
-        "bytes_used": store.bytes_used(),
-        "rev": store.rev(),
-    }))
+    Ok(DataDeleteResult {
+        namespace: params.namespace,
+        key: params.key,
+        deleted: removed,
+        bytes_used: store.bytes_used(),
+        rev: store.rev(),
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -150,6 +178,13 @@ pub struct DataSaveParams {
     pub namespace: Option<String>,
 }
 
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DataSaveResult {
+    pub path: String,
+    pub bytes: usize,
+    pub sha256: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct PersistedDataFile {
     format: String,
@@ -160,7 +195,7 @@ struct PersistedDataFile {
     sha256: String,
 }
 
-fn save(ctx: &mut EngineCtx, params: DataSaveParams) -> Result<Value> {
+fn save(ctx: &mut EngineCtx, params: DataSaveParams) -> Result<DataSaveResult> {
     let root = path_guard::project_root(ctx);
     let target = path_guard::resolve_output(&root, Path::new(&params.path), "data")?;
     let exported = {
@@ -188,11 +223,11 @@ fn save(ctx: &mut EngineCtx, params: DataSaveParams) -> Result<Value> {
     let bytes = serde_json::to_vec_pretty(&doc)
         .map_err(|e| EngineError::internal(format!("encode data file: {e}")))?;
     path_guard::atomic_write(&target, &bytes)?;
-    Ok(json!({
-        "path": target.to_string_lossy(),
-        "bytes": bytes.len(),
-        "sha256": hash,
-    }))
+    Ok(DataSaveResult {
+        path: target.to_string_lossy().into_owned(),
+        bytes: bytes.len(),
+        sha256: hash,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -205,11 +240,18 @@ pub struct DataLoadParams {
     pub merge: bool,
 }
 
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DataLoadResult {
+    pub path: String,
+    pub bytes_used: u64,
+    pub sha256: String,
+}
+
 fn default_true() -> bool {
     true
 }
 
-fn load(ctx: &mut EngineCtx, params: DataLoadParams) -> Result<Value> {
+fn load(ctx: &mut EngineCtx, params: DataLoadParams) -> Result<DataLoadResult> {
     let root = path_guard::project_root(ctx);
     let target = path_guard::resolve_domain_read(&root, Path::new(&params.path), "data")?;
     let raw =
@@ -254,11 +296,11 @@ fn load(ctx: &mut EngineCtx, params: DataLoadParams) -> Result<Value> {
         .resource_mut::<GameDataStore>()
         .replace_all(next, max_bytes)?;
     ctx.session().pending_world_rev_bump = true;
-    Ok(json!({
-        "path": target.to_string_lossy(),
-        "bytes_used": bytes,
-        "sha256": actual_hash,
-    }))
+    Ok(DataLoadResult {
+        path: target.to_string_lossy().into_owned(),
+        bytes_used: bytes,
+        sha256: actual_hash,
+    })
 }
 
 // ------------------------------------------------------------------ Deterministic RNG
@@ -271,7 +313,14 @@ pub struct RngSeedParams {
     pub seed: u64,
 }
 
-fn rng_seed(ctx: &mut EngineCtx, params: RngSeedParams) -> Result<Value> {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RngSeedResult {
+    pub stream: String,
+    pub seed: u64,
+    pub draws: u64,
+}
+
+fn rng_seed(ctx: &mut EngineCtx, params: RngSeedParams) -> Result<RngSeedResult> {
     GameDataStore::validate_name("stream", &params.stream)?;
     let s = ctx
         .world()
@@ -279,11 +328,11 @@ fn rng_seed(ctx: &mut EngineCtx, params: RngSeedParams) -> Result<Value> {
         .seed(&params.stream, params.seed)
         .clone();
     ctx.session().pending_world_rev_bump = true;
-    Ok(json!({
-        "stream": params.stream,
-        "seed": s.seed,
-        "draws": s.draws,
-    }))
+    Ok(RngSeedResult {
+        stream: params.stream,
+        seed: s.seed,
+        draws: s.draws,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -300,7 +349,15 @@ pub struct RngNextParams {
     pub max: Option<i64>,
 }
 
-fn rng_next(ctx: &mut EngineCtx, params: RngNextParams) -> Result<Value> {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RngNextResult {
+    pub stream: String,
+    pub kind: String,
+    pub value: Value,
+    pub draws: u64,
+}
+
+fn rng_next(ctx: &mut EngineCtx, params: RngNextParams) -> Result<RngNextResult> {
     GameDataStore::validate_name("stream", &params.stream)?;
     let (value, draws) = {
         let mut res = ctx.world().resource_mut::<DeterministicRngRes>();
@@ -332,17 +389,17 @@ fn rng_next(ctx: &mut EngineCtx, params: RngNextParams) -> Result<Value> {
         (val, stream.draws)
     };
     ctx.session().pending_world_rev_bump = true;
-    Ok(json!({
-        "stream": params.stream,
-        "kind": params.kind,
-        "value": value,
-        "draws": draws,
-    }))
+    Ok(RngNextResult {
+        stream: params.stream,
+        kind: params.kind,
+        value,
+        draws,
+    })
 }
 
 pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry
-        .capability::<DataGetParams, Value>(
+        .capability::<DataGetParams, DataGetResult>(
             "data.get",
             "Read a key or namespace from the managed authoritative game data store",
         )
@@ -351,7 +408,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(get);
 
     registry
-        .capability::<DataSetParams, Value>(
+        .capability::<DataSetParams, DataSetResult>(
             "data.set",
             "Write a JSON value to the managed authoritative game data store",
         )
@@ -362,7 +419,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(set);
 
     registry
-        .capability::<DataDeleteParams, Value>(
+        .capability::<DataDeleteParams, DataDeleteResult>(
             "data.delete",
             "Delete a key or namespace from the managed game data store",
         )
@@ -378,7 +435,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(list);
 
     registry
-        .capability::<DataSaveParams, Value>(
+        .capability::<DataSaveParams, DataSaveResult>(
             "data.save",
             "Atomically persist managed game data to `.pure/data/`",
         )
@@ -387,7 +444,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(save);
 
     registry
-        .capability::<DataLoadParams, Value>(
+        .capability::<DataLoadParams, DataLoadResult>(
             "data.load",
             "Load persisted game data from `.pure/data/`",
         )
@@ -396,7 +453,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(load);
 
     registry
-        .capability::<RngSeedParams, Value>(
+        .capability::<RngSeedParams, RngSeedResult>(
             "data.rng_seed",
             "Seed or reset a named deterministic PRNG stream",
         )
@@ -407,7 +464,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(rng_seed);
 
     registry
-        .capability::<RngNextParams, Value>(
+        .capability::<RngNextParams, RngNextResult>(
             "data.rng_next",
             "Draw the next deterministic random value from a named stream",
         )

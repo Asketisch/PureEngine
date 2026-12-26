@@ -110,18 +110,24 @@ impl DeterministicRngStream {
 
 // ------------------------------------------------------------------ Canonical JSON & Hashing
 
-/// Recursively normalize JSON so object keys are sorted and `-0.0` becomes `0.0`.
+/// Recursively normalize JSON so object keys are sorted and integral floats / `-0.0` unify with integers.
 pub fn canonicalize_json(value: &Value) -> Value {
     match value {
         Value::Null | Value::Bool(_) | Value::String(_) => value.clone(),
         Value::Number(n) => {
-            if let Some(f) = n.as_f64()
-                && f == 0.0
-                && f.is_sign_negative()
-            {
-                return serde_json::Number::from_f64(0.0)
-                    .map(Value::Number)
-                    .unwrap_or_else(|| value.clone());
+            if let Some(i) = n.as_i64() {
+                return Value::Number(i.into());
+            }
+            if let Some(u) = n.as_u64() {
+                return Value::Number(u.into());
+            }
+            if let Some(f) = n.as_f64() {
+                if f == 0.0 {
+                    return Value::Number(0i64.into());
+                }
+                if f.is_finite() && f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_991.0 {
+                    return Value::Number((f as i64).into());
+                }
             }
             value.clone()
         }
@@ -313,40 +319,124 @@ fn rewrite_entity_refs_in_value(value: &Value, id_map: &HashMap<&str, String>) -
 
 /// Produce a generation-invariant canonical representation of `entities` for hashing and diffing.
 ///
-/// Entities are ordered deterministically by `(logical_key, name, original_position)` and
-/// every entity id reference (`entity`, `parent`, and any matching string value inside
-/// components) is normalized to `e#<ordinal>` (or `k:<logical_key>` when keyed).
+/// Entities are ordered deterministically by `(logical_key, unique_name, parent_signature,
+/// content_signature)` so anonymous UI/world entities survive checkpoint restores without
+/// permutation drift (`E-09`), and every entity id reference (`entity`, `parent`, and any
+/// matching string value inside components) is normalized to `e#<ordinal>`, `name:<name>`,
+/// or `key:<logical_key>`.
 fn canonical_entities_view<'a>(
     entities: &'a [CheckpointEntity],
 ) -> (Vec<(String, Value)>, HashMap<&'a str, String>) {
-    let mut ordered: Vec<(usize, &'a CheckpointEntity)> = entities.iter().enumerate().collect();
-    ordered.sort_by(|(idx_a, a), (idx_b, b)| {
-        let ka = (
-            a.logical_key.is_none(),
-            a.logical_key.as_deref().unwrap_or(""),
-            a.name.is_none(),
-            a.name.as_deref().unwrap_or(""),
-            *idx_a,
-        );
-        let kb = (
-            b.logical_key.is_none(),
-            b.logical_key.as_deref().unwrap_or(""),
-            b.name.is_none(),
-            b.name.as_deref().unwrap_or(""),
-            *idx_b,
-        );
-        ka.cmp(&kb)
-    });
-
-    // Assign stable canonical ids.
     let mut name_counts: HashMap<&str, usize> = HashMap::new();
-    for (_, e) in &ordered {
+    for e in entities {
         if e.logical_key.is_none()
             && let Some(n) = e.name.as_deref()
         {
             *name_counts.entry(n).or_default() += 1;
         }
     }
+
+    // Build an anchor map for keyed and uniquely-named entities; ephemeral anonymous ids are
+    // scrubbed to `"@anon"` while computing structural signatures so iteration order never leaks.
+    let mut anchor_map: HashMap<&'a str, String> = HashMap::with_capacity(entities.len());
+    for e in entities {
+        let anchor = if let Some(key) = &e.logical_key {
+            format!("key:{key}")
+        } else if let Some(name) = e.name.as_deref()
+            && name_counts.get(name).copied().unwrap_or(0) == 1
+        {
+            format!("name:{name}")
+        } else {
+            "@anon".to_string()
+        };
+        anchor_map.insert(e.entity.as_str(), anchor);
+    }
+
+    let mut comp_sigs: Vec<String> = Vec::with_capacity(entities.len());
+    let mut raw_index: HashMap<&'a str, usize> = HashMap::with_capacity(entities.len());
+    for (idx, e) in entities.iter().enumerate() {
+        raw_index.insert(e.entity.as_str(), idx);
+        let mut comps = Map::new();
+        for (comp_name, comp_val) in &e.components {
+            comps.insert(
+                comp_name.clone(),
+                canonicalize_json(&rewrite_entity_refs_in_value(comp_val, &anchor_map)),
+            );
+        }
+        let mut owners = e.owners.clone();
+        owners.sort();
+        let cam_anchor = e
+            .ui_target_camera
+            .as_deref()
+            .and_then(|c| anchor_map.get(c))
+            .cloned();
+        let sig_doc = serde_json::json!({
+            "logical_key": e.logical_key,
+            "name": e.name,
+            "owners": owners,
+            "ui_button": e.ui_button,
+            "ui_target_camera": cam_anchor,
+            "components": Value::Object(comps),
+        });
+        comp_sigs.push(canonical_json_hash(&sig_doc));
+    }
+
+    let parent_sigs: Vec<String> = entities
+        .iter()
+        .map(|e| {
+            let mut chain = Vec::new();
+            let mut cur = e.parent.as_deref();
+            for _ in 0..16 {
+                let Some(p) = cur else { break };
+                let anchor = anchor_map.get(p).map(String::as_str).unwrap_or("@missing");
+                if anchor != "@anon" {
+                    chain.push(anchor.to_string());
+                    break;
+                }
+                if let Some(&pidx) = raw_index.get(p) {
+                    chain.push(comp_sigs[pidx].clone());
+                    cur = entities[pidx].parent.as_deref();
+                } else {
+                    chain.push("@missing".to_string());
+                    break;
+                }
+            }
+            chain.join("/")
+        })
+        .collect();
+
+    let mut ordered: Vec<(usize, &'a CheckpointEntity)> = entities.iter().enumerate().collect();
+    ordered.sort_by(|(idx_a, a), (idx_b, b)| {
+        let unique_name_a = a.logical_key.is_none()
+            && a.name
+                .as_deref()
+                .is_some_and(|n| name_counts.get(n).copied().unwrap_or(0) == 1);
+        let unique_name_b = b.logical_key.is_none()
+            && b.name
+                .as_deref()
+                .is_some_and(|n| name_counts.get(n).copied().unwrap_or(0) == 1);
+        let ka = (
+            a.logical_key.is_none(),
+            a.logical_key.as_deref().unwrap_or(""),
+            !unique_name_a,
+            a.name.as_deref().unwrap_or(""),
+            parent_sigs[*idx_a].as_str(),
+            comp_sigs[*idx_a].as_str(),
+            *idx_a,
+        );
+        let kb = (
+            b.logical_key.is_none(),
+            b.logical_key.as_deref().unwrap_or(""),
+            !unique_name_b,
+            b.name.as_deref().unwrap_or(""),
+            parent_sigs[*idx_b].as_str(),
+            comp_sigs[*idx_b].as_str(),
+            *idx_b,
+        );
+        ka.cmp(&kb)
+    });
+
+    // Assign stable canonical ids.
     let mut id_map: HashMap<&'a str, String> = HashMap::with_capacity(ordered.len());
     let mut labels: Vec<String> = Vec::with_capacity(ordered.len());
     for (ord, (_, e)) in ordered.iter().enumerate() {
@@ -1004,6 +1094,106 @@ mod tests {
         assert!(bundle.verify_integrity());
         bundle.manifest.notes = Some("tampered".into());
         assert!(!bundle.verify_integrity());
+    }
+
+    #[test]
+    fn float_roundtrip_preserves_checkpoint_sha256_integrity_e10() {
+        let mut cp = sample_checkpoint("1v0", "2v0", 481.09999988199996);
+        cp.data_store.insert(
+            "game".to_string(),
+            BTreeMap::from([(
+                "pos".to_string(),
+                json!({"x": 481.09999988199996_f64, "t": 0.1 + 0.2, "a": 0.30000001192092896_f64}),
+            )]),
+        );
+        cp.compute_hashes();
+        let encoded = serde_json::to_string_pretty(&cp).unwrap();
+        let decoded: CheckpointV1 = serde_json::from_str(&encoded).unwrap();
+        assert!(
+            decoded.verify_integrity(),
+            "checkpoint lost SHA-256 integrity after JSON round-trip (missing serde_json float_roundtrip)"
+        );
+    }
+
+    #[test]
+    fn canonicalize_json_unifies_integral_floats_and_integers_e11() {
+        let int_doc = json!({"frame": 3, "gold": 15000, "zero": 0, "neg": -42});
+        let float_doc = json!({"frame": 3.0, "gold": 15000.0, "zero": -0.0, "neg": -42.0});
+        assert_eq!(
+            canonical_json_hash(&int_doc),
+            canonical_json_hash(&float_doc),
+            "integral floats and integers must produce identical canonical hashes"
+        );
+        // Fractional floats must remain distinct.
+        assert_ne!(
+            canonical_json_hash(&json!({"v": 3.0})),
+            canonical_json_hash(&json!({"v": 3.5}))
+        );
+    }
+
+    #[test]
+    fn canonical_entities_view_is_invariant_to_anonymous_entity_order_e09() {
+        let make_cp = |reverse_children: bool| {
+            let btn_a = CheckpointEntity {
+                entity: "10v0".into(),
+                logical_key: Some("btn:start".into()),
+                name: None,
+                parent: None,
+                owners: vec!["scripts/main.ts".into()],
+                ui_button: true,
+                ui_target_camera: None,
+                components: BTreeMap::from([("Node".into(), json!({"width": {"Px": 120.0}}))]),
+            };
+            let btn_b = CheckpointEntity {
+                entity: "11v0".into(),
+                logical_key: Some("btn:quit".into()),
+                name: None,
+                parent: None,
+                owners: vec!["scripts/main.ts".into()],
+                ui_button: true,
+                ui_target_camera: None,
+                components: BTreeMap::from([("Node".into(), json!({"width": {"Px": 120.0}}))]),
+            };
+            let child_a = CheckpointEntity {
+                entity: if reverse_children { "50v1" } else { "20v0" }.into(),
+                logical_key: None,
+                name: None,
+                parent: Some("10v0".into()),
+                owners: vec!["scripts/main.ts".into()],
+                ui_button: false,
+                ui_target_camera: None,
+                components: BTreeMap::from([("Text".into(), json!("Start"))]),
+            };
+            let child_b = CheckpointEntity {
+                entity: if reverse_children { "51v1" } else { "21v0" }.into(),
+                logical_key: None,
+                name: None,
+                parent: Some("11v0".into()),
+                owners: vec!["scripts/main.ts".into()],
+                ui_button: false,
+                ui_target_camera: None,
+                components: BTreeMap::from([("Text".into(), json!("Quit"))]),
+            };
+            let mut entities = vec![btn_a, btn_b];
+            if reverse_children {
+                entities.push(child_b);
+                entities.push(child_a);
+            } else {
+                entities.push(child_a);
+                entities.push(child_b);
+            }
+            let mut cp = sample_checkpoint("1v0", "2v0", 0.5);
+            cp.entities = entities;
+            cp.compute_hashes();
+            cp
+        };
+        let cp1 = make_cp(false);
+        let cp2 = make_cp(true);
+        assert_eq!(
+            cp1.hashes.ecs, cp2.hashes.ecs,
+            "reordering anonymous UI child entities must not alter canonical ECS hash"
+        );
+        assert_eq!(cp1.hashes.combined, cp2.hashes.combined);
     }
 
     fn sample_checkpoint(cam_id: &str, player_id: &str, x: f64) -> CheckpointV1 {

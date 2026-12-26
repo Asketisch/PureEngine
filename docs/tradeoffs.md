@@ -1289,6 +1289,46 @@
 
 **状态**：已接受 `[ADR-0009]`。
 
+## T-48 `NoRender` 纯 CPU Taffy 布局、`PureSemantic` ARIA 树与视觉可读性审计
+
+**问题**：无 GPU 环境下 `bevy_ui` 布局系统不运行，朴素 `Val::Px` 回退对嵌套 Flex/百分比 UI 产生 100% 假阳性重叠（`E-06`）；且无视觉模型无法获知遮挡关系、文字溢出或对比度失可读问题。
+
+**当前选择**：已接受（[ADR-0013](adr/0013-visionless-playwright-headless-testing.md)）。直接复用 `Cargo.lock` 中与 `bevy_ui` 同源的 `taffy = "0.14.0"` 在纯 CPU 求解完整布局与逆 Z 序绘制栈，新增反射组件 `PureSemantic` 与 `render.semantic_snapshot`/`text_view`/`semantic_diff` 只读旁路能力，并在 CPU 侧运行 WCAG 对比度、文字溢出、重叠、无光照 3D 与 2D Z 冲突审计。
+
+**为什么**：零新增第三方重依赖、与有 GPU 环境布局算法同源，为纯文本模型提供与 Playwright Accessibility Tree 等价的低 Token 结构化“眼睛”。
+
+**好处**：根治 `E-06` 假阳性，零 GPU 毫秒级输出 ARIA YAML、ASCII 空间地图与动作帧差。
+
+**弊端与代价**：字符宽度按经验系数（ASCII 0.56em / CJK 1.0em）估算，不能替代真字体光栅化像素精校。
+
+**演进/推翻信号**：出现复杂多语种字体换行精确验证需求 → 可选引入轻量 CPU 字形度量缓存。
+
+**状态**：已接受并实现 `[ADR-0013, V0 非GPU]`。
+
+## T-49 默认严格可交互性门禁（`force: true` 逃生口）与 `NoRender` 虚拟音频
+
+**问题**：旧 `ui.click` 仅凭实体 ID 触发 `Activate`，对隐藏/越界/被弹窗遮挡按钮返回成功造成假绿；`audio.*` 在 `no_render` 硬拒导致无头测试无法覆盖音效反馈。
+
+**当前选择**：已接受（[ADR-0013](adr/0013-visionless-playwright-headless-testing.md)）。`interact.click` 与 `ui.click` 默认校验可见性、视口范围、非禁用与中心点 CPU 逆 Z 序未遮挡，失败回 `INVALID_STATE` + `reason`/`occluded_by`（保留 `force: true`）；`no_render` 启用 `VirtualAudioState` 按 `fixed_dt` 推进音效并记录 `audio.history`。
+
+**为什么**：对齐 Playwright actionability 契约，避免假绿测试掩盖真实遮挡 Bug，同时在无声卡 CI 完整验证音频生命周期。
+
+**弊端与代价**：依赖旧“盲点隐藏按钮”行为的测试会暴露并需修正或显式 `force: true`；虚拟音频仅模拟时长与事件，不验证混音失真。
+
+**状态**：已接受并实现 `[ADR-0013, V0 非GPU]`。
+
+## T-50 内置 QuickJS Playwright Spec Runner 与双档零 GPU 渲染
+
+**问题**：世界内 `tests/*.ts` 缺乏外部控制流、自动等待与失败现场包，且依赖 Node.js 会增加部署负担；同时需要零驱动与软件光栅两档视觉输出。
+
+**当前选择**：已接受（[ADR-0013](adr/0013-visionless-playwright-headless-testing.md)）。在 `pureengine_js` 内复用已有 QuickJS + `oxc` 实现无 `unsafe` 外部控制侧 `pure:test` Runner（`tests/*.spec.{ts,js}`，单引擎置顶检查点秒级重置，失败落盘 `.pure/traces/*.trace.json`）；零 GPU 渲染分 Tier A（`app.screenshot({ mode: "schematic" })` 纯 Rust CPU 示意 PNG）与 Tier B（`--software` 开启 `wgpu` 软件 fallback adapter）。
+
+**为什么**：零 Node 外部依赖、跨平台开箱即用、向后兼容既有测试脚本，同时满足纯文本 CI 与 Lavapipe/WARP 真像素 CI 两类场景。
+
+**弊端与代价**：`pure:test` 仅支持同步控制流调用与受限虚拟模块，不支持任意 Node/npm 生态包。
+
+**状态**：已接受并实现 `[ADR-0013, V0 非GPU]`。
+
 ---
 
 # 全局权衡关系图

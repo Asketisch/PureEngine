@@ -12,8 +12,10 @@ pub mod audio;
 pub mod collision;
 pub(crate) mod components;
 pub mod data;
+pub mod event;
 pub mod experiment;
 pub mod input;
+pub mod interact;
 pub mod log;
 pub mod operation;
 pub mod registry;
@@ -60,6 +62,8 @@ pub fn build_registry() -> CapabilityRegistry {
     asset::register(&mut registry);
     scene::register(&mut registry);
     input::register(&mut registry);
+    interact::register(&mut registry);
+    event::register(&mut registry);
     audio::register(&mut registry);
     collision::register(&mut registry);
     spatial::register(&mut registry);
@@ -192,6 +196,10 @@ impl TestCtx {
         app.init_resource::<crate::type_index::TypeIndexRes>();
         app.init_resource::<crate::screenshot::PendingCaptures>();
         app.init_resource::<crate::events::EventQueue>();
+        app.init_resource::<crate::events::EventHistory>();
+        app.init_resource::<crate::events::ScriptDeliveryQueue>();
+        app.init_resource::<crate::headless::SemanticBaselineStore>();
+        app.init_resource::<crate::headless::virtual_audio::VirtualAudioState>();
         let log = crate::log_buffer::LogBuffer::new(100);
         let mut session = crate::ctx::Session::new(Arc::new(build_registry()));
         session.log = log.clone();
@@ -269,6 +277,8 @@ mod contract_tests {
             "asset",
             "scene",
             "input",
+            "interact",
+            "event",
             "audio",
             "collision",
             "spatial",
@@ -546,9 +556,9 @@ mod behavior_tests {
         assert_eq!(stepped["status"], json!("accepted"));
         assert!(stepped["op_id"].as_str().unwrap().starts_with("op-"));
         ctx.call("app.resume", json!({})).unwrap();
-        // audio requires renderer in this no-render test context.
-        let err = ctx.call("audio.list", json!({})).unwrap_err();
-        assert_eq!(err.code, pure_spec::ErrorCode::Unsupported);
+        // audio works in no_render via VirtualAudioState (ADR-0013).
+        let audio_list = ctx.call("audio.list", json!({})).unwrap();
+        assert_eq!(audio_list["count"], json!(0));
         // script.load without hosts: unsupported, not a crash.
         let err = ctx
             .call(

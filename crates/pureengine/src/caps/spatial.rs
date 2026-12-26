@@ -12,8 +12,7 @@ use bevy::{
 };
 use pure_spec::{EngineError, json, registry::Danger};
 use schemars::JsonSchema;
-use serde::Deserialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     caps::{
@@ -95,7 +94,13 @@ fn ray_aabb_2d(origin: Vec2, dir: Vec2, min: Vec2, max: Vec2, max_t: f32) -> Opt
     }
 }
 
-fn ray_aabb_3d(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3, max_t: f32) -> Option<(f32, Vec3)> {
+pub(crate) fn ray_aabb_3d(
+    origin: Vec3,
+    dir: Vec3,
+    min: Vec3,
+    max: Vec3,
+    max_t: f32,
+) -> Option<(f32, Vec3)> {
     let mut tmin = 0.0f32;
     let mut tmax = max_t;
     let mut normal = Vec3::ZERO;
@@ -179,6 +184,148 @@ fn ray_sphere_3d(
     }
 }
 
+/// Analytical ray vs vertical Y-axis capsule (`total_height = height`, `radius = radius`).
+/// Hemisphere centers sit at `center.y ± max(0, height * 0.5 - radius)` (fixes `E-13`).
+pub(crate) fn ray_capsule_3d(
+    origin: Vec3,
+    dir: Vec3,
+    center: Vec3,
+    radius: f32,
+    height: f32,
+    max_t: f32,
+) -> Option<(f32, Vec3)> {
+    let r = radius.max(0.01);
+    let half_seg = (height * 0.5 - r).max(0.0);
+    if half_seg <= 1e-6 {
+        return ray_sphere_3d(origin, dir, center, r, max_t);
+    }
+    let y_lo = center.y - half_seg;
+    let y_hi = center.y + half_seg;
+
+    // Check if origin already lies inside the capsule.
+    let closest_y = origin.y.clamp(y_lo, y_hi);
+    let closest_axis = Vec3::new(center.x, closest_y, center.z);
+    if (origin - closest_axis).length_squared() <= r * r {
+        let n = (origin - closest_axis).normalize_or_zero();
+        return Some((0.0, if n.length_squared() > 0.0 { n } else { -dir }));
+    }
+
+    let mut best: Option<(f32, Vec3)> = None;
+    let mut consider = |cand: Option<(f32, Vec3)>| {
+        if let Some((t, n)) = cand
+            && t >= 0.0
+            && t <= max_t
+            && best.is_none_or(|(bt, _)| t < bt)
+        {
+            best = Some((t, n));
+        }
+    };
+
+    // 1. Finite vertical cylinder wall between y_lo and y_hi.
+    let ox = origin.x - center.x;
+    let oz = origin.z - center.z;
+    let qa = dir.x * dir.x + dir.z * dir.z;
+    if qa > 1e-10 {
+        let qb = 2.0 * (ox * dir.x + oz * dir.z);
+        let qc = ox * ox + oz * oz - r * r;
+        let disc = qb * qb - 4.0 * qa * qc;
+        if disc >= 0.0 {
+            let root = disc.sqrt();
+            for t in [(-qb - root) / (2.0 * qa), (-qb + root) / (2.0 * qa)] {
+                if t >= 0.0 && t <= max_t {
+                    let py = origin.y + dir.y * t;
+                    if py >= y_lo && py <= y_hi {
+                        let hx = ox + dir.x * t;
+                        let hz = oz + dir.z * t;
+                        consider(Some((t, Vec3::new(hx, 0.0, hz).normalize_or_zero())));
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Top & bottom hemispherical end caps.
+    consider(ray_sphere_3d(
+        origin,
+        dir,
+        Vec3::new(center.x, y_lo, center.z),
+        r,
+        max_t,
+    ));
+    consider(ray_sphere_3d(
+        origin,
+        dir,
+        Vec3::new(center.x, y_hi, center.z),
+        r,
+        max_t,
+    ));
+
+    best
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Raycast2dResult {
+    pub hit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<[i32; 2]>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Raycast3dResult {
+    pub hit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<[f32; 3]>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct OverlapResult {
+    pub count: usize,
+    pub entities: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NearestEntityRow {
+    pub entity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub distance: f32,
+    pub position: [f32; 3],
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NearestResult {
+    pub count: usize,
+    pub entities: Vec<NearestEntityRow>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct FindPath2dResult {
+    pub found: bool,
+    pub path: Vec<[i32; 2]>,
+    pub cost: i32,
+    pub expanded: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Raycast2dParams {
@@ -190,7 +337,7 @@ pub struct Raycast2dParams {
     pub ignore: Vec<EntityRef>,
 }
 
-fn raycast_2d(ctx: &mut EngineCtx, params: Raycast2dParams) -> Result<Value> {
+fn raycast_2d(ctx: &mut EngineCtx, params: Raycast2dParams) -> Result<Raycast2dResult> {
     let dir = Vec2::from_array(params.direction);
     if dir.length_squared() <= 1e-8 || !params.max_distance.is_finite() || params.max_distance < 0.0
     {
@@ -249,17 +396,25 @@ fn raycast_2d(ctx: &mut EngineCtx, params: Raycast2dParams) -> Result<Value> {
     if let Some((t, e, n, tile)) = best {
         let p = origin + dir * t;
         let key = world.get::<PureEntityKey>(e).map(|k| k.0.clone());
-        Ok(json!({
-            "hit": true,
-            "entity": entity_id::encode(e),
-            "key": key,
-            "distance": t,
-            "point": [p.x, p.y],
-            "normal": [n.x, n.y],
-            "tile": tile,
-        }))
+        Ok(Raycast2dResult {
+            hit: true,
+            entity: Some(entity_id::encode(e)),
+            key,
+            distance: Some(t),
+            point: Some([p.x, p.y]),
+            normal: Some([n.x, n.y]),
+            tile,
+        })
     } else {
-        Ok(json!({ "hit": false }))
+        Ok(Raycast2dResult {
+            hit: false,
+            entity: None,
+            key: None,
+            distance: None,
+            point: None,
+            normal: None,
+            tile: None,
+        })
     }
 }
 
@@ -274,7 +429,7 @@ pub struct Raycast3dParams {
     pub ignore: Vec<EntityRef>,
 }
 
-fn raycast_3d(ctx: &mut EngineCtx, params: Raycast3dParams) -> Result<Value> {
+fn raycast_3d(ctx: &mut EngineCtx, params: Raycast3dParams) -> Result<Raycast3dResult> {
     let dir = Vec3::from_array(params.direction);
     if dir.length_squared() <= 1e-8 || !params.max_distance.is_finite() || params.max_distance < 0.0
     {
@@ -304,11 +459,19 @@ fn raycast_3d(ctx: &mut EngineCtx, params: Raycast3dParams) -> Result<Value> {
             .unwrap_or(Vec3::ZERO);
         let center = pos + Vec3::from_array(col.offset);
         let res = match col.shape.as_str() {
-            "sphere" | "capsule" => ray_sphere_3d(
+            "sphere" => ray_sphere_3d(
                 origin,
                 dir,
                 center,
                 col.radius.max(0.01),
+                params.max_distance,
+            ),
+            "capsule" => ray_capsule_3d(
+                origin,
+                dir,
+                center,
+                col.radius.max(0.01),
+                col.height.max(0.01),
                 params.max_distance,
             ),
             _ => {
@@ -332,16 +495,23 @@ fn raycast_3d(ctx: &mut EngineCtx, params: Raycast3dParams) -> Result<Value> {
     if let Some((t, e, n)) = best {
         let p = origin + dir * t;
         let key = world.get::<PureEntityKey>(e).map(|k| k.0.clone());
-        Ok(json!({
-            "hit": true,
-            "entity": entity_id::encode(e),
-            "key": key,
-            "distance": t,
-            "point": [p.x, p.y, p.z],
-            "normal": [n.x, n.y, n.z],
-        }))
+        Ok(Raycast3dResult {
+            hit: true,
+            entity: Some(entity_id::encode(e)),
+            key,
+            distance: Some(t),
+            point: Some([p.x, p.y, p.z]),
+            normal: Some([n.x, n.y, n.z]),
+        })
     } else {
-        Ok(json!({ "hit": false }))
+        Ok(Raycast3dResult {
+            hit: false,
+            entity: None,
+            key: None,
+            distance: None,
+            point: None,
+            normal: None,
+        })
     }
 }
 
@@ -352,7 +522,7 @@ pub struct OverlapCircleParams {
     pub radius: f32,
 }
 
-fn overlap_circle(ctx: &mut EngineCtx, params: OverlapCircleParams) -> Result<Value> {
+fn overlap_circle(ctx: &mut EngineCtx, params: OverlapCircleParams) -> Result<OverlapResult> {
     if !params.radius.is_finite() || params.radius < 0.0 {
         return Err(EngineError::invalid_params(
             "radius must be non-negative and finite",
@@ -377,7 +547,10 @@ fn overlap_circle(ctx: &mut EngineCtx, params: OverlapCircleParams) -> Result<Va
             hits.push(entity_id::encode(e));
         }
     }
-    Ok(json!({ "count": hits.len(), "entities": hits }))
+    Ok(OverlapResult {
+        count: hits.len(),
+        entities: hits,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -387,7 +560,7 @@ pub struct OverlapSphereParams {
     pub radius: f32,
 }
 
-fn overlap_sphere(ctx: &mut EngineCtx, params: OverlapSphereParams) -> Result<Value> {
+fn overlap_sphere(ctx: &mut EngineCtx, params: OverlapSphereParams) -> Result<OverlapResult> {
     if !params.radius.is_finite() || params.radius < 0.0 {
         return Err(EngineError::invalid_params(
             "radius must be non-negative and finite",
@@ -406,9 +579,17 @@ fn overlap_sphere(ctx: &mut EngineCtx, params: OverlapSphereParams) -> Result<Va
             .unwrap_or(Vec3::ZERO);
         let center = pos + Vec3::from_array(col.offset);
         let hit = match col.shape.as_str() {
-            "sphere" | "capsule" => {
+            "sphere" => {
                 let sum = params.radius + col.radius.max(0.0);
                 (c - center).length_squared() <= sum * sum
+            }
+            "capsule" => {
+                let r = col.radius.max(0.0);
+                let half_seg = (col.height * 0.5 - r).max(0.0);
+                let clamped_y = c.y.clamp(center.y - half_seg, center.y + half_seg);
+                let closest = Vec3::new(center.x, clamped_y, center.z);
+                let sum = params.radius + r;
+                (c - closest).length_squared() <= sum * sum
             }
             _ => {
                 let half = Vec3::from_array(col.size) * 0.5;
@@ -420,7 +601,10 @@ fn overlap_sphere(ctx: &mut EngineCtx, params: OverlapSphereParams) -> Result<Va
             hits.push(entity_id::encode(e));
         }
     }
-    Ok(json!({ "count": hits.len(), "entities": hits }))
+    Ok(OverlapResult {
+        count: hits.len(),
+        entities: hits,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -435,13 +619,13 @@ pub struct NearestParams {
     pub limit: usize,
 }
 
-fn nearest(ctx: &mut EngineCtx, params: NearestParams) -> Result<Value> {
+fn nearest(ctx: &mut EngineCtx, params: NearestParams) -> Result<NearestResult> {
     let origin = Vec3::from_array(params.origin);
     let max_d = params.max_distance.unwrap_or(f32::INFINITY);
     let types = types(ctx.world());
     let world = ctx.world();
     let filter = components::classify_names(&types, world, params.with.iter().map(String::as_str))?;
-    let mut rows: Vec<(f32, Value)> = Vec::new();
+    let mut rows: Vec<(f32, NearestEntityRow)> = Vec::new();
     for e in agent_entities(world) {
         let Some(t) = world.get::<Transform>(e) else {
             continue;
@@ -458,19 +642,22 @@ fn nearest(ctx: &mut EngineCtx, params: NearestParams) -> Result<Value> {
             let key = world.get::<PureEntityKey>(e).map(|k| k.0.clone());
             rows.push((
                 d,
-                json!({
-                    "entity": entity_id::encode(e),
-                    "key": key,
-                    "distance": d,
-                    "position": [t.translation.x, t.translation.y, t.translation.z],
-                }),
+                NearestEntityRow {
+                    entity: entity_id::encode(e),
+                    key,
+                    distance: d,
+                    position: [t.translation.x, t.translation.y, t.translation.z],
+                },
             ));
         }
     }
     rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     rows.truncate(params.limit.max(1));
-    let out: Vec<Value> = rows.into_iter().map(|(_, v)| v).collect();
-    Ok(json!({ "count": out.len(), "entities": out }))
+    let entities: Vec<NearestEntityRow> = rows.into_iter().map(|(_, v)| v).collect();
+    Ok(NearestResult {
+        count: entities.len(),
+        entities,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -520,7 +707,7 @@ fn heuristic(a: [i32; 2], b: [i32; 2], diag: bool) -> i32 {
     }
 }
 
-fn find_path_2d(ctx: &mut EngineCtx, params: FindPath2dParams) -> Result<Value> {
+fn find_path_2d(ctx: &mut EngineCtx, params: FindPath2dParams) -> Result<FindPath2dResult> {
     let ent = params.tilemap.resolve(ctx.world())?;
     let map = ctx
         .world()
@@ -531,16 +718,24 @@ fn find_path_2d(ctx: &mut EngineCtx, params: FindPath2dParams) -> Result<Value> 
     let h = map.height();
     let in_bounds = |p: [i32; 2]| p[0] >= 0 && p[1] >= 0 && p[0] < w && p[1] < h;
     if !in_bounds(params.start) || !in_bounds(params.goal) {
-        return Ok(
-            json!({ "found": false, "path": [], "cost": 0, "expanded": 0, "reason": "start or goal out of bounds" }),
-        );
+        return Ok(FindPath2dResult {
+            found: false,
+            path: vec![],
+            cost: 0,
+            expanded: 0,
+            reason: Some("start or goal out of bounds".into()),
+        });
     }
     if map.is_solid(params.start[0], params.start[1])
         || map.is_solid(params.goal[0], params.goal[1])
     {
-        return Ok(
-            json!({ "found": false, "path": [], "cost": 0, "expanded": 0, "reason": "start or goal is solid" }),
-        );
+        return Ok(FindPath2dResult {
+            found: false,
+            path: vec![],
+            cost: 0,
+            expanded: 0,
+            reason: Some("start or goal is solid".into()),
+        });
     }
 
     let dirs: &[(i32, i32, i32)] = if params.allow_diagonal {
@@ -579,12 +774,13 @@ fn find_path_2d(ctx: &mut EngineCtx, params: FindPath2dParams) -> Result<Value> 
                 p = prev;
             }
             path.reverse();
-            return Ok(json!({
-                "found": true,
-                "path": path,
-                "cost": cur.g,
-                "expanded": expanded,
-            }));
+            return Ok(FindPath2dResult {
+                found: true,
+                path,
+                cost: cur.g,
+                expanded,
+                reason: None,
+            });
         }
         if expanded >= params.max_nodes {
             break;
@@ -611,12 +807,18 @@ fn find_path_2d(ctx: &mut EngineCtx, params: FindPath2dParams) -> Result<Value> 
         }
     }
 
-    Ok(json!({ "found": false, "path": [], "cost": 0, "expanded": expanded }))
+    Ok(FindPath2dResult {
+        found: false,
+        path: vec![],
+        cost: 0,
+        expanded,
+        reason: None,
+    })
 }
 
 pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry
-        .capability::<Raycast2dParams, Value>(
+        .capability::<Raycast2dParams, Raycast2dResult>(
             "spatial.raycast_2d",
             "Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles",
         )
@@ -627,7 +829,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         )
         .handler(raycast_2d);
     registry
-        .capability::<Raycast3dParams, Value>(
+        .capability::<Raycast3dParams, Raycast3dResult>(
             "spatial.raycast_3d",
             "Cast a 3D ray against PureCollider3d volumes",
         )
@@ -638,7 +840,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         )
         .handler(raycast_3d);
     registry
-        .capability::<OverlapCircleParams, Value>(
+        .capability::<OverlapCircleParams, OverlapResult>(
             "spatial.overlap_circle",
             "Find PureCollider2d entities overlapping a 2D circle",
         )
@@ -646,7 +848,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .example("circle query", json!({ "center": [0, 0], "radius": 32 }))
         .handler(overlap_circle);
     registry
-        .capability::<OverlapSphereParams, Value>(
+        .capability::<OverlapSphereParams, OverlapResult>(
             "spatial.overlap_sphere",
             "Find PureCollider3d entities overlapping a 3D sphere",
         )
@@ -654,7 +856,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .example("sphere query", json!({ "center": [0, 0, 0], "radius": 2 }))
         .handler(overlap_sphere);
     registry
-        .capability::<NearestParams, Value>(
+        .capability::<NearestParams, NearestResult>(
             "spatial.nearest",
             "Find closest entities to a world point sorted by distance",
         )
@@ -662,7 +864,7 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .example("nearest entity", json!({ "origin": [0, 0, 0], "limit": 5 }))
         .handler(nearest);
     registry
-        .capability::<FindPath2dParams, Value>(
+        .capability::<FindPath2dParams, FindPath2dResult>(
             "spatial.find_path_2d",
             "Deterministic A* grid pathfinding over a PureTilemap2d entity",
         )

@@ -234,14 +234,38 @@ impl Visit for MessageVisitor {
     }
 }
 
-struct BufferLayer {
-    buffer: LogBuffer,
+static ACTIVE_BUFFER: std::sync::OnceLock<Mutex<LogBuffer>> = std::sync::OnceLock::new();
+static LOG_PLUGIN_INSTALLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Bind `buffer` as the process-wide tracing sink for subsequent `bevy::log` events.
+pub fn set_active_buffer(buffer: LogBuffer) {
+    let cell = ACTIVE_BUFFER.get_or_init(|| Mutex::new(buffer.clone()));
+    if let Ok(mut guard) = cell.lock() {
+        *guard = buffer;
+    }
 }
+
+/// Claim one-time `LogPlugin` installation for this process (`E-08`).
+/// Returns `true` only for the first `Engine::build` call so repeated in-process
+/// test runs do not spam `Could not set global logger` on stderr.
+pub fn claim_log_plugin_install() -> bool {
+    !LOG_PLUGIN_INSTALLED.swap(true, std::sync::atomic::Ordering::AcqRel)
+}
+
+struct BufferLayer;
 
 impl<S: SubscriberExt + for<'a> tracing_subscriber::registry::LookupSpan<'a>> Layer<S>
     for BufferLayer
 {
     fn on_event(&self, event: &bevy::log::tracing::Event<'_>, _ctx: Context<'_, S>) {
+        let Some(cell) = ACTIVE_BUFFER.get() else {
+            return;
+        };
+        let buffer = match cell.lock() {
+            Ok(guard) => guard.clone(),
+            Err(_) => return,
+        };
         let metadata = event.metadata();
         let mut visitor = MessageVisitor(String::new());
         event.record(&mut visitor);
@@ -252,14 +276,15 @@ impl<S: SubscriberExt + for<'a> tracing_subscriber::registry::LookupSpan<'a>> La
             bevy::log::tracing::Level::WARN => "WARN",
             bevy::log::tracing::Level::ERROR => "ERROR",
         };
-        self.buffer.push(level, metadata.target(), visitor.0, None);
+        buffer.push(level, metadata.target(), visitor.0, None);
     }
 }
 
-/// `LogPlugin::custom_layer` hook: attaches the buffer if the resource is present.
+/// `LogPlugin::custom_layer` hook: attaches the active dynamic buffer sink.
 pub fn layer(app: &mut bevy::prelude::App) -> Option<bevy::log::BoxedLayer> {
     let buffer = app.world().get_resource::<LogBufferRes>()?.0.clone();
-    Some(Box::new(BufferLayer { buffer }))
+    set_active_buffer(buffer);
+    Some(Box::new(BufferLayer))
 }
 
 pub fn to_value(entries: &[LogEntry], dropped: u64) -> Value {

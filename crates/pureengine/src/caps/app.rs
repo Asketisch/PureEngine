@@ -541,14 +541,63 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
         .handler(get_window);
 
     registry
-        .capability::<screenshot::ScreenshotParams, Value>("app.screenshot", "Capture the frame to a PNG and get a text preview")
-        .description("Two-stage: the immediate result is the accepted envelope `{op_id, capability, status, path}`; over RPC the final response is the ScreenshotInfo (path, size, bytes, ascii preview, dominant colors, session_id, world_rev). Pass optional `annotate` (`entity_ids`, `screen_rects`, `colliders`, `ui_bounds`, `grid`) to burn semantic overlays.")
+        .capability::<screenshot::ScreenshotParams, Value>("app.screenshot", "Capture the frame to a PNG (GPU or CPU schematic in `no_render`) with text preview")
+        .description("Supports `mode`: `\"auto\"` (default: GPU when rendering, pure-Rust CPU schematic PNG in `no_render`), `\"gpu\"` (require GPU), or `\"schematic\"` (instant CPU wireframe/UI PNG). Pass optional `annotate` (`entity_ids`, `screen_rects`, `colliders`, `ui_bounds`, `grid`).")
         .permission(permission::FS_WRITE)
-        .requires("render")
         .async_op(pure_spec::registry::accepted_envelope_schema())
         .example("with preview", json!({ "path": "shots/frame.png" }))
+        .example("cpu schematic in no_render", json!({ "path": "shots/schematic.png", "mode": "schematic" }))
         .example("annotated", json!({ "path": "shots/debug.png", "annotate": ["entity_ids", "screen_rects", "grid"] }))
-        .handler(|ctx, params| screenshot::request_with_annotations(ctx, params.path, params.ascii, &params.annotate, false));
+        .handler(|ctx, params| {
+            let mode = params.mode.as_deref().unwrap_or("auto");
+            match mode {
+                "schematic" => screenshot::render_schematic(
+                    ctx,
+                    params.path,
+                    params.ascii,
+                    &params.annotate,
+                    false,
+                ),
+                "gpu" => {
+                    if !ctx.session().mode.renders() {
+                        return Err(EngineError::unsupported(
+                            "`app.screenshot` with `mode: \"gpu\"` needs a renderer: run with `--headless` or a window (or pass `mode: \"schematic\"` / `\"auto\"`)",
+                        ));
+                    }
+                    screenshot::request_with_annotations(
+                        ctx,
+                        params.path,
+                        params.ascii,
+                        &params.annotate,
+                        false,
+                    )
+                }
+                "auto" => {
+                    if ctx.session().mode.renders() {
+                        screenshot::request_with_annotations(
+                            ctx,
+                            params.path,
+                            params.ascii,
+                            &params.annotate,
+                            false,
+                        )
+                    } else {
+                        screenshot::render_schematic(
+                            ctx,
+                            params.path,
+                            params.ascii,
+                            &params.annotate,
+                            false,
+                        )
+                    }
+                }
+                other => Err(EngineError::param_error(
+                    "mode",
+                    format!("unknown screenshot mode `{other}`"),
+                    Some("auto, gpu, schematic".into()),
+                )),
+            }
+        });
 
     registry
         .capability::<screenshot::ScreenshotDiffParams, screenshot::ScreenshotDiffResult>(
