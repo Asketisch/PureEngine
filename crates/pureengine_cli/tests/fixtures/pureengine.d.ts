@@ -51,7 +51,9 @@ type CreateMaterial3dParams = Record<string, unknown>;
 interface CreateMeshParams { shape: string; size?: number | null; radius?: number | null; half_width?: number | null; half_height?: number | null; height?: number | null; tube_radius?: number | null; sides?: number; positions?: number[][] | null; normals?: number[][] | null; uvs?: number[][] | null; indices?: number[] | null; heights?: number[][] | null; cell_size?: number | null; height_scale?: number | null; }
 interface CreatedMesh { ref: string; shape: string; vertices: number; indices: number; }
 interface CreatePixelArtParams { palette?: Record<string, unknown>; rows?: string[]; scale?: number; pattern?: string | null; width?: number | null; height?: number | null; color?: string | [number, number, number] | [number, number, number, number]; color_b?: unknown; cell_size?: number | null; seed?: number | null; }
+interface CreatedPixelArt { ref: string; width: number; height: number; bytes: number; }
 interface CreateSfxParams { preset?: string | null; waveform?: string | null; freq_start?: number | null; freq_end?: number | null; duration_secs?: number | null; attack_secs?: number | null; decay_secs?: number | null; volume?: number | null; sample_rate?: number | null; seed?: number | null; }
+interface CreatedSfx { ref: string; sample_rate: number; duration_secs: number; bytes: number; preset?: string | null; }
 interface CreateTextureParams { width: number; height: number; color?: string | [number, number, number] | [number, number, number, number]; }
 interface FilesParams { extension?: string | null; search?: string | null; limit?: number; offset?: number; }
 interface FilesResult { root: string; count: number; files: string[]; }
@@ -72,12 +74,20 @@ interface SetVolumeParams { entity: EntityRef; volume: number; }
 interface OverlapParams { entity: EntityRef; with?: string[]; without?: string[]; offset?: number; limit?: number; }
 interface OverlapResult { count: number; entities: string[]; }
 interface DataDeleteParams { namespace?: string; key?: string | null; }
+interface DataDeleteResult { namespace: string; key?: string | null; deleted: boolean; bytes_used: number; rev: number; }
+interface DataGetResult { namespace: string; key?: string | null; exists: boolean; value: unknown; rev: number; }
 interface DataListParams { namespace?: string | null; }
+interface DataListResult { namespace?: string | null; keys?: string[] | null; count?: number | null; namespaces?: Record<string, unknown> | null; namespace_count?: number | null; key_count?: number | null; bytes_used: number; rev: number; }
 interface DataLoadParams { path: string; merge?: boolean; }
+interface DataLoadResult { path: string; bytes_used: number; sha256: string; }
 interface RngNextParams { stream?: string; kind?: string; min?: number | null; max?: number | null; }
+interface RngNextResult { stream: string; kind: string; value: unknown; draws: number; }
 interface RngSeedParams { stream?: string; seed: number; }
+interface RngSeedResult { stream: string; seed: number; draws: number; }
 interface DataSaveParams { path: string; namespace?: string | null; }
+interface DataSaveResult { path: string; bytes: number; sha256: string; }
 interface DataSetParams { namespace?: string; key: string; value: unknown; }
+interface DataSetResult { namespace: string; key: string; bytes_used: number; rev: number; }
 interface AttachedFeatureScope { exp_id: string; variant_id: string; layer_id: string; slot?: string | null; script_ids: string[]; attached_at_rev: number; }
 type EmptyParams = Record<string, unknown>;
 interface AssignmentResult { diversion_id: string; snapshot_hash: string; overridden: boolean; active_layers: unknown; attached_scopes: AttachedFeatureScope[]; }
@@ -153,11 +163,20 @@ interface ScriptLoadResultScriptInfo { id: string; language: Language; status: S
 interface Reloaded { reloaded: number; unchanged: number; }
 interface UnloadParams { id: string; }
 interface FindPath2dParams { tilemap: EntityRef; start: number[]; goal: number[]; allow_diagonal?: boolean; max_nodes?: number; }
+interface FindPath2dResult { found: boolean; path: number[][]; cost: number; expanded: number; reason?: string | null; }
+interface FindPath3dParams { heightmap: EntityRef; start: number[]; goal: number[]; max_slope?: number | null; allow_diagonal?: boolean; max_nodes?: number; }
+interface FindPath3dResult { found: boolean; path: number[][]; cells: number[][]; cost: number; expanded: number; reason?: string | null; }
+interface NearestRow { entity: string; key?: string | null; distance: number; position: number[]; }
 interface NearestParams { origin: number[]; max_distance?: number | null; with?: string[]; limit?: number; }
+interface NearestResult { count: number; entities: NearestRow[]; }
 interface OverlapCircleParams { center: number[]; radius: number; }
 interface OverlapSphereParams { center: number[]; radius: number; }
 interface Raycast2dParams { origin: number[]; direction: number[]; max_distance?: number; ignore?: EntityRef[]; }
+interface Raycast2dResult { hit: boolean; entity?: string | null; key?: string | null; distance?: number | null; point?: number[] | null; normal?: number[] | null; tile?: number[] | null; }
 interface Raycast3dParams { origin: number[]; direction: number[]; max_distance?: number; ignore?: EntityRef[]; }
+interface Raycast3dResult { hit: boolean; entity?: string | null; key?: string | null; distance?: number | null; point?: number[] | null; normal?: number[] | null; }
+interface SampleHeightParams { heightmap?: EntityRef | null; x: number; z: number; }
+interface SampleHeightResult { hit: boolean; entity?: string | null; key?: string | null; height?: number | null; }
 interface CheckpointParams { label?: string | null; pinned?: boolean; path?: string | null; inline?: boolean; include_scripts?: boolean; }
 interface FieldDiff { domain: string; path: string; kind: string; expected?: unknown; actual?: unknown; }
 interface StateDiffParams { expected_slot_id?: string | null; expected_path?: string | null; expected_checkpoint?: unknown; actual_slot_id?: string | null; actual_path?: string | null; actual_checkpoint?: unknown; max_changes?: number; }
@@ -194,6 +213,8 @@ interface LabelResult { entity: string; }
 interface PanelParams { direction?: string; position?: number[] | null; size?: number[] | null; gap?: number; padding?: number; align_items?: string | null; justify_content?: string | null; background?: unknown; parent?: EntityRef | null; camera?: EntityRef | null; }
 interface ProgressBarParams { position?: number[] | null; size: number[]; value: number; background?: unknown; fill_color?: unknown; parent?: EntityRef | null; camera?: EntityRef | null; }
 interface ProgressBarResult { entity: string; fill_entity: string; }
+interface SetProgressParams { entity: EntityRef; value: number; }
+interface SetProgressResult { entity: string; fill_entity: string; value: number; }
 interface SetTextParams { entity: EntityRef; text: string; }
 interface SetTextResult { entity: string; text_entity: string; text: string; }
 type InvariantKind = { kind: "no_nan_transform"; } | { kind: "no_script_errors"; } | { kind: "entity_count_max"; max: number; } | { kind: "ui_no_overlap"; } | { kind: "in_bounds"; min: number[]; max: number[]; key?: string | null; } | { kind: "data_rule"; key: string; op: CompareOp; value?: unknown; require_present?: boolean; };
@@ -349,9 +370,11 @@ interface Components {
   "Popover"?: Popover;
   "Projection"?: Projection;
   "PureBody2d"?: PureBody2d;
+  "PureBody3d"?: PureBody3d;
   "PureCollider2d"?: PureCollider2d;
   "PureCollider3d"?: PureCollider3d;
   "PureEntityKey"?: PureEntityKey;
+  "PureHeightmap3d"?: PureHeightmap3d;
   "PureSpriteAnim"?: PureSpriteAnim;
   "PureTilemap2d"?: PureTilemap2d;
   "PureTimer"?: PureTimer;
@@ -865,6 +888,13 @@ interface PureBody2d {
   solid?: boolean;
   half_size?: unknown;
 }
+interface PureBody3d {
+  velocity?: unknown;
+  gravity_scale?: number;
+  grounded?: boolean;
+  solid?: boolean;
+  half_extents?: unknown;
+}
 interface PureCollider2d {
   size?: unknown;
   offset?: unknown;
@@ -877,6 +907,12 @@ interface PureCollider3d {
   offset?: unknown;
 }
 type PureEntityKey = string;
+interface PureHeightmap3d {
+  origin?: unknown;
+  cell_size?: number;
+  height_scale?: number;
+  heights?: number[][];
+}
 interface PureSpriteAnim {
   frames?: number;
   fps?: number;
@@ -1218,8 +1254,8 @@ interface EngineGroup_asset {
   create_material_2d(params?: CreateMaterial2dParams): CreatedMaterial; // Make a 2D material (color, optional texture)
   create_material_3d(params?: CreateMaterial3dParams): CreatedMaterial; // Make a PBR material from `StandardMaterial` fields
   create_mesh(params: CreateMeshParams): CreatedMesh; // Make a primitive, custom, or heightmap mesh and get its `runtime:` key
-  create_pixel_art(params?: CreatePixelArtParams): unknown; // Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)
-  create_sfx(params?: CreateSfxParams): unknown; // Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)
+  create_pixel_art(params?: CreatePixelArtParams): CreatedPixelArt; // Generate a procedural pixel-art sprite or pattern texture (restorable via AssetRecipe)
+  create_sfx(params?: CreateSfxParams): CreatedSfx; // Synthesize a deterministic retro PCM WAV sound effect (`runtime:sfx/<n>`, restorable via AssetRecipe)
   create_texture(params: CreateTextureParams): unknown; // Make a solid-color texture and get its `runtime:` key
   files(params?: FilesParams): FilesResult; // List asset files under the project's assets folder
   inspect(params: InspectParams): unknown; // What a reference is: a file (and whether it exists) or a runtime asset
@@ -1240,14 +1276,14 @@ interface EngineGroup_collision {
   overlap_2d(params: OverlapParams): OverlapResult; // Find overlapping 2D collider rectangles
 }
 interface EngineGroup_data {
-  delete(params?: DataDeleteParams): unknown; // Delete a key or namespace from the managed game data store
-  get(params?: DataDeleteParams): unknown; // Read a key or namespace from the managed authoritative game data store
-  list(params?: DataListParams): unknown; // List namespaces, keys, and memory usage of the managed game data store
-  load(params: DataLoadParams): unknown; // Load persisted game data from `.pure/data/`
-  rng_next(params?: RngNextParams): unknown; // Draw the next deterministic random value from a named stream
-  rng_seed(params: RngSeedParams): unknown; // Seed or reset a named deterministic PRNG stream
-  save(params: DataSaveParams): unknown; // Atomically persist managed game data to `.pure/data/`
-  set(params: DataSetParams): unknown; // Write a JSON value to the managed authoritative game data store
+  delete(params?: DataDeleteParams): DataDeleteResult; // Delete a key or namespace from the managed game data store
+  get(params?: DataDeleteParams): DataGetResult; // Read a key or namespace from the managed authoritative game data store
+  list(params?: DataListParams): DataListResult; // List namespaces, keys, and memory usage of the managed game data store
+  load(params: DataLoadParams): DataLoadResult; // Load persisted game data from `.pure/data/`
+  rng_next(params?: RngNextParams): RngNextResult; // Draw the next deterministic random value from a named stream
+  rng_seed(params: RngSeedParams): RngSeedResult; // Seed or reset a named deterministic PRNG stream
+  save(params: DataSaveParams): DataSaveResult; // Atomically persist managed game data to `.pure/data/`
+  set(params: DataSetParams): DataSetResult; // Write a JSON value to the managed authoritative game data store
 }
 interface EngineGroup_experiment {
   assignment(params?: EmptyParams): AssignmentResult; // Return the current frozen experiment assignment snapshot and attached scopes
@@ -1318,12 +1354,14 @@ interface EngineGroup_script {
   unload(params: UnloadParams): ScriptLoadResultScriptInfo; // Unload a script; returns what was removed
 }
 interface EngineGroup_spatial {
-  find_path_2d(params: FindPath2dParams): unknown; // Deterministic A* grid pathfinding over a PureTilemap2d entity
-  nearest(params: NearestParams): unknown; // Find closest entities to a world point sorted by distance
-  overlap_circle(params: OverlapCircleParams): unknown; // Find PureCollider2d entities overlapping a 2D circle
-  overlap_sphere(params: OverlapSphereParams): unknown; // Find PureCollider3d entities overlapping a 3D sphere
-  raycast_2d(params: Raycast2dParams): unknown; // Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles
-  raycast_3d(params: Raycast3dParams): unknown; // Cast a 3D ray against PureCollider3d volumes
+  find_path_2d(params: FindPath2dParams): FindPath2dResult; // Deterministic A* grid pathfinding over a PureTilemap2d entity
+  find_path_3d(params: FindPath3dParams): FindPath3dResult; // Deterministic A* terrain pathfinding over a PureHeightmap3d entity
+  nearest(params: NearestParams): NearestResult; // Find closest entities to a world point sorted by distance
+  overlap_circle(params: OverlapCircleParams): OverlapResult; // Find PureCollider2d entities overlapping a 2D circle
+  overlap_sphere(params: OverlapSphereParams): OverlapResult; // Find PureCollider3d entities overlapping a 3D sphere
+  raycast_2d(params: Raycast2dParams): Raycast2dResult; // Cast a 2D ray against PureCollider2d and PureTilemap2d solid tiles
+  raycast_3d(params: Raycast3dParams): Raycast3dResult; // Cast a 3D ray against PureCollider3d and PureHeightmap3d volumes
+  sample_height(params: SampleHeightParams): SampleHeightResult; // Bilinearly sample terrain height from a PureHeightmap3d entity
 }
 interface EngineGroup_state {
   checkpoint(params?: CheckpointParams): unknown; // Capture a lossless authoritative checkpoint into memory and optionally persist it
@@ -1352,6 +1390,7 @@ interface EngineGroup_ui {
   label(params: LabelParams): LabelResult; // Create a screen-space text label
   panel(params?: PanelParams): LabelResult; // Create a flex layout UI panel container
   progress_bar(params: ProgressBarParams): ProgressBarResult; // Create a UI progress bar with background and inner fill node
+  set_progress(params: SetProgressParams): SetProgressResult; // Update fill ratio of a UI progress bar or fill node
   set_text(params: SetTextParams): SetTextResult; // Update text of a UI label or button child text entity
 }
 interface EngineGroup_verify {

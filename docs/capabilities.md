@@ -285,10 +285,10 @@ EngineCtx::call_as(origin, name, params)
 
 ### 6.14 `spatial`、程序化资产与声明式玩法原语（[ADR-0011](adr/0011-procedural-assets-spatial-and-gameplay-primitives.md)）
 
-- **`asset` 扩展**：`asset.create_pixel_art`（ASCII 调色板与 `checker`/`gradient`/`noise`/`rounded_panel` 图案，经 `AssetRecipe::PixelArt` 恢复）、`asset.create_sfx`（纯 Rust 16-bit PCM WAV 合成与 6 种预设，经 `AssetRecipe::Sfx` 恢复，输出 `runtime:sfx/<n>` 供 `audio.play` 直接消费）、`asset.create_mesh` 新增 `"custom"` 与 `"heightmap"`。
-- **`spatial`（只读查询）**：`spatial.raycast_2d`、`spatial.raycast_3d`、`spatial.overlap_circle`、`spatial.overlap_sphere`、`spatial.nearest`、`spatial.find_path_2d`（确定性 A*）。
-- **声明式玩法组件（`gameplay.rs`）**：`PureCollider3d`、`PureTilemap2d`、`PureBody2d`、`PureTween`、`PureTimer`、`PureSpriteAnim`，于 Phase 4 确定性推进并支持检查点无损恢复。
-- **`ui` 与 `input` 扩展**：`ui.panel`、`ui.progress_bar`、`ui.set_text`（`ui.label`/`ui.button` 支持可选 `parent`）；`input.state` 新增 `just_pressed_*` / `just_released_*` 边沿状态。
+- **`asset` 扩展**：`asset.create_pixel_art`（ASCII 调色板与 `checker`/`gradient`/`noise`/`rounded_panel` 图案，返回 `CreatedPixelArt` 并经 `AssetRecipe::PixelArt` 恢复）、`asset.create_sfx`（纯 Rust 16-bit PCM WAV 合成与 6 种预设，返回 `CreatedSfx` 并经 `AssetRecipe::Sfx` 恢复，输出 `runtime:sfx/<n>` 供 `audio.play` 直接消费）、`asset.create_mesh` 新增 `"custom"` 与 `"heightmap"`。
+- **`spatial`（只读查询，均具强类型返回 Schema）**：`spatial.raycast_2d`、`spatial.raycast_3d`（支持 `PureCollider3d` 精确垂直胶囊体与 `PureHeightmap3d` 地形射线步进）、`spatial.overlap_circle`、`spatial.overlap_sphere`、`spatial.nearest`、`spatial.find_path_2d`（确定性 A*）、`spatial.sample_height`（`PureHeightmap3d` 双线性高度采样）、`spatial.find_path_3d`（带 `max_slope` 的地形 A* 寻路）。
+- **声明式玩法组件（`gameplay.rs`）**：`PureCollider3d`、`PureTilemap2d`、`PureHeightmap3d`、`PureBody2d`、`PureBody3d`、`PureTween`、`PureTimer`、`PureSpriteAnim`，于 Phase 4 确定性推进并支持检查点无损恢复。
+- **`ui` 与 `input` 扩展**：`ui.panel`、`ui.progress_bar`、`ui.set_progress`、`ui.set_text`（`ui.label`/`ui.button` 支持可选 `parent`）；`input.state` 新增 `just_pressed_*` / `just_released_*` 边沿状态，且 Phase 4 脚本内注入的边沿经 `PendingInputEdges` 顺延一帧，确保同帧早于注入方运行的脚本仍能观测。
 
 ## 7. 统计与可观测性
 

@@ -114,6 +114,110 @@ impl Default for PureBody2d {
     }
 }
 
+/// Deterministic 3D heightfield collision & pathfinding grid (`heights[row][col]` over XZ).
+#[derive(Component, Reflect, Clone, Debug)]
+#[reflect(Component, Default, Clone)]
+pub struct PureHeightmap3d {
+    /// Center-anchored world origin `[ox, oy, oz]`.
+    pub origin: [f32; 3],
+    pub cell_size: f32,
+    pub height_scale: f32,
+    pub heights: Vec<Vec<f32>>,
+}
+
+impl Default for PureHeightmap3d {
+    fn default() -> Self {
+        Self {
+            origin: [0.0, 0.0, 0.0],
+            cell_size: 1.0,
+            height_scale: 1.0,
+            heights: Vec::new(),
+        }
+    }
+}
+
+impl PureHeightmap3d {
+    pub fn rows(&self) -> usize {
+        self.heights.len()
+    }
+
+    pub fn cols(&self) -> usize {
+        self.heights.first().map(Vec::len).unwrap_or(0)
+    }
+
+    pub fn cell_world_pos(&self, gx: i32, gz: i32) -> Option<[f32; 3]> {
+        let rows = self.rows();
+        let cols = self.cols();
+        if rows == 0 || cols == 0 || gx < 0 || gz < 0 {
+            return None;
+        }
+        let (x, z) = (gx as usize, gz as usize);
+        if z >= rows || x >= cols {
+            return None;
+        }
+        let raw = *self.heights.get(z)?.get(x)?;
+        let cs = self.cell_size.max(0.01);
+        let half_x = (cols.saturating_sub(1) as f32) * cs * 0.5;
+        let half_z = (rows.saturating_sub(1) as f32) * cs * 0.5;
+        Some([
+            self.origin[0] - half_x + x as f32 * cs,
+            self.origin[1] + raw * self.height_scale,
+            self.origin[2] - half_z + z as f32 * cs,
+        ])
+    }
+
+    /// Bilinearly sample world Y height at `(wx, wz)`, returning `None` outside grid bounds.
+    pub fn sample_height(&self, wx: f32, wz: f32) -> Option<f32> {
+        let rows = self.rows();
+        let cols = self.cols();
+        if rows < 2 || cols < 2 {
+            return None;
+        }
+        let cs = self.cell_size.max(0.01);
+        let half_x = (cols - 1) as f32 * cs * 0.5;
+        let half_z = (rows - 1) as f32 * cs * 0.5;
+        let fx = (wx - (self.origin[0] - half_x)) / cs;
+        let fz = (wz - (self.origin[2] - half_z)) / cs;
+        if fx < 0.0 || fz < 0.0 || fx > (cols - 1) as f32 || fz > (rows - 1) as f32 {
+            return None;
+        }
+        let x0 = (fx.floor() as usize).min(cols - 2);
+        let z0 = (fz.floor() as usize).min(rows - 2);
+        let tx = (fx - x0 as f32).clamp(0.0, 1.0);
+        let tz = (fz - z0 as f32).clamp(0.0, 1.0);
+        let h00 = self.heights.get(z0)?.get(x0).copied()?;
+        let h10 = self.heights.get(z0)?.get(x0 + 1).copied()?;
+        let h01 = self.heights.get(z0 + 1)?.get(x0).copied()?;
+        let h11 = self.heights.get(z0 + 1)?.get(x0 + 1).copied()?;
+        let h0 = h00 + (h10 - h00) * tx;
+        let h1 = h01 + (h11 - h01) * tx;
+        Some(self.origin[1] + (h0 + (h1 - h0) * tz) * self.height_scale)
+    }
+}
+
+/// Lightweight deterministic 3D kinematic body integrated in Phase 4 against `PureHeightmap3d`.
+#[derive(Component, Reflect, Clone, Debug)]
+#[reflect(Component, Default, Clone)]
+pub struct PureBody3d {
+    pub velocity: [f32; 3],
+    pub gravity_scale: f32,
+    pub grounded: bool,
+    pub solid: bool,
+    pub half_extents: [f32; 3],
+}
+
+impl Default for PureBody3d {
+    fn default() -> Self {
+        Self {
+            velocity: [0.0, 0.0, 0.0],
+            gravity_scale: 0.0,
+            grounded: false,
+            solid: true,
+            half_extents: [0.5, 0.9, 0.5],
+        }
+    }
+}
+
 /// Deterministic property tween (`translation`, `scale`, or `rotation_z_deg`).
 #[derive(Component, Reflect, Clone, Debug)]
 #[reflect(Component, Default, Clone)]
@@ -248,9 +352,14 @@ pub fn tick_gameplay(ctx: &mut EngineCtx, dt: f32) {
         .iter()
         .filter_map(|&e| world.get::<PureTilemap2d>(e).cloned())
         .collect();
+    let heightmaps: Vec<PureHeightmap3d> = entities
+        .iter()
+        .filter_map(|&e| world.get::<PureHeightmap3d>(e).cloned())
+        .collect();
 
     let mut fired_events: Vec<(String, serde_json::Value)> = Vec::new();
     const GRAVITY: f32 = -980.0;
+    const GRAVITY_3D: f32 = -9.81;
 
     for e in entities {
         // 1. PureBody2d deterministic kinematics + axis-separated tilemap collision.
@@ -273,6 +382,36 @@ pub fn tick_gameplay(ctx: &mut EngineCtx, dt: f32) {
             }
             if let Ok(mut ent) = world.get_entity_mut(e) {
                 ent.insert((body, t));
+            }
+        }
+
+        // 1b. PureBody3d deterministic kinematics + PureHeightmap3d terrain grounding.
+        if let Some(mut body3) = world.get::<PureBody3d>(e).cloned()
+            && let Some(mut t) = world.get::<Transform>(e).copied()
+        {
+            body3.velocity[1] += GRAVITY_3D * body3.gravity_scale * dt;
+            t.translation.x += body3.velocity[0] * dt;
+            t.translation.y += body3.velocity[1] * dt;
+            t.translation.z += body3.velocity[2] * dt;
+            let mut grounded = false;
+            if body3.solid && !heightmaps.is_empty() {
+                let foot_offset = body3.half_extents[1].max(0.0);
+                for hm in &heightmaps {
+                    if let Some(ground_y) = hm.sample_height(t.translation.x, t.translation.z) {
+                        let min_y = ground_y + foot_offset;
+                        if t.translation.y <= min_y {
+                            t.translation.y = min_y;
+                            if body3.velocity[1] < 0.0 {
+                                body3.velocity[1] = 0.0;
+                            }
+                            grounded = true;
+                        }
+                    }
+                }
+            }
+            body3.grounded = grounded;
+            if let Ok(mut ent) = world.get_entity_mut(e) {
+                ent.insert((body3, t));
             }
         }
 

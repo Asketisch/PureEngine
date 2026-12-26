@@ -67,9 +67,73 @@ pub struct InputState {
     pub mouse_scroll: [f64; 2],
 }
 
+/// Tracks input edges injected during Phase 4 (`script_update`) so scripts that already ran
+/// earlier in the same frame still observe those `just_pressed`/`just_released` edges next frame.
+#[derive(bevy::prelude::Resource, Default, Debug)]
+pub struct PendingInputEdges {
+    pub in_script_update: bool,
+    pub current_keys_pressed: Vec<String>,
+    pub current_keys_released: Vec<String>,
+    pub deferred_keys_pressed: Vec<String>,
+    pub deferred_keys_released: Vec<String>,
+    pub current_mouse_pressed: Vec<String>,
+    pub current_mouse_released: Vec<String>,
+    pub deferred_mouse_pressed: Vec<String>,
+    pub deferred_mouse_released: Vec<String>,
+}
+
+impl PendingInputEdges {
+    pub fn advance_frame(&mut self) {
+        self.current_keys_pressed = std::mem::take(&mut self.deferred_keys_pressed);
+        self.current_keys_released = std::mem::take(&mut self.deferred_keys_released);
+        self.current_mouse_pressed = std::mem::take(&mut self.deferred_mouse_pressed);
+        self.current_mouse_released = std::mem::take(&mut self.deferred_mouse_released);
+    }
+
+    pub fn clear_all(&mut self) {
+        *self = Self::default();
+    }
+
+    fn record_key(&mut self, code: &str, down: bool) {
+        if !self.in_script_update {
+            return;
+        }
+        let target = if down {
+            &mut self.deferred_keys_pressed
+        } else {
+            &mut self.deferred_keys_released
+        };
+        if !target.iter().any(|k| k == code) {
+            target.push(code.to_string());
+        }
+    }
+
+    fn record_mouse(&mut self, button: &str, down: bool) {
+        if !self.in_script_update {
+            return;
+        }
+        let target = if down {
+            &mut self.deferred_mouse_pressed
+        } else {
+            &mut self.deferred_mouse_released
+        };
+        if !target.iter().any(|b| b == button) {
+            target.push(button.to_string());
+        }
+    }
+}
+
+fn merge_unique(base: &mut Vec<String>, extra: &[String]) {
+    for item in extra {
+        if !base.iter().any(|existing| existing == item) {
+            base.push(item.clone());
+        }
+    }
+}
+
 fn state(ctx: &mut EngineCtx, (): ()) -> Result<InputState> {
     let world = ctx.world();
-    let (keys, just_pressed_keys, just_released_keys) = world
+    let (keys, mut just_pressed_keys, mut just_released_keys) = world
         .get_resource::<ButtonInput<bevy::input::keyboard::KeyCode>>()
         .map(|b| {
             (
@@ -79,7 +143,7 @@ fn state(ctx: &mut EngineCtx, (): ()) -> Result<InputState> {
             )
         })
         .unwrap_or_default();
-    let (mouse_buttons, just_pressed_mouse, just_released_mouse) = world
+    let (mouse_buttons, mut just_pressed_mouse, mut just_released_mouse) = world
         .get_resource::<ButtonInput<bevy::input::mouse::MouseButton>>()
         .map(|b| {
             (
@@ -89,6 +153,12 @@ fn state(ctx: &mut EngineCtx, (): ()) -> Result<InputState> {
             )
         })
         .unwrap_or_default();
+    if let Some(edges) = world.get_resource::<PendingInputEdges>() {
+        merge_unique(&mut just_pressed_keys, &edges.current_keys_pressed);
+        merge_unique(&mut just_released_keys, &edges.current_keys_released);
+        merge_unique(&mut just_pressed_mouse, &edges.current_mouse_pressed);
+        merge_unique(&mut just_released_mouse, &edges.current_mouse_released);
+    }
     let mouse_motion = world
         .get_resource::<AccumulatedMouseMotion>()
         .map(|m| [m.delta.x as f64, m.delta.y as f64])
@@ -194,6 +264,9 @@ fn key(ctx: &mut EngineCtx, params: KeyParams) -> Result<Value> {
     } else {
         buttons.release(key_code);
     }
+    if let Some(mut edges) = ctx.world().get_resource_mut::<PendingInputEdges>() {
+        edges.record_key(&format!("{key_code:?}"), params.down);
+    }
     Ok(json!({ "key": params.key, "down": params.down }))
 }
 
@@ -256,6 +329,9 @@ fn mouse_button(ctx: &mut EngineCtx, params: MouseButtonParams) -> Result<Value>
     } else {
         buttons.release(button);
     }
+    if let Some(mut edges) = ctx.world().get_resource_mut::<PendingInputEdges>() {
+        edges.record_mouse(&format!("{button:?}"), params.down);
+    }
     Ok(json!({ "button": params.button, "down": params.down }))
 }
 
@@ -308,6 +384,9 @@ fn release_all(ctx: &mut EngineCtx, (): ()) -> Result<super::OkResult> {
     ctx.world()
         .resource_mut::<ButtonInput<bevy::input::mouse::MouseButton>>()
         .reset_all();
+    if let Some(mut edges) = ctx.world().get_resource_mut::<PendingInputEdges>() {
+        edges.clear_all();
+    }
     Ok(ok())
 }
 

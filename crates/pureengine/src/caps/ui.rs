@@ -501,6 +501,57 @@ fn click(ctx: &mut EngineCtx, params: ClickParams) -> Result<super::OkResult> {
     Ok(super::ok())
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetProgressParams {
+    /// Progress bar root entity or its `fill_entity`.
+    entity: EntityRef,
+    /// Normalized fill fraction clamped to `0.0..=1.0`.
+    value: f32,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SetProgressResult {
+    entity: String,
+    fill_entity: String,
+    value: f32,
+}
+
+fn set_progress(ctx: &mut EngineCtx, params: SetProgressParams) -> Result<SetProgressResult> {
+    if !params.value.is_finite() {
+        return Err(EngineError::invalid_params("value must be finite"));
+    }
+    let clamped = params.value.clamp(0.0, 1.0);
+    let world = ctx.world();
+    let entity = params.entity.resolve(world)?;
+    let target = if let Some(children) = world.get::<Children>(entity) {
+        children
+            .iter()
+            .find(|&child| {
+                world.get::<Node>(child).is_some()
+                    && world.get::<BackgroundColor>(child).is_some()
+                    && world.get::<Text>(child).is_none()
+            })
+            .ok_or_else(|| {
+                EngineError::invalid_params("entity has no progress bar fill child node")
+            })?
+    } else if world.get::<Node>(entity).is_some() && world.get::<Text>(entity).is_none() {
+        entity
+    } else {
+        return Err(EngineError::invalid_params(
+            "entity is not a progress bar or fill node",
+        ));
+    };
+    if let Some(mut node) = world.get_mut::<Node>(target) {
+        node.width = Val::Percent(clamped * 100.0);
+    }
+    Ok(SetProgressResult {
+        entity: entity_id::encode(entity),
+        fill_entity: entity_id::encode(target),
+        value: clamped,
+    })
+}
+
 pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
     registry
         .capability::<LabelParams, LabelResult>("ui.label", "Create a screen-space text label")
@@ -536,6 +587,13 @@ pub fn register(registry: &mut crate::ctx::CapabilityRegistry) {
             json!({"position":[12,12],"size":[200,20],"value":0.75}),
         )
         .handler(progress_bar);
+    registry
+        .capability::<SetProgressParams, SetProgressResult>(
+            "ui.set_progress",
+            "Update fill ratio of a UI progress bar or fill node",
+        )
+        .example("set hp", json!({"entity":"1v0","value":0.5}))
+        .handler(set_progress);
     registry
         .capability::<SetTextParams, SetTextResult>(
             "ui.set_text",

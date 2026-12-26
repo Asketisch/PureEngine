@@ -1507,7 +1507,34 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "CreatedPixelArt",
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "ref",
+          "width",
+          "height",
+          "bytes"
+        ]
       },
       "examples": [
         {
@@ -1629,7 +1656,39 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "CreatedSfx",
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "sample_rate": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "duration_secs": {
+            "type": "number",
+            "format": "float"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "preset": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ref",
+          "sample_rate",
+          "duration_secs",
+          "bytes"
+        ]
       },
       "examples": [
         {
@@ -2475,7 +2534,38 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "DataDeleteResult",
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "bytes_used": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "rev": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "namespace",
+          "deleted",
+          "bytes_used",
+          "rev"
+        ]
       },
       "examples": [
         {
@@ -2517,7 +2607,34 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "DataGetResult",
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exists": {
+            "type": "boolean"
+          },
+          "value": true,
+          "rev": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "namespace",
+          "exists",
+          "value",
+          "rev"
+        ]
       },
       "examples": [
         {
@@ -2553,7 +2670,75 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "DataListResult",
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keys": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "namespaces": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "namespace_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "key_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "bytes_used": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "rev": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "bytes_used",
+          "rev"
+        ]
       },
       "danger": "read_only",
       "stability": "stable"
@@ -2585,7 +2770,26 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "DataLoadResult",
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "bytes_used": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "bytes_used",
+          "sha256"
+        ]
       },
       "examples": [
         {
@@ -2639,7 +2843,28 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "RngNextResult",
+        "type": "object",
+        "properties": {
+          "stream": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "value": true,
+          "draws": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "value",
+          "draws"
+        ]
       },
       "examples": [
         {
@@ -2682,7 +2907,28 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "RngSeedResult",
+        "type": "object",
+        "properties": {
+          "stream": {
+            "type": "string"
+          },
+          "seed": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "draws": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "stream",
+          "seed",
+          "draws"
+        ]
       },
       "examples": [
         {
@@ -2726,7 +2972,26 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "DataSaveResult",
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "bytes",
+          "sha256"
+        ]
       },
       "examples": [
         {
@@ -2768,7 +3033,32 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "DataSetResult",
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "bytes_used": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "rev": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "namespace",
+          "key",
+          "bytes_used",
+          "rev"
+        ]
       },
       "examples": [
         {
@@ -6380,7 +6670,46 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "FindPath2dResult",
+        "type": "object",
+        "properties": {
+          "found": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "cost": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expanded": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "found",
+          "path",
+          "cost",
+          "expanded"
+        ]
       },
       "examples": [
         {
@@ -6395,6 +6724,154 @@
               3,
               2
             ]
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "spatial.find_path_3d",
+      "group": "spatial",
+      "summary": "Deterministic A* terrain pathfinding over a PureHeightmap3d entity",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "FindPath3dParams",
+        "type": "object",
+        "properties": {
+          "heightmap": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "start": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "goal": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "max_slope": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "allow_diagonal": {
+            "type": "boolean",
+            "default": true
+          },
+          "max_nodes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 4096
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "heightmap",
+          "start",
+          "goal"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "FindPath3dResult",
+        "type": "object",
+        "properties": {
+          "found": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "cost": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expanded": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "found",
+          "path",
+          "cells",
+          "cost",
+          "expanded"
+        ]
+      },
+      "examples": [
+        {
+          "title": "terrain path",
+          "params": {
+            "heightmap": "1v0",
+            "start": [
+              0,
+              0
+            ],
+            "goal": [
+              2,
+              2
+            ],
+            "max_slope": 2.0
           }
         }
       ],
@@ -6449,7 +6926,59 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "NearestResult",
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/NearestRow"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "entities"
+        ],
+        "$defs": {
+          "NearestRow": {
+            "type": "object",
+            "properties": {
+              "entity": {
+                "type": "string"
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "distance": {
+                "type": "number",
+                "format": "float"
+              },
+              "position": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "entity",
+              "distance",
+              "position"
+            ]
+          }
+        }
       },
       "examples": [
         {
@@ -6499,7 +7028,25 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "OverlapResult",
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "entities"
+        ]
       },
       "examples": [
         {
@@ -6548,7 +7095,25 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "OverlapResult",
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "entities"
+        ]
       },
       "examples": [
         {
@@ -6629,7 +7194,71 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "Raycast2dResult",
+        "type": "object",
+        "properties": {
+          "hit": {
+            "type": "boolean"
+          },
+          "entity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "distance": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "point": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "normal": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "tile": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "required": [
+          "hit"
+        ]
       },
       "examples": [
         {
@@ -6653,7 +7282,7 @@
     {
       "name": "spatial.raycast_3d",
       "group": "spatial",
-      "summary": "Cast a 3D ray against PureCollider3d volumes",
+      "summary": "Cast a 3D ray against PureCollider3d and PureHeightmap3d volumes",
       "description": "",
       "params": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6713,7 +7342,59 @@
       },
       "result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "AnyValue"
+        "title": "Raycast3dResult",
+        "type": "object",
+        "properties": {
+          "hit": {
+            "type": "boolean"
+          },
+          "entity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "distance": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "point": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "normal": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "hit"
+        ]
       },
       "examples": [
         {
@@ -6730,6 +7411,100 @@
               -1
             ],
             "max_distance": 100
+          }
+        }
+      ],
+      "danger": "read_only",
+      "stability": "stable"
+    },
+    {
+      "name": "spatial.sample_height",
+      "group": "spatial",
+      "summary": "Bilinearly sample terrain height from a PureHeightmap3d entity",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SampleHeightParams",
+        "type": "object",
+        "properties": {
+          "heightmap": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "x": {
+            "type": "number",
+            "format": "float"
+          },
+          "z": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "x",
+          "z"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SampleHeightResult",
+        "type": "object",
+        "properties": {
+          "hit": {
+            "type": "boolean"
+          },
+          "entity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          }
+        },
+        "required": [
+          "hit"
+        ]
+      },
+      "examples": [
+        {
+          "title": "sample origin",
+          "params": {
+            "x": 0.0,
+            "z": 0.0
           }
         }
       ],
@@ -8778,6 +9553,81 @@
       "stability": "stable"
     },
     {
+      "name": "ui.set_progress",
+      "group": "ui",
+      "summary": "Update fill ratio of a UI progress bar or fill node",
+      "description": "",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SetProgressParams",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "description": "Progress bar root entity or its `fill_entity`.",
+            "$ref": "#/$defs/EntityRef"
+          },
+          "value": {
+            "description": "Normalized fill fraction clamped to `0.0..=1.0`.",
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity",
+          "value"
+        ],
+        "$defs": {
+          "EntityRef": {
+            "description": "Entity id such as \"4v0\" (index v generation), or a bare index like 4. Ids come from `world.spawn` / `world.entities`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SetProgressResult",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "fill_entity": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "required": [
+          "entity",
+          "fill_entity",
+          "value"
+        ]
+      },
+      "examples": [
+        {
+          "title": "set hp",
+          "params": {
+            "entity": "1v0",
+            "value": 0.5
+          }
+        }
+      ],
+      "danger": "mutating",
+      "stability": "stable"
+    },
+    {
       "name": "ui.set_text",
       "group": "ui",
       "summary": "Update text of a UI label or button child text entity",
@@ -10727,11 +11577,13 @@
     ],
     "spatial": [
       "spatial.find_path_2d",
+      "spatial.find_path_3d",
       "spatial.nearest",
       "spatial.overlap_circle",
       "spatial.overlap_sphere",
       "spatial.raycast_2d",
-      "spatial.raycast_3d"
+      "spatial.raycast_3d",
+      "spatial.sample_height"
     ],
     "state": [
       "state.checkpoint",
@@ -10760,6 +11612,7 @@
       "ui.label",
       "ui.panel",
       "ui.progress_bar",
+      "ui.set_progress",
       "ui.set_text"
     ],
     "verify": [

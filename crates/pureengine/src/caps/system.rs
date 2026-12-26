@@ -370,8 +370,8 @@ fn guide_topic(topic: &str) -> Option<&'static str> {
         "3d" => Some(
             r##"# Topic: 3D scenes & PBR
 
-- Create meshes with `asset.create_mesh` (`cube`, `sphere`, `plane`, `cylinder`, `cone`, `torus`, `capsule`, ...) and materials with `asset.create_material_3d` (pass `StandardMaterial` fields flat, e.g. `{ "base_color": "#ff3344", "perceptual_roughness": 0.6 }`).
-- Remember lighting: add `PointLight` / `DirectionalLight` or call `render.set_ambient { "brightness": 300 }`.
+- Create meshes with `asset.create_mesh` (`cube`, `sphere`, `plane`, `cylinder`, `cone`, `torus`, `capsule`, `heightmap`, ...) and materials with `asset.create_material_3d` (pass `StandardMaterial` fields flat, e.g. `{ "base_color": "#ff3344", "perceptual_roughness": 0.6 }`).
+- Remember lighting: add `PointLight` / `DirectionalLight` or call `render.set_ambient { "brightness": 300 }` (note: `render.set_clear_color` and `render.set_ambient` require `"engine.control"` in `project.toml` `[permissions].grants`).
 - Attach `Mesh3d` and `MeshMaterial3d<StandardMaterial>` using the returned `runtime:` keys; verify camera framing with `render.viewport_summary` and `render.project`.
 "##,
         ),

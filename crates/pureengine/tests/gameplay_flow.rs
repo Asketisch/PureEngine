@@ -770,3 +770,181 @@ fn data_save_load_float_roundtrip_preserves_sha256() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn heightmap_body3d_path3d_progress_and_input_edges() {
+    let mut engine = Engine::build(
+        {
+            let mut c = EngineConfig::no_render();
+            c.rpc = true;
+            c.fixed_dt = Some(1.0 / 60.0);
+            c
+        },
+        Hosts::default(),
+    )
+    .expect("engine");
+    engine.start_manual(true);
+    let mut next_id = 1i64;
+    let mut call = |engine: &mut Engine, cap: &str, params: Value| -> Value {
+        let id = next_id;
+        next_id += 1;
+        let resp = send_wait(engine, id, cap, params, 16);
+        assert!(resp.get("error").is_none(), "{cap} failed: {resp}");
+        resp["result"].clone()
+    };
+
+    // 1. ui.set_progress updates fill width cleanly.
+    let cam = call(
+        &mut engine,
+        "world.spawn",
+        json!({ "components": { "Camera2d": {} } }),
+    )["entity"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bar = call(
+        &mut engine,
+        "ui.progress_bar",
+        json!({ "position": [10, 10], "size": [200, 16], "value": 0.25, "camera": cam }),
+    );
+    let bar_id = bar["entity"].as_str().unwrap().to_string();
+    let fill_id = bar["fill_entity"].as_str().unwrap().to_string();
+    let upd = call(
+        &mut engine,
+        "ui.set_progress",
+        json!({ "entity": bar_id, "value": 0.75 }),
+    );
+    assert_eq!(upd["fill_entity"], fill_id);
+    assert!((upd["value"].as_f64().unwrap() - 0.75).abs() < 1e-4);
+    let fill_e = pureengine::entity_id::resolve(engine.app.world(), &json!(fill_id)).unwrap();
+    assert_eq!(
+        engine
+            .app
+            .world()
+            .get::<bevy::ui::Node>(fill_e)
+            .unwrap()
+            .width,
+        bevy::ui::Val::Percent(75.0)
+    );
+
+    // 2. PureHeightmap3d (3x3, center ridge at (1,1) = 10.0) + sample_height + raycast + find_path_3d.
+    let hm_id = call(
+        &mut engine,
+        "world.spawn",
+        json!({
+            "name": "terrain",
+            "components": {
+                "PureHeightmap3d": {
+                    "origin": [0.0, 0.0, 0.0],
+                    "cell_size": 4.0,
+                    "height_scale": 1.0,
+                    "heights": [
+                        [0.0, 0.0, 0.0],
+                        [0.0, 10.0, 0.0],
+                        [0.0, 0.0, 0.0]
+                    ]
+                }
+            }
+        }),
+    )["entity"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let h_center = call(
+        &mut engine,
+        "spatial.sample_height",
+        json!({ "x": 0.0, "z": 0.0 }),
+    );
+    assert_eq!(h_center["hit"], true, "{h_center}");
+    assert!((h_center["height"].as_f64().unwrap() - 10.0).abs() < 1e-3);
+
+    let ray_hm = call(
+        &mut engine,
+        "spatial.raycast_3d",
+        json!({ "origin": [0.0, 20.0, 0.0], "direction": [0.0, -1.0, 0.0], "max_distance": 50.0 }),
+    );
+    assert_eq!(ray_hm["hit"], true, "{ray_hm}");
+    assert_eq!(ray_hm["entity"], hm_id);
+    assert!((ray_hm["point"][1].as_f64().unwrap() - 10.0).abs() < 0.5);
+
+    // Steep ridge blocks straight path from (0,1) -> (2,1) when max_slope = 2.0, so A* detours around.
+    let path3 = call(
+        &mut engine,
+        "spatial.find_path_3d",
+        json!({ "heightmap": hm_id, "start": [0, 1], "goal": [2, 1], "max_slope": 2.0, "allow_diagonal": false }),
+    );
+    assert_eq!(path3["found"], true, "{path3}");
+    let cells = path3["cells"].as_array().unwrap();
+    assert!(
+        !cells.iter().any(|c| c == &json!([1, 1])),
+        "should detour ridge: {cells:?}"
+    );
+
+    // 3. PureBody3d falls under gravity and lands cleanly on terrain height 10 + half_extents.y (1.0) = 11.0.
+    let actor_id = call(
+        &mut engine,
+        "world.spawn",
+        json!({
+            "name": "body3",
+            "components": {
+                "Transform": { "translation": [0.0, 13.0, 0.0] },
+                "PureBody3d": { "velocity": [0.0, 0.0, 0.0], "gravity_scale": 1.0, "solid": true, "half_extents": [0.5, 1.0, 0.5] }
+            }
+        }),
+    )["entity"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let step_resp = send_wait(&mut engine, 100, "app.step", json!({ "frames": 60 }), 128);
+    assert!(
+        step_resp.get("error").is_none(),
+        "app.step failed: {step_resp}"
+    );
+    let actor_e = pureengine::entity_id::resolve(engine.app.world(), &json!(actor_id)).unwrap();
+    let actor_t = engine
+        .app
+        .world()
+        .get::<bevy::prelude::Transform>(actor_e)
+        .unwrap();
+    let actor_b = engine
+        .app
+        .world()
+        .get::<pureengine::gameplay::PureBody3d>(actor_e)
+        .unwrap();
+    assert!(actor_b.grounded, "expected body3d grounded");
+    assert!(
+        (actor_t.translation.y - 11.0).abs() < 1e-2,
+        "expected y≈11.0, got {}",
+        actor_t.translation.y
+    );
+
+    // 4. PendingInputEdges promotes deferred script-update edges to the next frame and clears afterward.
+    {
+        let mut edges = engine
+            .app
+            .world_mut()
+            .resource_mut::<pureengine::caps::input::PendingInputEdges>();
+        edges.in_script_update = true;
+        edges.deferred_keys_pressed.push("KeyK".to_string());
+        edges.in_script_update = false;
+    }
+    let _ = send_wait(&mut engine, 101, "app.step", json!({ "frames": 1 }), 16); // advances deferred -> current
+    let st_next = call(&mut engine, "input.state", json!({}));
+    assert!(
+        st_next["just_pressed_keys"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("KeyK")),
+        "{st_next}"
+    );
+    let _ = send_wait(&mut engine, 102, "app.step", json!({ "frames": 1 }), 16); // clears current
+    let st_after = call(&mut engine, "input.state", json!({}));
+    assert!(
+        !st_after["just_pressed_keys"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("KeyK")),
+        "{st_after}"
+    );
+}

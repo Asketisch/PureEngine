@@ -341,6 +341,14 @@
 - **`state.*`（5 项）**：`state.hash`/`state.checkpoints`（ReadOnly，Phase 1 控制旁路）、`state.diff`（ReadOnly，字段路径级 Diff）、`state.checkpoint`（`ControlPlaneOnly`，写入内存 `CheckpointRing` 并可选落盘 `.pure/replays/` 或 `.pure/saves/`）、`state.restore`（`ControlPlaneOnly`，`Destructive`，两阶段零副作用预检 + 原子提交并投递 `restore`/`state_restored`）。
 - **`replay.*`（8 项）**：`replay.status`（ReadOnly，Phase 1 控制旁路）；`replay.start`/`replay.stop`/`replay.load`/`replay.play`（async `Pending::Replay`）/`replay.seek`（async `Pending::Replay`）/`replay.arm_recorder`/`replay.dump_incident` 均为 `ControlPlaneOnly`，支持分层目录包与单文件 `*.purereplay.json`、周期关键帧、任意步 Seek、崩溃截断容错与首分叉帧定位。
 
+## 13.3 `spatial`、`ui.set_progress`、`PureHeightmap3d`/`PureBody3d` 与强类型返回（ADR-0011 / Wave 2）
+
+- **`spatial.*`（8 项，均只读且具强类型返回 Schema）**：`spatial.raycast_2d`、`spatial.raycast_3d`（含 `PureCollider3d` 精确垂直胶囊体与 `PureHeightmap3d` 地形射线步进+二分精化）、`spatial.overlap_circle`、`spatial.overlap_sphere`、`spatial.nearest`、`spatial.find_path_2d`、`spatial.sample_height`（`PureHeightmap3d` 双线性采样）、`spatial.find_path_3d`（带 `max_slope` 的地形 A* 寻路，返回世界坐标 `path` 与 `cells`）。
+- **`PureHeightmap3d` 与 `PureBody3d`**：公开反射组件（已在 `register_world_components` 与 `register_types` 注册）；`PureBody3d` 在 `tick_gameplay` 中按固定重力（`-9.81`）推进并与 `PureHeightmap3d` 完成着地判定。
+- **`ui.set_progress`**：接收进度条根节点或填充节点 `entity` 与有限值 `value`（钳制至 `[0, 1]`），更新填充节点 `Node.width = Val::Percent(clamped * 100.0)` 并返回 `{entity, fill_entity, value}`。
+- **跨脚本同帧输入边沿**：`PendingInputEdges` 在 `script_update` 期间记录的新边沿顺延至下一帧 `input.state()` 可见（避免同帧早于注入方运行的脚本漏读）。
+- **强类型返回 Schema**：`asset.create_pixel_art`（`CreatedPixelArt`）、`asset.create_sfx`（`CreatedSfx`）、`data.*`（`DataGetResult`/`DataSetResult`/`DataDeleteResult`/`DataListResult`/`DataSaveResult`/`DataLoadResult`/`RngSeedResult`/`RngNextResult`）与全部 `spatial.*` 均输出具体接口定义至 `pureengine.d.ts`。
+
 ---
 
 ## 14. 速查附录：目标权限、前提门禁与危险等级（[ADR-0006](../adr/0006-security-boundaries-and-extension-layers.md) 与 [ADR-0007](../adr/0007-trust-boundaries-and-script-authorization.md) 对齐）
