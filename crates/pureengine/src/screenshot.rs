@@ -151,51 +151,77 @@ fn build_overlay(
         boxes: Vec::new(),
     };
     if want_ids || want_rects || want_colliders || want_ui {
-        let snap = crate::caps::render::collect_viewport_snapshot(ctx, None, &[])?;
-        if want_ids || want_rects {
-            for ent in &snap.entities {
-                if !matches!(ent.visibility, "in_view" | "partial") {
-                    continue;
-                }
-                let label = if want_ids {
-                    Some(
-                        ent.key
-                            .clone()
-                            .or_else(|| ent.name.clone())
-                            .unwrap_or_else(|| ent.entity.clone()),
-                    )
-                } else {
-                    None
-                };
-                overlay.boxes.push(AnnotationBox {
-                    rect: ent.screen_rect,
-                    color: [0, 229, 255, 255],
-                    label,
-                });
-            }
-        }
-        if want_colliders {
-            for ent in &snap.entities {
-                if let Some(cr) = ent.collider_rect
-                    && matches!(ent.visibility, "in_view" | "partial")
-                {
+        if let Ok(snap) = crate::caps::render::collect_viewport_snapshot(ctx, None, &[]) {
+            if want_ids || want_rects {
+                for ent in &snap.entities {
+                    if !matches!(ent.visibility, "in_view" | "partial") {
+                        continue;
+                    }
+                    let label = if want_ids {
+                        Some(
+                            ent.key
+                                .clone()
+                                .or_else(|| ent.name.clone())
+                                .unwrap_or_else(|| ent.entity.clone()),
+                        )
+                    } else {
+                        None
+                    };
                     overlay.boxes.push(AnnotationBox {
-                        rect: cr,
-                        color: [255, 214, 0, 255],
-                        label: None,
+                        rect: ent.screen_rect,
+                        color: [0, 229, 255, 255],
+                        label,
                     });
                 }
             }
-        }
-        if want_ui {
-            for u in &snap.ui {
-                if u.offscreen {
+            if want_colliders {
+                for ent in &snap.entities {
+                    if let Some(cr) = ent.collider_rect
+                        && matches!(ent.visibility, "in_view" | "partial")
+                    {
+                        overlay.boxes.push(AnnotationBox {
+                            rect: cr,
+                            color: [255, 214, 0, 255],
+                            label: None,
+                        });
+                    }
+                }
+            }
+            if want_ui {
+                for u in &snap.ui {
+                    if u.offscreen {
+                        continue;
+                    }
+                    overlay.boxes.push(AnnotationBox {
+                        rect: u.rect,
+                        color: [255, 64, 129, 255],
+                        label: want_ids.then(|| u.key.clone().unwrap_or_else(|| u.entity.clone())),
+                    });
+                }
+            }
+        } else if want_ui {
+            // Pure-UI / camera-less worlds still have Taffy-solved UI bounds.
+            let w = ctx.session().width.max(1);
+            let h = ctx.session().height.max(1);
+            let ui_layout = crate::headless::ui_layout_cpu::solve_ui_layout(ctx.world(), [w, h]);
+            for &ent in &ui_layout.draw_order {
+                let Some(rect_info) = ui_layout.by_entity.get(&ent) else {
+                    continue;
+                };
+                if !rect_info.effective_visible || rect_info.offscreen {
                     continue;
                 }
+                let entity_id = crate::entity_id::encode(ent);
+                let label = want_ids.then(|| {
+                    ctx.world()
+                        .get::<crate::engine::PureEntityKey>(ent)
+                        .map(|k| k.0.clone())
+                        .unwrap_or(entity_id)
+                });
                 overlay.boxes.push(AnnotationBox {
-                    rect: u.rect,
+                    rect: rect_info.rect,
                     color: [255, 64, 129, 255],
-                    label: want_ids.then(|| u.key.clone().unwrap_or_else(|| u.entity.clone())),
+                    label,
                 });
             }
         }
@@ -1214,6 +1240,64 @@ mod tests {
         })
         .unwrap();
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn app_screenshot_schematic_annotate_succeeds_without_camera() {
+        let root = std::env::temp_dir().join(format!(
+            "pure-shot-nocam-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut ctx = crate::caps::TestCtx::new();
+        ctx.with(|ctx, _| {
+            let manifest = crate::project::manifest_template(
+                "shot_nocam",
+                "scripts/main.lua",
+                crate::project::Dimension::D2,
+            );
+            ctx.session().project = Some(crate::project::LoadedProject {
+                root: root.clone(),
+                config: crate::project::Project::parse(&manifest).unwrap(),
+            });
+            ctx.session().mode = crate::engine::Mode::NoRender;
+            ctx.call(
+                "ui.label",
+                json!({ "text": "NoCamHUD", "position": [16, 16], "font_size": 16 }),
+            )
+            .unwrap();
+            let res = ctx
+                .call(
+                    "app.screenshot",
+                    json!({
+                        "mode": "schematic",
+                        "annotate": ["grid", "ui_bounds", "entity_ids"],
+                        "path": "nocam.png"
+                    }),
+                )
+                .unwrap();
+            assert_eq!(res["render_mode"], "schematic");
+            assert!(res["width"].as_u64().unwrap() > 0);
+            let overlay = build_overlay(
+                ctx,
+                &[
+                    "grid".to_string(),
+                    "ui_bounds".to_string(),
+                    "entity_ids".to_string(),
+                ],
+            )
+            .unwrap()
+            .unwrap();
+            assert!(overlay.grid);
+            assert_eq!(overlay.boxes.len(), 1);
+            assert!(overlay.boxes[0].label.is_some());
+        })
+        .unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -97,6 +97,8 @@ pub struct CheckpointRing {
     slots: VecDeque<RingSlot>,
     seq: u64,
     evicted_count: u64,
+    /// Maps each entity ID spawned by the most recent restore back to the checkpoint ID it originated from.
+    live_to_origin: HashMap<String, String>,
 }
 
 impl CheckpointRing {
@@ -490,6 +492,20 @@ pub struct RestoreReport {
     pub unmanaged_scripts: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+}
+
+fn build_script_entity_map(
+    entity_map: &BTreeMap<String, String>,
+    prev_live_to_origin: &HashMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut out = entity_map.clone();
+    for (prev_live, origin) in prev_live_to_origin {
+        if let Some(new_id) = entity_map.get(origin) {
+            out.entry(prev_live.clone())
+                .or_insert_with(|| new_id.clone());
+        }
+    }
+    out
 }
 
 struct PlannedEntity<'a> {
@@ -977,6 +993,19 @@ pub fn restore_checkpoint(
     // Recompute GlobalTransform immediately (D3 derived state refresh).
     sync_restored_global_transforms(ctx.world(), &new_entities_list);
 
+    // Build script-facing entity_map with aliases from the prior restore's live IDs so
+    // restoring the same checkpoint repeatedly (e.g. per-test isolation or save-slot reloads)
+    // still remaps handles cached by scripts during earlier restores.
+    let script_entity_map = {
+        let ring = &mut ctx.session().checkpoints;
+        let map = build_script_entity_map(&entity_map, &ring.live_to_origin);
+        ring.live_to_origin = entity_map
+            .iter()
+            .map(|(old_id, new_id)| (new_id.clone(), old_id.clone()))
+            .collect();
+        map
+    };
+
     // Deliver script restore hooks & state_restored event.
     let unmanaged_scripts = if !ctx.session().vm_busy {
         let unmanaged = ctx
@@ -984,7 +1013,7 @@ pub fn restore_checkpoint(
                 Ok(hub.dispatch_restore(
                     ctx,
                     &checkpoint.script_states,
-                    &entity_map,
+                    &script_entity_map,
                     checkpoint.sim_step,
                     reason,
                 ))
@@ -998,7 +1027,7 @@ pub fn restore_checkpoint(
                     "sim_step": checkpoint.sim_step,
                     "reason": reason,
                     "restored_entities": entity_map.len(),
-                    "entity_map": entity_map,
+                    "entity_map": script_entity_map,
                 }),
             );
         });
@@ -1303,5 +1332,82 @@ mod tests {
         assert_eq!(steps, vec![0, 4, 5]);
         assert_eq!(ring.find_latest_at_or_before(3).unwrap().0.sim_step, 0);
         assert_eq!(ring.find_latest_at_or_before(4).unwrap().0.sim_step, 4);
+    }
+
+    #[test]
+    fn repeated_restore_remaps_previous_live_ids_for_scripts() {
+        let mut r1_map = BTreeMap::new();
+        r1_map.insert("89v0".to_string(), "128v0".to_string());
+        let first_script_map = build_script_entity_map(&r1_map, &HashMap::new());
+        assert_eq!(
+            first_script_map.get("89v0").map(String::as_str),
+            Some("128v0")
+        );
+        assert_eq!(first_script_map.len(), 1);
+
+        let mut prev = HashMap::new();
+        prev.insert("128v0".to_string(), "89v0".to_string());
+        let mut r2_map = BTreeMap::new();
+        r2_map.insert("89v0".to_string(), "165v0".to_string());
+        let second_script_map = build_script_entity_map(&r2_map, &prev);
+        assert_eq!(
+            second_script_map.get("89v0").map(String::as_str),
+            Some("165v0")
+        );
+        assert_eq!(
+            second_script_map.get("128v0").map(String::as_str),
+            Some("165v0")
+        );
+
+        // Verify live_to_origin advances across back-to-back state.restore calls.
+        let mut tc = TestCtx::new();
+        tc.with(|ctx, _| {
+            let spawned = ctx
+                .call(
+                    "world.spawn",
+                    json!({ "name": "hero", "components": { "Transform": {} } }),
+                )
+                .unwrap();
+            let orig = spawned["entity"].as_str().unwrap().to_string();
+            let cp = ctx
+                .call("state.checkpoint", json!({ "inline": true }))
+                .unwrap()["checkpoint"]
+                .clone();
+
+            let r1 = ctx
+                .call("state.restore", json!({ "checkpoint": cp }))
+                .unwrap();
+            let r1_id = r1["entity_map"][&orig].as_str().unwrap().to_string();
+            assert_eq!(
+                ctx.session()
+                    .checkpoints
+                    .live_to_origin
+                    .get(&r1_id)
+                    .map(String::as_str),
+                Some(orig.as_str())
+            );
+
+            let r2 = ctx
+                .call("state.restore", json!({ "checkpoint": cp }))
+                .unwrap();
+            let r2_id = r2["entity_map"][&orig].as_str().unwrap().to_string();
+            assert_ne!(r1_id, r2_id);
+            // Canonical report entity_map remains checkpoint_id -> new_id only.
+            assert!(r2["entity_map"].get(&r1_id).is_none());
+            assert_eq!(
+                ctx.session()
+                    .checkpoints
+                    .live_to_origin
+                    .get(&r2_id)
+                    .map(String::as_str),
+                Some(orig.as_str())
+            );
+            assert!(
+                !ctx.session()
+                    .checkpoints
+                    .live_to_origin
+                    .contains_key(&r1_id)
+            );
+        });
     }
 }
